@@ -2294,6 +2294,88 @@ function brainConvoRefresh() {
     })
     .finally(() => { brainConvoBusy = false; });
 }
+// S80 part 2c (c): the newest plan card, from `cc.composerPlansRead` (main's composer/plan-cards.js),
+// drawn under the conversation by brain-conversation.js (planCardFrom, renderPlanCard). Start and
+// Start all send Blue's approval through `cc.composerApprove` on his own click only. Redrawn only
+// when the plan or its approvals changed, so a click's answer on the card isn't wiped by a refresh.
+let brainPlanBusy = false;
+let brainPlanAgain = false; // a refresh asked for while a read was running: run once more after it
+let brainPlanCarry = false; // the next redraw is the one Start all asked for: keep the card's last line
+let brainPlanKey = '';
+let brainPlanHost = null;
+function brainPlanHostEl() {
+  if (brainPlanHost && brainPlanHost.isConnected) return brainPlanHost;
+  const log = brainStage && brainStage.convoLogHost;
+  if (!log || !log.parentNode) return null;
+  brainPlanHost = document.createElement('div');
+  brainPlanHost.className = 'mk-plan-host';
+  brainPlanHost.id = 'makoPlanCards';
+  log.parentNode.insertBefore(brainPlanHost, log.nextSibling);
+  brainPlanKey = '';
+  return brainPlanHost;
+}
+// A refusal line, drawn (and logged) once per key, so a lasting failure doesn't fill Logs every 5 s.
+function brainPlanLine(host, key, text, logLine) {
+  if (key === brainPlanKey) return;
+  brainPlanKey = key;
+  const p = document.createElement('p');
+  p.className = 'mk-meta mk-convo-line mk-shark-error';
+  p.setAttribute('data-entry', 'plan-refused');
+  p.textContent = text;
+  host.replaceChildren(p);
+  if (logLine) appendLog(logLine);
+}
+function brainPlanRefresh() {
+  const conv = window.ccBrainConversation;
+  if (!conv || typeof conv.planCardFrom !== 'function' || typeof cc.composerPlansRead !== 'function') return;
+  if (brainPlanBusy) { brainPlanAgain = true; return; }
+  const host = brainPlanHostEl();
+  if (!host) return;
+  brainPlanBusy = true;
+  brainPlanAgain = false;
+  Promise.resolve()
+    .then(() => cc.composerPlansRead())
+    .then((res) => {
+      if (!res || res.ok !== true || !Array.isArray(res.plans)) {
+        brainPlanLine(host, 'refused', 'The plan cards can\'t be read (read-failed). Nothing starts from them.', `[brain] REFUSED: the plan cards could not be read (${(res && typeof res.code === 'string' && res.code) || 'bad-answer'})\n`);
+        return;
+      }
+      const rec = res.plans[0];
+      if (!rec) { if (brainPlanKey !== 'none') { brainPlanKey = 'none'; host.replaceChildren(); } return; }
+      if (brainPlanKey === `bad:${rec.plan_id}`) return;
+      const key = `plan:${rec.plan_id}:${Array.isArray(rec.approved) ? rec.approved.join(',') : ''}`;
+      if (key === brainPlanKey) return;
+      const view = conv.planCardFrom(rec, (a) => cc.composerApprove(a), (laneId, fromAll) => { brainPlanKey = ''; brainPlanCarry = fromAll === true; setTimeout(brainPlanRefresh, 0); });
+      if (!view.ok) {
+        brainPlanLine(host, `bad:${rec.plan_id}`, `This plan can't be drawn (${view.reason}). Nothing from it starts.`, `[brain] REFUSED: a plan card could not be drawn (${view.reason})\n`);
+        return;
+      }
+      let el;
+      try { el = conv.renderPlanCard(document, view.card, view.handlers, view.started); } catch (e) {
+        brainPlanLine(host, `bad:${rec.plan_id}`, `This plan can't be drawn (draw-failed). Nothing from it starts.`, `[brain] REFUSED: a plan card could not be drawn (draw-failed: ${brainConvoErrorKind(e)})\n`);
+        return;
+      }
+      // The redraw Start all asked for keeps what the card last said (a later lane's refusal, or who
+      // waits for their turn), so Blue still sees it; any other redraw starts with a clean line.
+      const carry = brainPlanCarry;
+      brainPlanCarry = false;
+      const old = carry && host.firstChild && host.firstChild.getAttribute && host.firstChild.getAttribute('data-plan') === rec.plan_id ? host.firstChild.querySelector('[data-plan-status]') : null;
+      const said = old ? old.textContent : '';
+      brainPlanKey = key;
+      host.replaceChildren(el);
+      const now = said && el.querySelector('[data-plan-status]');
+      if (now) now.textContent = said;
+    })
+    .catch((e) => {
+      brainPlanLine(host, 'failed', 'The plan cards can\'t be read (read-failed). Nothing starts from them.', `[brain] REFUSED: the plan cards could not be read (${brainConvoErrorKind(e)})\n`);
+    })
+    .finally(() => {
+      brainPlanBusy = false;
+      // The key is left as it is: an approval already cleared it, and a plain tick must not redraw
+      // (and log again) a failure line that hasn't changed.
+      if (brainPlanAgain) { brainPlanAgain = false; setTimeout(brainPlanRefresh, 0); }
+    });
+}
 // S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by
 // knows-panel.js as text only over the right side of the brain tab. Opening a line, searching,
 // choosing the vault folder and a topic phrase all act on Blue's own click or submit (the panel
@@ -2681,8 +2763,9 @@ function startBrainStage() {
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (brainStageOnScreen()) brainPlanRefresh(); }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainPlanRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
   brainDailyRefresh();

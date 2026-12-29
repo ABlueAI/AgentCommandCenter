@@ -308,11 +308,21 @@
     return Object.prototype.hasOwnProperty.call(started, id) ? started[id] : null;
   }
 
-  function laneReady(card, row, started) {
-    if (stateOf(started, row.lane_id)) return 'already-started';
+  // again: Blue's own Start on a lane the card already shows approved. The core uses an approval up
+  // when the lane starts, and a worker's report read since makes it count no more for a Tier 2 lane
+  // (S77), so the card offers "Start again" for a fresh one; Start all never re-approves.
+  function laneReady(card, row, started, again) {
+    const own = stateOf(started, row.lane_id);
+    if (own && !(again && own === 'approved')) return 'already-started';
+    // Tier 3 waits for Blue's safe phrase (decision A2; the core's tier_needs_phrase), and this card
+    // only ever sends "start", so it offers no Start the core would never accept.
+    if (row.tier === 3) return 'needs-phrase';
     if (row.blocked) return 'lane-conflict';
     if (!card.lane_check_ok) return 'lane-check-failed';
-    for (const a of row.after) if (stateOf(started, a) !== 'done') return 'waits-for-lane';
+    // A lane Blue already approved counts as on its way: the core checks `after` again when the
+    // Composer calls start_pane (dispatch-server.js), so approving the next lane early starts nothing
+    // out of turn, and without this a lane that runs after another could never be approved here.
+    for (const a of row.after) { const s = stateOf(started, a); if (s !== 'done' && s !== 'approved') return 'waits-for-lane'; }
     return null;
   }
 
@@ -323,7 +333,7 @@
     if (!card || !Array.isArray(card.rows)) return refuse('no-card');
     const row = card.rows.find((r) => r.lane_id === laneId);
     if (!row) return refuse('unknown-lane');
-    const why = laneReady(card, row, started);
+    const why = laneReady(card, row, started, true);
     if (why) return refuse(why);
     if (running(card, started) >= MAX_AGENTS) return refuse('agent-cap');
     return { ok: true, calls: [{ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: row.lane_id } }] };
@@ -336,9 +346,13 @@
     const room = MAX_AGENTS - running(card, started);
     if (room <= 0) return refuse('agent-cap');
     const ready = card.rows.filter((r) => !laneReady(card, r, started)).slice(0, room);
-    if (!ready.length) return refuse('nothing-to-start');
-    const waiting = card.rows.filter((r) => !stateOf(started, r.lane_id) && !ready.includes(r)).map((r) => r.lane_id);
-    return { ok: true, calls: ready.map((r) => ({ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: r.lane_id } })), waiting };
+    const open = card.rows.filter((r) => !stateOf(started, r.lane_id) && !ready.includes(r));
+    // phrase: the Tier 3 lanes left out because they need the safe phrase, named apart from the
+    // lanes that only wait for their turn.
+    const phrase = open.filter((r) => r.tier === 3).map((r) => r.lane_id);
+    if (!ready.length) return refuse(phrase.length && phrase.length === open.length ? 'needs-phrase' : 'nothing-to-start');
+    const waiting = open.filter((r) => r.tier !== 3).map((r) => r.lane_id);
+    return { ok: true, calls: ready.map((r) => ({ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: r.lane_id } })), waiting, phrase };
   }
 
   /**
@@ -420,6 +434,7 @@
     'waits-for-lane': 'This lane runs after another that hasn\'t finished.',
     'agent-cap': 'Three agents are already running for this task.',
     'nothing-to-start': 'No lane can start now.',
+    'needs-phrase': 'Tier 3: this lane waits for your safe phrase, and this card can\'t ask for it yet.',
     'not-blue': 'Only your own click acts on this card.',
     'not-wired': 'Not done: this button isn\'t connected to Mako yet (not-wired).',
     'handler-failed': 'Not done: Mako could not take it (handler-failed).',
@@ -442,6 +457,11 @@
     head.appendChild(h(doc, 'span', 'mk-meta', `${card.repo || 'No repo'} · ${card.rows.length} lane${card.rows.length === 1 ? '' : 's'} · ${card.agent_count} agent${card.agent_count === 1 ? '' : 's'}`));
     el.appendChild(head);
     el.appendChild(h(doc, 'h3', 'mk-card-title', card.title));
+    // S92: a plan proposed after untrusted text (a worker, a receipt, a web page) says so before any
+    // Start, since that one click also lets the lane's first brief through.
+    if (card.untrusted === true) {
+      el.appendChild(h(doc, 'p', 'mk-meta mk-shark-error mk-plan-untrusted', `Untrusted text shaped this plan (${card.untrusted_source || 'source not named'}). Read each lane before you start it: your Start also lets its first brief through.`, { 'data-untrusted': 'true' }));
+    }
     // The plan's assumptions (S80, D-161): each one on its own line, or one line saying there are none,
     // never an empty section.
     const asmList = Array.isArray(card.assumptions) ? card.assumptions : [];
@@ -479,8 +499,12 @@
       if (r.blocked) li.appendChild(h(doc, 'p', 'mk-meta mk-plan-blocked', `Blocked: ${r.blocked}`, { 'data-blocked': 'true' }));
       li.appendChild(h(doc, 'p', 'mk-meta mk-plan-state', st ? `State: ${st}` : (r.blocked ? 'State: blocked' : 'State: proposed')));
       const acts = h(doc, 'div', 'mk-card-actions');
-      if (!st) {
-        const start = h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
+      if ((!st || st === 'approved') && r.tier === 3) {
+        acts.appendChild(h(doc, 'p', 'mk-meta mk-plan-phrase', 'Needs your safe phrase (Tier 3). This card can\'t ask for it yet, so it has no Start here.', { 'data-needs-phrase': 'true' }));
+      } else if (!st || st === 'approved') {
+        const start = st
+          ? h(doc, 'button', 'mk-btn', 'Start again', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id, title: 'Give this lane a fresh start: Mako uses a start up when the lane launches, and one given before a worker\'s report was read no longer counts. On a lane that is running or failed, it also lets the Composer\'s next brief to that lane through' })
+          : h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
         start.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
           const res = startCall(card, r.lane_id, started);
@@ -488,6 +512,8 @@
           callHandler('onStart', [r.lane_id, res.calls], say);
         });
         acts.appendChild(start);
+      }
+      if (!st) {
         const edit = h(doc, 'button', 'mk-btn', 'Edit', { type: 'button', 'data-action': 'edit', 'data-lane': r.lane_id });
         edit.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
@@ -508,7 +534,10 @@
       const res = startAllCalls(card, started);
       if (!res.ok) { say(refusalWords(res.reason)); return; }
       if (!callHandler('onStartAll', [res.calls], say)) return;
-      if (res.waiting.length) say(`Starting ${res.calls.length}; ${res.waiting.join(', ')} wait${res.waiting.length === 1 ? 's' : ''} for their turn.`);
+      const parts = [];
+      if (res.waiting.length) parts.push(`${res.waiting.join(', ')} wait${res.waiting.length === 1 ? 's' : ''} for their turn`);
+      if (res.phrase.length) parts.push(`${res.phrase.join(', ')} need${res.phrase.length === 1 ? 's' : ''} your safe phrase, which this card can't ask for yet`);
+      if (parts.length) say(`Starting ${res.calls.length}; ${parts.join('; ')}.`);
     });
     actions.appendChild(all);
     const why = h(doc, 'button', 'mk-btn', 'Why?', { type: 'button', 'data-action': 'why' });
@@ -525,6 +554,61 @@
     el.appendChild(whyLine);
     el.appendChild(status);
     return el;
+  }
+
+  /**
+   * S80 part 2c (c): one plan from main's composer-plans-read (app/composer/plan-cards.js) turned into
+   * what renderPlanCard needs: the card, the lanes Blue already approved (drawn "approved", with
+   * "Start again" for a fresh approval of that lane only), and handlers whose Start and Start all send Blue's approval ("start") for exactly
+   * the lanes the card asked for, one call per lane. approve(fields) is preload's composerApprove; a
+   * refusal it answers ({ ok: false, code }) is shown on the card. onApproved() runs after each
+   * approval main accepted, so the caller can redraw. An approval starts nothing by itself: the
+   * Composer still calls start_pane, and the core checks it again.
+   */
+  function planCardFrom(record, approve, onApproved) {
+    if (!isObj(record) || !isId(record.caller_id)) return refuse('plan-missing');
+    if (typeof approve !== 'function') return refuse('not-wired');
+    const built = planCard(record.input, record.output);
+    if (!built.ok) return built;
+    // Trusted only when main's store says so (plan-cards.js); anything else is drawn as untrusted.
+    const card = { ...built.card, untrusted: record.trusted !== true, untrusted_source: typeof record.untrusted_source === 'string' ? record.untrusted_source : null };
+    const laneIds = card.rows.map((r) => r.lane_id);
+    const approved = Array.isArray(record.approved) ? record.approved.filter((id) => laneIds.includes(id)) : [];
+    const started = new Map(approved.map((id) => [id, 'approved']));
+    // fromAll: the redraw Start all asks for after its loop, which keeps what the card said.
+    const redraw = (laneId, fromAll) => { if (typeof onApproved === 'function') { try { onApproved(laneId, fromAll === true); } catch { /* a redraw failure is the caller's to report */ } } };
+    const one = (laneId, quiet) => Promise.resolve()
+      .then(() => approve({ caller_id: record.caller_id, plan_id: card.plan_id, lane_id: laneId, kind: 'start' }))
+      .then((r) => {
+        if (!r || r.ok !== true) return { ok: false, reason: r && typeof r.code === 'string' ? r.code : 'refused' };
+        if (!quiet) redraw(laneId);
+        return { ok: true };
+      });
+    const lanesOf = (calls) => (Array.isArray(calls) ? calls : [])
+      .filter((c) => isObj(c) && c.tool === 'start_pane' && isObj(c.args) && c.args.plan_id === card.plan_id && laneIds.includes(c.args.lane_id))
+      .map((c) => c.args.lane_id);
+    const handlers = {
+      onStart: (laneId, calls) => {
+        const ids = lanesOf(calls);
+        if (ids.length !== 1 || ids[0] !== laneId) return { ok: false, reason: 'refused' };
+        return one(laneId);
+      },
+      onStartAll: async (calls) => {
+        const ids = lanesOf(calls);
+        if (!ids.length) return { ok: false, reason: 'nothing-to-start' };
+        // One redraw after the loop, never between lanes: a redraw mid-loop would replace the card
+        // and lose a later lane's refusal (and the "waits for their turn" line) from Blue's view.
+        let last = null;
+        for (const id of ids) {
+          const r = await one(id, true);
+          if (!r.ok) { if (last) redraw(last, true); return r; }
+          last = id;
+        }
+        redraw(last, true);
+        return { ok: true };
+      },
+    };
+    return { ok: true, card, started, handlers };
   }
 
   /** Draw the conversation's entries (from conversation()) as messages, small cards and lines. */
@@ -555,6 +639,6 @@
   return {
     CONTRACT_VERSION, EVENT_KINDS, PANE_STATES, EFFORTS, MAX_LANES, MAX_AGENTS, LONG_RUN_MS, MAX_ENTRIES, SHARK_STATES,
     readEvents, conversation, paneMarks, markWords, planCard, startCall, startAllCalls, editCall, whyAnswer,
-    sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries,
+    sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries, planCardFrom,
   };
 });

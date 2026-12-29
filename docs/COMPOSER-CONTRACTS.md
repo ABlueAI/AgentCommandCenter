@@ -358,8 +358,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
-(`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
-line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+(`composer-approve`) and the pane states. PR #733 (S80 part 1) merged without a launch line, so
+nothing called its `start()` until S80 part 2c (a), below, which starts it with the Composer pane
+(off by default). The workers' PreToolUse writes come with S80 part 2b.
 
 A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
@@ -586,6 +587,39 @@ start, any start folder an earlier run left). main starts it
 with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
+
+### The plan card and Blue's approval (S80 part 2c (c))
+
+The core's `plan_proposed` event carries the answer the Composer got (`answer`) beside the plan,
+and the plan's S92 label (`trust`: `trusted`, and the untrusted `source`). A plan proposed after
+untrusted text, or one whose label is missing, is drawn with a warning line above its lanes, since
+Blue's "start" also lets that lane's first brief through.
+`composer/plan-cards.js` keeps the newest 10 such plans in main's memory, with the lanes Blue
+approved with "start" (from the core's `approved` event; Opus 5.5 at max alone doesn't count), and
+the window reads them with `composer-plans-read` (sender-checked, no argument). The brain tab draws
+the newest under the conversation (`renderer/brain-conversation.js` `planCardFrom` and
+`renderPlanCard`, text only). Start and Start all act only on Blue's own click and send
+`composer-approve` with `kind: "start"`, one call per lane the card asked for; a refusal's code is
+shown on the card. Start all sends its approvals one after another, stops at the first refusal,
+and asks for one redraw after the loop, which keeps what the card last said (any other redraw starts
+with a clean status line). A lane that runs after
+another can be approved once that lane is approved (the core still holds its start until the earlier
+lane has finished). An approved lane is drawn "approved", with "Start again" in place of Start
+(Start all never re-approves): the core uses an approval up when the lane starts, and one given
+before the Composer read a worker's report no longer counts for a Tier 2 lane (S77), so Blue's
+"Start again" gives the fresh one the core then asks for. On a lane already running or failed, the
+same click also lets the Composer's next brief to that lane through (one written after it read a
+worker's report, or a re-brief after a failure): it is Blue's own approval, the input the core's
+Tier 2 check waits for, and its hover text says so. The approval starts
+nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
+lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
+learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
+running or finished state isn't drawn on the card. The card doesn't see when an approval was used
+up, so "Start again" shows on every approved lane until lane state is drawn. Plans live for this run of Mako only; a card
+from before a restart can't exist, since the core no longer knows its plan.
+The card can't ask for the safe phrase yet, so a Tier 3 lane gets no Start or Start again: it shows
+"Needs your safe phrase (Tier 3)" in its place, and Start all leaves it out and names it
+(`needs-phrase`), since the core would refuse it as `tier_needs_phrase`.
 
 ## The stand-in server
 

@@ -96,6 +96,8 @@ contextBridge.exposeInMainWorld('cc', {
   composerApprove: (a) => ipcRenderer.invoke('composer-approve', {
     caller_id: a && a.caller_id, plan_id: a && a.plan_id, lane_id: a && a.lane_id, kind: a && a.kind,
   }),
+  // S80 part 2c (c): the plan cards to draw, newest first; no argument.
+  composerPlansRead: () => ipcRenderer.invoke('composer-plans-read'),
   // S80 part 2c (d): a worker's open questions (no argument) and Blue's answer to one; only these two
   // fields are sent.
   composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
