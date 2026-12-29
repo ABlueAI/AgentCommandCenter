@@ -16,7 +16,7 @@
 //   node scripts/vault-memory.js sync        commit, pull and push Mako/ and the vault's own files
 //                                             (the PC Blue edits on; scheduled task "Mako vault sync");
 //                                             only text notes under Mako/ (never pictures, videos,
-//                                             Mako/Briefs or Mako/Summaries) and the vault's own files;
+//                                             Mako/Briefs, Mako/Summaries or Mako/Topics.md) and the vault's own files;
 //                                             Blue's private notes outside Mako/ are never committed
 //   node scripts/vault-memory.js scan        list files under Mako/ (and the vault's own files) that
 //                                             look like they hold a credential
@@ -234,6 +234,17 @@ function refuseLinkedPath(vault, rel) {
   }
 }
 
+// The vault path of the first link on rel's way (rel up to and including it), for messages: the
+// link's own name, never the name of a file behind it (which may be outside Mako/).
+function linkPathOn(vault, rel) {
+  const parts = String(rel).split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const head = parts.slice(0, i).join('/');
+    if (linkOnPath(vault, head) === parts[i - 1]) return head;
+  }
+  return null;
+}
+
 // The first part of rel (a folder on the way, or the file itself) that is a link on this PC, or
 // null when there is none or the path isn't there yet.
 function linkOnPath(vault, rel) {
@@ -407,7 +418,7 @@ function pullGuarded(vault) {
   // which git ignores, so only the note types the sync carries may come in.
   const leftIn = incoming.filter((p) => !core.isSyncedFile(p) && !removalOk(p));
   if (leftIn.length) {
-    throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or in Mako/Briefs or Mako/Summaries, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
+    throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or Mako/Briefs, Mako/Summaries or Mako/Topics.md, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
   // A file the upstream tree still holds but this clone's HEAD doesn't (taken out here by hand with
   // "git rm --cached", or never committed here) and that is on this PC: the rebase checks out the
@@ -500,7 +511,7 @@ function stashTip(vault) {
 
 // Refuse before anything is committed or pushed while the vault repository tracks a file the sync
 // must never carry: one outside Mako/ (Blue's private notes, D-142), or under Mako/ a picture, a
-// video or any other non-note type, or Mako/Briefs and Mako/Summaries. Cloud agents can read that
+// video or any other non-note type, or Mako/Briefs, Mako/Summaries and Mako/Topics.md. Cloud agents can read that
 // repository, so a file tracked there by hand must not reach it with the next push.
 function refuseTrackedUnsynced(vault) {
   const { files: tracked, reason } = trackedFiles(vault);
@@ -675,7 +686,9 @@ function commitPaths(vault, rels, message) {
   // anything is scanned or staged: git would commit it as a link, and the scan would follow it (#808).
   const linked = keep.filter((rel) => linkOnPath(vault, rel));
   if (linked.length) {
-    throw Object.assign(new Error(`Refused to sync: ${linked.length} changed file(s) are or go through a link (${linked.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which vault memory never carries. Nothing was committed or pushed. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+    // The count and each link's own path only: a file behind a link is named nowhere (#808's follow-up).
+    const links = [...new Set(linked.map((rel) => linkPathOn(vault, rel)))];
+    throw Object.assign(new Error(`Refused to sync: ${linked.length} changed file(s) are or go through ${links.length} link(s) (${links.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which vault memory never carries. Nothing was committed or pushed. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
   for (const rel of keep) {
     const full = path.join(vault, rel);
@@ -1140,7 +1153,7 @@ async function cmdSync(opts, deps) {
   return withLockAsync(vault, deps, async () => {
     const r = syncPaths(vault, syncedPaths(vault), `Vault sync ${hostLabel(deps)} ${deps.now().toISOString().slice(0, 16)}`);
     deps.out(`Vault sync: ${r.committed ? 'committed, ' : ''}${r.pulled ? 'pulled' : 'nothing new to pull'} and pushed.\n`);
-    if (r.leftOut) deps.out(`Left ${r.leftOut} file(s) on this PC: the sync carries only text notes (${core.SYNC_TYPES.join(', ')}) and never Mako/Briefs or Mako/Summaries.\n`);
+    if (r.leftOut) deps.out(`Left ${r.leftOut} file(s) on this PC: the sync carries only text notes (${core.SYNC_TYPES.join(', ')}) and never Mako/Briefs, Mako/Summaries or Mako/Topics.md.\n`);
     return 0;
   });
 }
@@ -1186,7 +1199,7 @@ function trackedOutside(vault) {
 // so they give a count and the command that lists the files, never a file's name: the name of a
 // private note is itself private (D-142).
 function leftOutMessage(files) {
-  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. To see them, run "git ls-files Mako" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
+  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos, Mako/Briefs, Mako/Summaries or Mako/Topics.md. To see them, run "git ls-files Mako" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 function outsideMessage(files) {
@@ -1408,6 +1421,7 @@ if (require.main === module) {
 
 // #808's link guards, for the tests (a line of their own, so it merges beside other exports).
 module.exports.linkOnPath = linkOnPath;
+module.exports.linkPathOn = linkPathOn;
 module.exports.readVaultText = readVaultText;
 // Issue #894's git runner and its limit, for the tests (a line of their own, so it merges beside other exports).
 Object.assign(module.exports, { git, GIT_MAX_BUFFER });

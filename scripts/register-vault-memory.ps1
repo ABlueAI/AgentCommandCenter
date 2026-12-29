@@ -18,7 +18,9 @@
   They run only while that user is signed in (no stored password), start late if the PC was
   asleep or off (StartWhenAvailable), the tidy wakes the PC, each stops after 30 minutes and
   never runs twice at once; they start and keep running on battery too. Run it again to change
-  them (a `projects` map already in the config is kept); -Unregister removes all three and leaves
+  them (a `projects` map already in the config is kept, and so is its list of harvested
+  repositories unless -HarvestRepo gives a new one; a first set-up harvests
+  ABlueAI/AgentCommandCenter); -Unregister removes all three and leaves
   the config and the vault alone; -WhatIf prints what it would write and register and changes
   nothing. -Tasks takes a list (-Tasks Sync,Check). Writes no credentials and reads none.
 .EXAMPLE
@@ -32,7 +34,9 @@ param(
     [string]$Vault,
     [string]$TidyAt = '02:17',
     [string]$CheckAt = '07:43',
-    [string[]]$HarvestRepo = @('ABlueAI/AgentCommandCenter'),
+    # No default here: without -HarvestRepo, running the set-up again keeps the saved list
+    # (Get-MvHarvestRepos); a first set-up gets ABlueAI/AgentCommandCenter.
+    [string[]]$HarvestRepo,
     # Checked by ConvertTo-MvTaskList, not ValidateSet: through -File, "-Tasks Sync,Check" arrives
     # as one string, which ValidateSet refused.
     [string[]]$Tasks = @('Tidy', 'Check'),
@@ -102,6 +106,29 @@ function Get-MvExistingProjects {
     catch { throw "The config already at $ConfigPath can't be read, so it isn't overwritten: fix it or delete it, then run this again." }
     if ($null -eq $old -or -not ($old.PSObject.Properties.Name -contains 'projects')) { return $null }
     return $old.projects
+}
+
+# The repositories to harvest: -HarvestRepo when it is given, else the list the config already on
+# this PC saved (so running the set-up again doesn't reset it), else Mako's own repository. A saved
+# list that isn't a list of names is refused, never replaced; a config that can't be read is refused
+# as Get-MvExistingProjects refuses it.
+$script:MvDefaultHarvestRepos = @('ABlueAI/AgentCommandCenter')
+function Get-MvHarvestRepos {
+    param([string[]]$Given, [Parameter(Mandatory = $true)][string]$ConfigPath)
+    if ($null -ne $Given -and @($Given).Count -gt 0) { return , @($Given) }
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return , @($script:MvDefaultHarvestRepos) }
+    try { $old = [System.IO.File]::ReadAllText($ConfigPath).TrimStart([char]0xFEFF) | ConvertFrom-Json }
+    catch { throw "The config already at $ConfigPath can't be read, so it isn't overwritten: fix it or delete it, then run this again." }
+    if ($null -eq $old -or -not ($old.PSObject.Properties.Name -contains 'harvestRepos')) { return , @($script:MvDefaultHarvestRepos) }
+    $saved = $old.harvestRepos
+    # null, a bare string or a list with anything but names is refused, as the tidy's own loader
+    # (scripts/vault-memory.js, loadConfig) refuses it; an empty list stays empty.
+    $bad = "The config at $ConfigPath has a harvestRepos entry that isn't a list of owner/name repositories, so it isn't overwritten: give the list with -HarvestRepo, or fix the config."
+    if ($null -eq $saved -or -not ($saved -is [array])) { throw $bad }
+    foreach ($r in $saved) {
+        if (-not ($r -is [string])) { throw $bad }
+    }
+    return , @($saved)
 }
 
 # -Tasks as a list of Tidy, Check and Sync: each item may itself be a comma-separated list.
@@ -189,7 +216,8 @@ function Invoke-MvRegister {
     if ([string]::IsNullOrWhiteSpace($Vault)) { throw 'Give the vault clone with -Vault.' }
     $full = Assert-MvVaultClone -Path $Vault -RepoRoot $RepoRoot
     $defs = Get-MvTaskDefinitions -ScriptsDir (Join-Path $RepoRoot 'scripts') -TidyAt $TidyAt -CheckAt $CheckAt -Tasks $Tasks
-    $json = Get-MvConfigJson -VaultPath $full -Repos $HarvestRepo -Projects (Get-MvExistingProjects -ConfigPath $ConfigPath)
+    $repos = Get-MvHarvestRepos -Given $HarvestRepo -ConfigPath $ConfigPath
+    $json = Get-MvConfigJson -VaultPath $full -Repos $repos -Projects (Get-MvExistingProjects -ConfigPath $ConfigPath)
     if ($DryRun) {
         Write-Output "what if: would write config: $ConfigPath"
         foreach ($line in ($json -split "`r?`n")) { Write-Output "    $line" }

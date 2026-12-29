@@ -187,6 +187,47 @@ Describe 'register-vault-memory: registering (Task Scheduler mocked)' {
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
+    It 'keeps the saved harvest repositories when run again without -HarvestRepo, and takes a new list when given' {
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root
+            $cfg = Join-Path $root 'vault-memory.json'
+            # A first set-up with no -HarvestRepo harvests Mako's own repository.
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            $c = (Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json
+            @($c.harvestRepos) -join ',' | Should Be 'ABlueAI/AgentCommandCenter'
+            # A list saved earlier (made-up names) survives a second run without -HarvestRepo.
+            Set-Content -LiteralPath $cfg -Value '{"vault":"D:\\Old","harvestRepos":["made-up/one","made-up/two"]}'
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            $c = (Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json
+            @($c.harvestRepos) -join ',' | Should Be 'made-up/one,made-up/two'
+            # -HarvestRepo replaces it.
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('made-up/three') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            $c = (Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json
+            @($c.harvestRepos) -join ',' | Should Be 'made-up/three'
+            # A saved entry that isn't a list of names (an object, null, a bare string) is refused and left as it was.
+            foreach ($saved in @('[{"x":1}]', 'null', '"made-up/one"')) {
+                $text = '{"vault":"D:\\Old","harvestRepos":' + $saved + '}'
+                Set-Content -LiteralPath $cfg -Value $text
+                { Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly } | Should Throw "isn't a list of owner/name"
+                (Get-Content -LiteralPath $cfg -Raw).Trim() | Should Be $text
+            }
+            # A saved empty list stays empty; a config with no harvestRepos gets the default.
+            Set-Content -LiteralPath $cfg -Value '{"vault":"D:\\Old","harvestRepos":[]}'
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            @(((Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json).harvestRepos).Count | Should Be 0
+            Set-Content -LiteralPath $cfg -Value '{"vault":"D:\\Old"}'
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            @(((Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json).harvestRepos) -join ',' | Should Be 'ABlueAI/AgentCommandCenter'
+            # -WhatIf shows the kept list and writes nothing.
+            Set-Content -LiteralPath $cfg -Value '{"vault":"D:\\Old","harvestRepos":["made-up/one"]}'
+            $out = @(Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly -DryRun) -join "`n"
+            $out | Should Match 'made-up/one'
+            (Get-Content -LiteralPath $cfg -Raw).Trim() | Should Be '{"vault":"D:\\Old","harvestRepos":["made-up/one"]}'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
     It 'keeps the projects map when run again, and refuses to overwrite a config it cannot read' {
         $root = New-MvTestRoot
         try {

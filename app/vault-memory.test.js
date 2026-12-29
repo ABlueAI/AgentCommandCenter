@@ -231,6 +231,51 @@ test('core: the index reports unreadable and duplicate notes, and supersedes str
   assert.match(core.renderHandoff(idx, '2026-12-20'), /Nothing open/, 'steps expire after 14 days');
 });
 
+test('core: a supersedes list over several lines is read, and a form it can\'t read is reported', () => {
+  const a = core.buildNoteData({ title: 'Old A', task: 'a', project: 'Mako', date: '2026-12-01', decisions: ['Use X'], next: ['Do A'] });
+  const c = core.buildNoteData({ title: 'Old C', task: 'c', project: 'Mako', date: '2026-12-01', decisions: ['Use Z'], next: ['Do C'] });
+  const b = core.buildNoteData({ title: 'New', task: 'b', project: 'Mako', date: '2026-12-02', decisions: ['Use Y'], next: ['Do B'] });
+  // The YAML block list Obsidian's properties panel writes: one "- " item per line under the key.
+  const multi = b.text.replace(/^date: /m, 'supersedes:\n  - task:a\n  - "task:c"\ndate: ');
+  assert.deepEqual(core.parseNote(multi).fields.supersedes, ['task:a', 'task:c']);
+  const idx = core.indexNotes([{ path: a.path, text: a.text }, { path: c.path, text: c.text }, { path: b.path, text: multi }]);
+  assert.deepEqual(idx.problems, []);
+  assert.equal(idx.supersededBy.get('task:a').key, 'task:b');
+  assert.equal(idx.supersededBy.get('task:c').key, 'task:b');
+  assert.doesNotMatch(core.renderHandoff(idx, '2026-12-03'), /Do A|Do C/, 'both superseded tasks drop off');
+  // Items at the key's own indent, "* " items, single quotes and Windows line ends are YAML too.
+  assert.deepEqual(core.parseNote(b.text.replace(/^date: /m, 'supersedes:\n- task:a\ndate: ')).fields.supersedes, ['task:a']);
+  const crlf = b.text.replace(/^date: /m, "supersedes:\n  * task:a\n  - 'task:c'\ndate: ").replace(/\n/g, '\r\n');
+  assert.deepEqual(core.parseNote(crlf).fields.supersedes, ['task:a', 'task:c']);
+  // An empty "supersedes:" is YAML's null: nothing replaced, and no problem.
+  const empty = core.indexNotes([{ path: a.path, text: a.text }, { path: b.path, text: b.text.replace(/^date: /m, 'supersedes:\ndate: ') }]);
+  assert.deepEqual([empty.problems, empty.supersededBy.size], [[], 0]);
+  // Forms it can't read are reported by the note's path, never by what they hold; only the keys it
+  // can read count.
+  for (const [form, why, struck] of [
+    ['supersedes: [task:a, task:c]', 'unquoted list', false],
+    ['supersedes: task:a, task:c', 'plain text', false],
+    ['supersedes:\n  - task:a\n  - not a key', 'an item that is no task key', true],
+    ['supersedes:\n  - ["task:c"]', 'a list as an item', false],
+  ]) {
+    const text = b.text.replace(/^date: /m, `${form}\ndate: `);
+    const r = core.indexNotes([{ path: a.path, text: a.text }, { path: 'Mako/Projects/Mako/Tasks/x/new.md', text }]);
+    assert.equal(r.notes.length, 2, why);
+    assert.equal(r.problems.length, 1, why);
+    assert.match(r.problems[0], /^Mako\/Projects\/Mako\/Tasks\/x\/new\.md: its "supersedes" list can't be read/, why);
+    assert.doesNotMatch(r.problems[0], /task:a|task:c|not a key/, `${why}: the value isn't echoed`);
+    assert.equal(r.supersededBy.has('task:a'), struck, `${why}: task:a is ${struck ? '' : 'not '}struck`);
+    if (struck) assert.equal(r.supersededBy.get('task:a').key, 'task:b', why);
+  }
+  // The task key itself as a list is no key: the note is reported, never kept under an array key.
+  const listed = core.indexNotes([{ path: 'Mako/Projects/Mako/Tasks/x/listed.md', text: a.text.replace(/^mako-task: .*$/m, 'mako-task:\n  - task:a') }]);
+  assert.deepEqual([listed.notes.length, listed.problems.length], [0, 1]);
+  assert.match(listed.problems[0], /no valid "mako-task" key/);
+  // A one-line JSON list, as the writer makes it, still reads with no problem.
+  const one = core.buildNoteData({ title: 'New', task: 'b', project: 'Mako', date: '2026-12-02', supersedes: ['task:a'] });
+  assert.deepEqual(core.indexNotes([{ path: one.path, text: one.text }]).problems, []);
+});
+
 test('core: missing nights are counted from the first night, at most a week back', () => {
   assert.deepEqual(core.missingNights({ today: '2026-12-05', firstNight: '2026-12-03', nightlyDates: ['2026-12-03'] }), ['2026-12-04']);
   assert.deepEqual(core.missingNights({ today: '2026-12-03', firstNight: '2026-12-03', nightlyDates: [] }), []);
@@ -1579,11 +1624,11 @@ test('set-up: step 56\'s .gitignore keeps everything but Mako/ and the vault\'s 
     'private.md', 'Notes/diary.md', 'Makoish/x.md', '.obsidian/plugins/x/main.js', 'Mako/.obsidian/x.json', '.trash/old.md', 'Mako/Shared/.trash/old.md',
     // Pictures, videos and every other non-note type stay out, and so do each PC's own briefs and summaries.
     'Mako/Shared/photo.jpg', 'Mako/Shared/photo.heic', 'Mako/Projects/P/clip.mp4', 'Mako/Shared/scan.pdf', 'Mako/Shared/no-type',
-    'Mako/Briefs/2026-12-03.md', 'Mako/Summaries/2026-12-03.md', 'Mako/Shared/board.canvas', 'Mako/System/state/tidy.json'];
+    'Mako/Briefs/2026-12-03.md', 'Mako/Summaries/2026-12-03.md', 'Mako/Topics.md', 'Mako/Topics/t.md', 'Mako/Shared/board.canvas', 'Mako/System/state/tidy.json'];
   for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x\n'); }
   git(dir, 'add', '-A');
   const tracked = git(dir, 'ls-files').split('\n').filter(Boolean).sort();
-  assert.deepEqual(tracked, ['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/Shared/a.md', 'Mako/Shared/board.canvas', 'Mako/System/Nightly/2026-12-03.md', 'Mako/System/state/tidy.json'], 'S13\'s "Mako index.md" stays local: it links private notes');
+  assert.deepEqual(tracked, ['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/Shared/a.md', 'Mako/Shared/board.canvas', 'Mako/System/Nightly/2026-12-03.md', 'Mako/System/state/tidy.json', 'Mako/Topics/t.md'], 'S13\'s "Mako index.md" stays local: it links private notes');
   assert.ok(tracked.every(vm.isSyncedFile), 'everything it lets in is what sync commits');
   for (const t of core.SYNC_TYPES) assert.ok(patterns.includes(`!/Mako/**/*${t}`), `the .gitignore lets ${t} in, as the sync does`);
 });
@@ -1946,11 +1991,20 @@ test('sync: only text notes go to the vault repository; pictures, videos, briefs
     fs.mkdirSync(path.join(v.vault, 'Mako', d));
     fs.writeFileSync(path.join(v.vault, 'Mako', d, '2026-12-03.md'), `# ${d}\n`);
   }
+  // The Composer's topic index is rebuilt whole on each PC (app/composer/topics.js), so it stays
+  // there too; the topic notes it is built from do sync.
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Topics'));
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Topics', 'made-up-topic.md'), '---\nname: Made-up topic\n---\n');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Topics.md'), '# Topics\n');
   const r = await run(['sync'], v);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /Left 5 file\(s\) on this PC: the sync carries only text notes \(\.md, \.canvas, \.base, \.json, \.jsonl, \.txt\)/);
+  assert.match(r.out, /Left 6 file\(s\) on this PC: the sync carries only text notes \(\.md, \.canvas, \.base, \.json, \.jsonl, \.txt\)/);
   const remote = git(v.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n');
-  assert.deepEqual(remote.sort(), ['Mako/Shared/README.md', 'Mako/Shared/board.canvas', 'Mako/Shared/note.md']);
+  assert.deepEqual(remote.sort(), ['Mako/Shared/README.md', 'Mako/Shared/board.canvas', 'Mako/Shared/note.md', 'Mako/Topics/made-up-topic.md']);
+  assert.equal(vm.isSyncedFile('Mako/Topics.md'), false);
+  assert.equal(vm.isSyncedFile('Mako/topics.MD'), false, 'compared without case, as on Windows');
+  assert.equal(vm.isSyncedFile('Mako/Topics/a.md'), true);
+  assert.equal(vm.isSyncedFile('Mako/Shared/Topics.md'), true, 'only the index itself stays');
   for (const f of ['photo.JPG', 'clip.mp4']) assert.ok(fs.existsSync(path.join(shared, f)), `${f} stays on the PC`);
   // A picture tracked by hand is refused before anything is sent.
   git(v.vault, 'add', 'Mako/Shared/photo.JPG');
@@ -2064,11 +2118,16 @@ test('#808: a file link already in Mako/ is refused before the scan and before s
   const before = git(v.vault, 'rev-parse', 'HEAD');
   const r = await run(['sync'], v);
   assert.equal(r.code, 1);
-  assert.match(r.err, /Refused to sync: 1 changed file\(s\) are or go through a link \(Mako\/Shared\/linked\.md\)/);
+  assert.match(r.err, /Refused to sync: 1 changed file\(s\) are or go through 1 link\(s\) \(Mako\/Shared\/linked\.md\)/);
   assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
   assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
   fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'linked.md'));
   assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/README.md'), null);
+  // The refusal names a link by its own path in the vault, never a file behind it.
+  fs.symlinkSync(outsideDir, path.join(v.vault, 'Mako', 'Shared', 'D'));
+  assert.equal(vm.linkPathOn(v.vault, 'Mako/Shared/D/secret.md'), 'Mako/Shared/D');
+  assert.equal(vm.linkPathOn(v.vault, 'Mako/Shared/README.md'), null);
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'D'));
   assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/not/yet.md'), null);
 });
 
@@ -2111,13 +2170,18 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   // A linked folder under Mako/Shared, never committed: the sync refuses its files before staging.
   const linkedDir = tempDir('linked808');
   fs.writeFileSync(path.join(linkedDir, 'a.md'), 'from outside\n');
+  fs.writeFileSync(path.join(linkedDir, 'b.md'), 'from outside too\n');
   // A link without a note's extension: Git on Linux sees the link itself (not a note type, so it
   // is left on this PC); Git for Windows walks into the junction and lists Mako/Shared/L/a.md,
   // which the link guard refuses (App tests (Windows) on 8ed5322). Either way nothing reaches the
   // vault repository.
   fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L'), 'junction');
   const s0 = await run(['sync'], v);
-  if (s0.code !== 0) assert.match(s0.err, /Refused to sync: 1 changed file\(s\) are or go through a link \(Mako\/Shared\/L\/a\.md\)/);
+  if (s0.code !== 0) {
+    // The count and the link's own name only: the names of the files behind it stay unsaid.
+    assert.match(s0.err, /Refused to sync: 2 changed file\(s\) are or go through 1 link\(s\) \(Mako\/Shared\/L\)/);
+    assert.doesNotMatch(s0.err, /[ab]\.md/);
+  }
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L'), 'the link never reached the vault repository');
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L/a.md'), 'nothing inside it did either');
   fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L'), { force: true });
@@ -2126,7 +2190,7 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   const before = git(v.vault, 'rev-parse', 'HEAD');
   const s1 = await run(['sync'], v);
   assert.equal(s1.code, 1);
-  assert.match(s1.err, /Refused to sync: \d+ changed file\(s\) are or go through a link/);
+  assert.match(s1.err, /Refused to sync: \d+ changed file\(s\) are or go through 1 link\(s\) \(Mako\/Shared\/L\.md\)/);
   assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
   assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
   fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L.md'), { force: true });

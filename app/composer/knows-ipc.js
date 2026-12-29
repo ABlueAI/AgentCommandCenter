@@ -129,7 +129,9 @@ function createKnowsIpc(deps) {
     return guarded('knows-read', () => {
       if (what === 'daily') return { ok: true, daily: dailyStatus() };
       // Each topic's Open button opens its note, so the links the list shows are served.
-      const topics = withSessions(d.knows.serveTopicLinks(d.topics.list()));
+      // listFresh repairs Mako/Topics.md first: the vault sync doesn't carry it, so a topic changed on
+      // another PC reaches this PC's index at this read.
+      const topics = withSessions(d.knows.serveTopicLinks(d.topics.listFresh()));
       if (what === 'topics') return { ok: true, topics };
       const knows = d.knows.overview();
       if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason

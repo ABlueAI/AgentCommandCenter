@@ -388,7 +388,19 @@ function createTopics(deps) {
     return { ...r, action: ph.action };
   }
 
-  return { list, create, close, update, handlePhrase };
+  // list(), after the index is made to match the notes. The vault sync carries the notes in
+  // Mako/Topics/ but not Mako/Topics.md (each PC rewrites it whole, so two PCs would conflict on it),
+  // so a topic opened or closed on another PC reaches this PC's index here, at the next read. A
+  // repair that fails is named in `problems`, never hidden; the list is still given.
+  function listFresh() {
+    const p = prepare(false);
+    if (!p.ok) return p;
+    const l = list();
+    if (l.ok && p.indexError) return { ...l, problems: [...l.problems, { file: INDEX_FILE, detail: `the index could not be repaired (${p.indexError})` }] };
+    return l;
+  }
+
+  return { list, listFresh, create, close, update, handlePhrase };
 }
 
 // The run ledger's view of a topic's sessions: each session ID with its true state from S76's

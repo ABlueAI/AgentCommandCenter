@@ -54,6 +54,31 @@ process.stdout.write('topics: phrases\n');
   eq(T.slugOf('../../etc'), 'etc', 'a slug never carries a path');
 }
 
+process.stdout.write('topics: listFresh rebuilds the index from notes the vault sync brought from another PC\n');
+{
+  const V = path.join(TMP, 'Fresh-Vault');
+  fs.mkdirSync(V);
+  const s = store({ getVaultDir: () => V });
+  s.handlePhrase('new topic: Made-up wombat', { repo: 'AgentCommandCenter' });
+  const idx = path.join(V, 'Mako', 'Topics.md');
+  // Another PC's topic note arrives by sync; this PC's index (never synced) doesn't list it yet.
+  fs.copyFileSync(path.join(V, 'Mako', 'Topics', 'made-up-wombat.md'), path.join(V, 'Mako', 'Topics', 'made-up-quokka.md'));
+  const other = fs.readFileSync(path.join(V, 'Mako', 'Topics', 'made-up-quokka.md'), 'utf8')
+    .replace('mako-topic: made-up-wombat', 'mako-topic: made-up-quokka').replace('"Made-up wombat"', '"Made-up quokka"');
+  fs.writeFileSync(path.join(V, 'Mako', 'Topics', 'made-up-quokka.md'), other);
+  assert(!/Made-up quokka/.test(fs.readFileSync(idx, 'utf8')), 'before the read, the index lacks the synced topic');
+  const l = s.listFresh();
+  eq([l.ok, l.topics.map((t) => t.name), l.problems], [true, ['Made-up quokka', 'Made-up wombat'], []], 'listFresh lists both');
+  assert(/Made-up quokka/.test(fs.readFileSync(idx, 'utf8')), 'and the index now lists the synced topic');
+  // A repair that fails is named, and the list is still given.
+  fs.rmSync(idx);
+  fs.mkdirSync(idx); // a folder where the index file goes: the write fails
+  const bad = s.listFresh();
+  eq([bad.ok, bad.topics.length], [true, 2], 'a failed repair still lists the topics');
+  assert(bad.problems.some((p) => p.file === 'Mako/Topics.md' && /could not be repaired/.test(p.detail)), 'and names the index it could not repair');
+  fs.rmSync(idx, { recursive: true });
+}
+
 process.stdout.write('topics: "new topic" and "close topic" by phrase write the note and the index\n');
 {
   const s = store();

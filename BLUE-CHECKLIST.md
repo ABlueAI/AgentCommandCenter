@@ -1430,7 +1430,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     read that repository, so your private notes outside `Mako/` stay on your PCs and are never
     committed (your layout of 2026-12-22, D-169; D-142). Under `Mako/` too, only text notes go
     (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`): pictures, videos and every other file
-    stay on your PCs, and so do `Mako\Briefs` and `Mako\Summaries`, which Mako writes on each PC
+    stay on your PCs, and so do `Mako\Briefs`, `Mako\Summaries` and `Mako\Topics.md`, which Mako writes on each PC
     for itself (your rule: "i dont want you to have access to my photos or videos, ever."). The
     sync enforces both itself, whatever the `.gitignore` says. Each project's notes go in
     `Mako\Projects\<project>\`, and notes for every project in `Mako\Shared\`:
@@ -1440,7 +1440,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
-    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", "/Mako/**", "!/Mako/**/", "!/Mako/**/*.md", "!/Mako/**/*.canvas", "!/Mako/**/*.base", "!/Mako/**/*.json", "!/Mako/**/*.jsonl", "!/Mako/**/*.txt", "/Mako/Briefs/", "/Mako/Summaries/", ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", "/Mako/**", "!/Mako/**/", "!/Mako/**/*.md", "!/Mako/**/*.canvas", "!/Mako/**/*.base", "!/Mako/**/*.json", "!/Mako/**/*.jsonl", "!/Mako/**/*.txt", "/Mako/Briefs/", "/Mako/Summaries/", "/Mako/Topics.md", ".obsidian/", ".trash/" -Encoding Ascii
     cd D:\Workspace\Mako-Vault; New-Item -ItemType Directory -Force Mako\Shared, Mako\Projects | Out-Null
     cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
     ```
