@@ -106,14 +106,14 @@ const CEILING = Object.freeze([
   }),
 ]);
 
-// A draft's recipients: plain addresses only (Google's create_draft refuses "Name <address>"
-// too), at most this many across to, cc and bcc.
+// A draft's recipients: plain addresses only, an apostrophe in the name included, as in "o'brien"
+// (Google's create_draft refuses "Name <address>" too), at most this many across to, cc and bcc.
 const MAX_DRAFT_RECIPIENTS = 20;
-const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,63}$/;
+const PLAIN_ADDRESS = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,63}$/;
 
 // The recipients a recipient tool's call names, or a refusal reason. An argument outside the rule's
-// fixed recipient and other arguments is refused by name. A recipient argument may be left out, or
-// be one address or a list of addresses; anything else is refused.
+// fixed recipient and other arguments is refused by name. A recipient argument may be left out or be
+// an empty string (both name nobody), one address or a list of addresses; anything else is refused.
 function draftRecipients(rule, args) {
   const recipients = [];
   for (const name of Object.keys(args)) {
@@ -133,7 +133,7 @@ function draftRecipients(rule, args) {
   }
   for (const name of rule.args) {
     const value = own(args, name);
-    if (value === undefined) continue;
+    if (value === undefined || value === '') continue;
     const list = typeof value === 'string' ? [value] : value;
     if (!Array.isArray(list)) return { reason: `The draft's ${name} isn't a list of addresses, so Mako refused it.` };
     for (const address of list) {
@@ -316,14 +316,14 @@ function decide(list, input) {
       ...record,
       recipients: found.recipients,
       allowed: true,
-      reason: `Draft allowed (${shown}). It stays in your Gmail drafts until you send it yourself.`,
+      reason: `Draft allowed (${shown}). It stays in the linked account's Gmail drafts until you send it yourself.`,
       // Shown in the pane itself (Claude Code's systemMessage, documented as shown to the user), so
       // Blue sees who a draft is for before he opens it; whether an allow's reason alone is shown
       // in the pane is not verified (issue #885). The hook runs before the call, so the line says
       // the draft is allowed, not that it was made: Google may still refuse it.
       paneNote: found.recipients.length
-        ? `Gmail draft allowed for: ${shown}. If it is made, it stays in your Gmail drafts until you send it yourself.`
-        : 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.',
+        ? `Gmail draft allowed for: ${shown}. If it is made, it stays in the linked account's Gmail drafts until you send it yourself.`
+        : "Gmail draft allowed with no recipients. If it is made, it stays in the linked account's Gmail drafts until you send it yourself.",
     };
   }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };

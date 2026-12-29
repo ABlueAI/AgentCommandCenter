@@ -145,16 +145,17 @@ allows sending, so it has its own test, `app/connector-gmail.test.js`:
 - **`get_message`** opens one message by its id to read it. It changes nothing.
 - **Recipients.** `create_draft` is the only allowed tool, of any app, that names a recipient. The
   guard reads `to`, `cc` and `bcc` from its own fixed copy of this rule, never from the pane list:
-  each may be left out, or be one address or a list of them; each address must be a plain one
-  (such as `someone@example.com`; no display name, no comma, no control character), and at most 20 in all.
+  each may be left out, or be an empty string, one address or a list of them; each address must be a
+  plain one (such as `someone@example.com` or `pat.o'brien@example.com`; no display name, no comma, no
+  control character), and at most 20 in all.
   Its only other allowed arguments are `subject` and `body`: any other argument (a `recipients` list, a
   raw message, a `To` key) could name a recipient the check never reads, so it is refused by name.
   A subject must be one plain line of text (no line break or other control character, which could
   start a header line with a hidden recipient), and a body must be text.
   Anything else is refused. An allowed draft shows Blue every recipient in the pane itself, as
   the hook's `systemMessage`, which Claude Code's hook docs describe as shown to the user ("Gmail
-  draft allowed for: to: …, cc: …. If it is made, it stays in your Gmail drafts until you send it
-  yourself."), so he sees who it is for before he opens it. The hook runs before the call, so the
+  draft allowed for: to: …, cc: …. If it is made, it stays in the linked account's Gmail drafts
+  until you send it yourself."), so he sees who it is for before he opens it. The hook runs before the call, so the
   line says "allowed", not "made": Google may still refuse the draft. The allow's reason says the
   same (whether Claude Code shows that reason in the pane is not verified; issue #885), and its
   log line carries them in a `recipients` field. A draft's body is never

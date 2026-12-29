@@ -235,7 +235,7 @@ test("a draft's answer and log line show Blue every recipient, in to, cc and bcc
   assert.equal(decision.permissionDecision, 'allow');
   assert.equal(
     decision.permissionDecisionReason,
-    'Draft allowed (to: ana@example.com, cc: ben.lee+work@mail.example.org, bcc: cy@example.net). It stays in your Gmail drafts until you send it yourself.',
+    "Draft allowed (to: ana@example.com, cc: ben.lee+work@mail.example.org, bcc: cy@example.net). It stays in the linked account's Gmail drafts until you send it yourself.",
   );
   const [line] = logLines(env);
   assert.deepEqual(line.recipients, ['to: ana@example.com', 'cc: ben.lee+work@mail.example.org', 'bcc: cy@example.net']);
@@ -250,10 +250,10 @@ test("an allowed draft's recipients are shown in the pane itself, not only in th
   assert.equal(full.hookSpecificOutput.permissionDecision, 'allow');
   assert.equal(
     full.systemMessage,
-    'Gmail draft allowed for: to: ana@example.com, bcc: cy@example.net. If it is made, it stays in your Gmail drafts until you send it yourself.',
+    "Gmail draft allowed for: to: ana@example.com, bcc: cy@example.net. If it is made, it stays in the linked account's Gmail drafts until you send it yourself.",
   );
   const none = callFull(env, `${GMAIL}create_draft`, { subject: 'Notes', body: 'x' });
-  assert.equal(none.systemMessage, 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.');
+  assert.equal(none.systemMessage, "Gmail draft allowed with no recipients. If it is made, it stays in the linked account's Gmail drafts until you send it yourself.");
   assert.equal('systemMessage' in callFull(env, `${GMAIL}search_threads`, { query: 'x' }), false, 'a read shows no pane line');
   const send = callFull(env, `${GMAIL}send_message`, { to: ['ana@example.com'] });
   assert.equal(send.hookSpecificOutput.permissionDecision, 'deny');
@@ -278,6 +278,11 @@ test('a draft whose recipients are not plain addresses, or too many, is refused'
     { to: ['ana@example.com, ben@example.com'] },
     { to: ['ana@example.com\nbcc: x@example.com'] },
     { to: [''] },
+    { to: ' ' },
+    { to: '"ana"@example.com' },
+    { to: 'ana`x@example.com' },
+    { to: "ana@o'brien.com" }, // an apostrophe is part of a name, never of a domain
+    { to: '’ana@example.com' }, // a typographic apostrophe
     { to: [7] },
     { to: { address: 'ana@example.com' } },
     { to: 'ana@example' },
@@ -303,6 +308,24 @@ test('an empty recipient list is allowed as no recipients', (t) => {
   const decision = call(env, `${GMAIL}create_draft`, { to: [], subject: 's', body: 'b' });
   assert.equal(decision.permissionDecision, 'allow');
   assert.deepEqual(logLines(env)[0].recipients, []);
+});
+
+test('a recipient field left as an empty string names nobody, so the draft is allowed', (t) => {
+  const env = setup(t);
+  const full = callFull(env, `${GMAIL}create_draft`, { to: 'ana@example.com', cc: '', bcc: '', subject: 's', body: 'b' });
+  assert.equal(full.hookSpecificOutput.permissionDecision, 'allow');
+  assert.match(full.systemMessage, /^Gmail draft allowed for: to: ana@example\.com\. /);
+  assert.deepEqual(logLines(env)[0].recipients, ['to: ana@example.com']);
+  const none = callFull(env, `${GMAIL}create_draft`, { to: '', subject: 's', body: 'b' });
+  assert.match(none.systemMessage, /^Gmail draft allowed with no recipients\. /);
+});
+
+test("an address with an apostrophe in its name is a plain address, and is shown whole", (t) => {
+  const env = setup(t);
+  const full = callFull(env, `${GMAIL}create_draft`, { to: ["pat.o'brien@example.com"], subject: 's', body: 'b' });
+  assert.equal(full.hookSpecificOutput.permissionDecision, 'allow');
+  assert.match(full.systemMessage, /^Gmail draft allowed for: to: pat\.o'brien@example\.com\. /);
+  assert.deepEqual(logLines(env)[0].recipients, ["to: pat.o'brien@example.com"]);
 });
 
 test('a draft with an argument the guard does not check is refused by name, so no recipient slips past', (t) => {
