@@ -71,7 +71,7 @@ then merges, newest first at every level. Each repository and session node carri
 and newest merge time, so a folded node still says how much is under it.
 
 The brain tab's right panel shows it as "Merged-work history" (issue #878): folded, it counts every
-merge and session; "Show by plan session" lists this repository's sessions newest first, and a
+merge and plan session, with the merges of no plan session apart; "Show by plan session" lists this repository's sessions newest first, and a
 session opens to its newest 10 merges, with "Show 50 older" down to its first. Each read sends every
 merge of at most 300 sessions (`HISTORY_SESSIONS` in app/brain-right.js); the counts cover all of them.
 

@@ -107,6 +107,17 @@ section('1. The drift check catches each way out of the fence');
   const threw = policy.webReadingFenceProblems({ definitions: [{ file: 'w.md', text: scoutText }], fencedRoles: ['web-scout'], checkFenced: () => { throw new Error('x'); } });
   assert(threw.length === 1 && threw[0].problem === P.FENCE_REFUSED && threw[0].detail === 'check-threw:Error', 'a fence check that throws counts as refused, with the error class');
   assert(one(reviewerText).length === 0 && one(scoutText, ['web-scout']).length === 0, 'the tracked reviewer (unfenced) and web-scout (fenced) pass');
+  // S80 part 2c (d): Mako's own worker question tool is the one MCP tool that is not web-reading.
+  // It reaches only Mako's local pipe (worker-wiring.js); any other tool of that server, or a
+  // look-alike name, still counts as web-reading.
+  assert(policy.isWebReadingTool('mcp__mako-worker__ask') === false, "Mako's worker question tool (mcp__mako-worker__ask) is not web-reading");
+  for (const t of ['mcp__mako-worker__fetch', 'mcp__mako-worker__ask_web', 'mcp__mako-dispatch__start_pane', 'mcp__mako_worker__ask', 'mcp__mako-worker__*']) {
+    assert(policy.isWebReadingTool(t), t + ' still counts as web-reading');
+  }
+  const asker = one(reviewerText.replace('tools: Read, Grep, Glob', 'tools: Read, Grep, Glob, mcp__mako-worker__ask'));
+  assert(asker.length === 0, 'an unfenced role may declare the worker question tool');
+  const fencedAsker = one(scoutText.replace('tools: WebSearch, WebFetch, Read, Write', 'tools: WebSearch, WebFetch, Read, Write, mcp__mako-worker__ask'), ['web-scout']);
+  assert(fencedAsker.length === 1 && fencedAsker[0].detail === policy.REASON.TOOL_NOT_ALLOWED, 'a fenced web role still may not add it (its allowlist is unchanged)');
 }
 
 section('2. Every tracked role passes against main.js');
@@ -124,6 +135,9 @@ section('2. Every tracked role passes against main.js');
     .map((d) => parseRoleFrontmatter(d.text).name).sort();
   assert(webReaders.length > 0 && webReaders.every((r) => FENCED_ROLES.has(r)),
     'the web-reading roles (' + webReaders.join(', ') + ') are all fenced');
+  const builder = roles.find((d) => d.file === 'builder.md');
+  assert(builder && parseRoleFrontmatter(builder.text).tools.indexOf('mcp__mako-worker__ask') !== -1,
+    'the builder role lists the worker question tool, so a Composer lane can ask Blue (S80 part 2c (d))');
 }
 
 section('3. No subagent in .claude/agents/ reads the web');

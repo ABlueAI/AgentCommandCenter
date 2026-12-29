@@ -277,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '', rootExists: null, rootPath: null };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -389,7 +389,28 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  // A run saved while this scan was going on may have been missed by it: scan once more for it.
+  if (libState.rescanAfter) {
+    libState.rescanAfter = false;
+    showNewLibraryRun();
+  }
   return outcome;
+}
+
+// Mako worker D, item 0 (c): a Claude Video Scout run saved to the Library shows there at once.
+// Returns false when it can't, so the pane can say to press Refresh:
+// - a Library never opened in this window scans when it is first opened, so it needs nothing (true);
+// - a Library report open in the reader holds a handle that every scan replaces in main
+//   (library-ipc.js), so a scan behind Blue's back would leave its Ask refused as stale: no scan;
+// - a scan already going on may have listed the folder before this run was saved, so it is
+//   followed by one more scan.
+// The reader stays as it is (preserveReader): it shows a Library report only in the case above.
+function showNewLibraryRun() {
+  if (!libState.loaded) return true;
+  if (libState.selectedHandle !== null) return false;
+  if (libState.scanning) { libState.rescanAfter = true; return true; }
+  refreshLibrary({ preserveReader: true });
+  return true;
 }
 
 function clearReader() {
@@ -1664,6 +1685,10 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// Worker F item 4b: the Resume offer waits for main's start-up status check (session-resume-view.js). Made
+// here, before offerResume, so it exists before any launch; the setup-state listener below feeds it.
+const statusWait = (window.ccSessionResumeView && window.ccPaneStatus && window.ccPaneStatusBadge)
+  ? window.ccSessionResumeView.createStatusWait() : null;
 // The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
 // (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
 // (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
@@ -1709,6 +1734,13 @@ async function offerResume() {
     // S19: while Pause all is on nothing starts, and the row stays on offer (Start fresh dismisses
     // the session only after its pane started, so a refused one is still offered later).
     if (pauseAll && pauseAll.refuseStart(resume ? 'a resumed pane' : 'a fresh pane')) return false;
+    // Worker F item 4b: a pane started while main still checks Claude status at start-up never
+    // reports, so wait for that check (at most 20 s), then go on and say how to get its status.
+    if (statusWait) {
+      if (statusWait.waiting()) appendLog(window.ccSessionResumeView.WAITING_LOG);
+      const waited = await statusWait.whenSettled();
+      if (!waited.settled) appendLog(window.ccSessionResumeView.TIMED_OUT_LOG);
+    }
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
       // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
@@ -1717,6 +1749,9 @@ async function offerResume() {
       const started = new Promise((resolve) => { acknowledged = resolve; });
       const id = await openInAppTerminal({
         worktree: row.worktree, role: row.role || undefined, cli: 'claude',
+        // The model and effort the pane was started with ("Hard task": opus, xhigh), from main's
+        // record; main checks both again. None recorded: the defaults, as before.
+        model: row.model || undefined, effort: row.effort || undefined,
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
         onStarted: acknowledged,
       });
@@ -2033,8 +2068,20 @@ function brainNoteStatus(view) {
     }
     // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
     // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
+    // The Activity list records it now, tab shown or not, so the line has the time it happened.
+    brainActivityNote();
     brainRefreshSoon();
   }
+}
+// S18: what each open pane is doing, noted for the brain tab's Activity list. No screen is read and
+// nothing is drawn, so it runs while the tab is hidden too (brain-stage.js noteActivity).
+let brainActivityLogged = false;
+function brainActivityNote() {
+  if (!brainStage) return;
+  const facts = [];
+  for (const id of terms.keys()) { const p = brainInput(id, { screen: false }); if (p) facts.push(p); }
+  try { brainStage.noteActivity(facts); }
+  catch { if (!brainActivityLogged) { brainActivityLogged = true; appendLog('[brain] REFUSED: a change could not be noted for the Activity list (activity-failed)\n'); } }
 }
 // Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
 // paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
@@ -2051,12 +2098,13 @@ function brainResolveProject(t) {
   t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
-function brainInput(id) {
+// opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
+function brainInput(id, opts) {
   const t = terms.get(id);
   if (!t || !t.brain) return null;
   brainResolveProject(t);
   const s = brainStatus.get(id);
-  const screen = brainScreenLines(t);
+  const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
@@ -2091,7 +2139,9 @@ function brainInputs() {
 // while hidden, so a pane closed off-screen still joins the stage's finished list.
 let brainRefreshFrame = null;
 let brainStageStale = false;
-function brainStageOnScreen() { return !document.hidden && brainTabShowing(); }
+// A minimized window counts as hidden too (windowAway, issue #906): document.hidden misses it on
+// Windows, so without it a minimized Mako on the brain tab kept redrawing (last look on PR #955).
+function brainStageOnScreen() { return !document.hidden && !windowAway && brainTabShowing(); }
 function brainRefresh(opts) {
   if (!brainStage) return;
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
@@ -2602,6 +2652,11 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
+  // stall is time passing, not an event. This first one is the starting point: a pane opened from
+  // now on is a change.
+  brainActivityNote();
+  setInterval(brainActivityNote, 5000);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
@@ -2625,8 +2680,8 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
@@ -2875,7 +2930,7 @@ async function boot() {
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
   // Issue #906: a minimized window stops the shark, and a restore starts it again.
-  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });
+  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
@@ -3157,15 +3212,20 @@ if (paneStatusBadge) {
 }
 if (paneStatusSetup) {
   window.ccPaneStatus.onSetupState((setup) => {
+    if (statusWait) statusWait.note(setup);
     const shown = paneStatusSetup.render(setup);
     aquariumNoteSetup(shown && shown.state);
   });
   // Ask once at startup so the control is honest before main pushes anything.
   Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    // A state main pushed meanwhile is newer than this first read, so it is kept.
+    // A failed read waits for nothing: the Resume would otherwise stall its full limit.
+    if (statusWait && !statusWait.current()) statusWait.note(shown || { state: 'unread' });
     if (shown) aquariumNoteSetup(shown.state);
     // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
     else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
   }).catch(() => {
+    if (statusWait && !statusWait.current()) statusWait.note({ state: 'unread' });
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
@@ -3279,7 +3339,7 @@ function setupSTTControls() {
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
     else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
       // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
-      sttNotice('Dictation failed. Recording kept: press Try again in the control room. Details in Logs.', 15000);
+      sttNotice('Dictation failed. Recording kept: press Try again on the Terminals tab of the control room. Details in Logs.', 15000);
     } else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
     else if (st === 'idle') sttNotice('', 0);
     const el = $('#sttStatus'); if (el) el.textContent = (st && st !== 'idle') ? (st + (detail ? ' — ' + detail : '')) : '';
@@ -3318,13 +3378,13 @@ function setupSTTControls() {
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
       if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
       // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
-      // works on every tab while Try again sits in the control room: the first press only says so,
+      // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
       // and a second press within 10 seconds records the new one.
       if (typeof stt.hasRetry === 'function' && stt.hasRetry()) {
         if (!(sttReplaceKeptUntil > Date.now())) {
           sttReplaceKeptUntil = Date.now() + 10000;
           appendLog('[stt] a new dictation was held: a recording is kept for Try again\n');
-          sttNotice('A recording is kept for Try again in the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
+          sttNotice('A recording is kept for Try again on the Terminals tab of the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
           return false;
         }
         appendLog('[stt] the kept recording is dropped for a new dictation (pressed again)\n');
@@ -4714,6 +4774,9 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
       writeClaudeVideoPane(id, result.saved.ok
         ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
         : `Not saved to the Library: ${result.saved.error}`);
+      if (result.saved.ok && !showNewLibraryRun()) {
+        writeClaudeVideoPane(id, 'Press Refresh in the Library to list it (a report is open there).');
+      }
     }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');
