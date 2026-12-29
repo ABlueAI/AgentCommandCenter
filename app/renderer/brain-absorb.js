@@ -10,6 +10,8 @@
 //     note yet, keeps the task on the stage;
 //   * its pane has nothing going on: its turn ended, or it is idle. Working, needing Blue, held,
 //     stalled, failed or unknown keeps it;
+//   * the project's folders were read after that quiet began, so the commit compared is the one the
+//     agent left; an older reading, a kept answer included, never counts for work done since;
 //   * Blue isn't looking at it: the task whose In-focus card is open stays until he leaves the card.
 // It comes back by itself when its pane works, asks or fails again. A read that fails, or a PR list
 // main says is short (an open PR may be missing), changes nothing: no task leaves on it, and one that
@@ -45,14 +47,15 @@
     return newest.state === 'MERGED' || newest.state === 'CLOSED' ? { number: newest.number, state: newest.state } : null;
   }
 
-  // What one read asks for. panes: [[pane id, its folder]]. -> { found: Map(pane id -> { number, state }),
+  // What one read asks for. panes: [[pane id, its folder]]; readAt:
+  // when the folders' reading began (ms). -> { found: Map(pane id -> { number, state, readAt }),
   // why: '' or the reason nothing may be decided now, quiet: true when that is only "not read yet" }.
   function finished(input) {
-    const { panes, repo, worktrees, worktreesListed, prs, prsNote, refreshFailed, name } = input || {};
+    const { panes, repo, worktrees, readAt, worktreesListed, prs, prsNote, refreshFailed, name } = input || {};
     const found = new Map();
     for (const [id, worktree] of Array.isArray(panes) ? panes : []) {
       const pr = donePrFor({ worktree, repo, worktrees, prs });
-      if (pr) found.set(id, pr);
+      if (pr) found.set(id, { ...pr, readAt });
     }
     if (refreshFailed) return { found, why: 'agents-not-read', quiet: false };
     if (!worktreesListed || !Array.isArray(prs)) return { found, why: 'not-read-yet', quiet: true };
@@ -81,11 +84,15 @@
     return m ? m[1] : '';
   }
 
-  // Whether a task leaves the stage. done: Map(pane id -> { number, state }), the finished PRs whose
-  // note main found.
-  function absorbs(task, done, focusId) {
-    return !!task && done instanceof Map && done.has(task.id) && task.id !== focusId
-      && QUIET.has(task.status) && task.stalled !== true && (task.state === 'idle' || task.state === 'ended') && task.receiptFailed !== true;
+  function quiet(task) {
+    return !!task && QUIET.has(task.status) && task.stalled !== true && (task.state === 'idle' || task.state === 'ended') && task.receiptFailed !== true;
+  }
+
+  // Whether a task leaves the stage. done: Map(pane id -> { number, state, readAt }), the finished PRs
+  // whose note main found; quietSince: when this pane was first seen quiet (ms).
+  function absorbs(task, done, focusId, quietSince) {
+    return quiet(task) && done instanceof Map && done.has(task.id) && task.id !== focusId
+      && Number.isFinite(quietSince) && done.get(task.id).readAt >= quietSince;
   }
 
   // The words for the Activity list, so a node that left the stage is never a mystery.
@@ -122,5 +129,5 @@
     return copy;
   }
 
-  return { donePrFor, finished, settle, repoName, absorbs, absorbedWord, fly, FLY_MS, FADE_MS };
+  return { donePrFor, finished, settle, repoName, quiet, absorbs, absorbedWord, fly, FLY_MS, FADE_MS };
 });

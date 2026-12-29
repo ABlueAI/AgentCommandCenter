@@ -676,6 +676,9 @@ async function scenarioAbsorb() {
     for (const [i, state] of [[0, 'turn ended'], [1, 'turn ended'], [2, 'working']]) send('pane-status-view', { paneId: ids[i], state });
     await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.nodes().length === 3 && Array.isArray(state.agentPrs) && state.agentPrs.length === 3)`);
     const nodes = async () => (await run(`window.__t.nodes().map((n) => n.id)`)).map((id) => ids.indexOf(id)).sort();
+    // The folders are read again once the panes went quiet, as the 5-minute timer does.
+    const reread = async () => { await run(`refreshAgents().then(() => true)`); await sleep(100); };
+    await run(`brainRefresh(); true`); await reread();
     const ask = async () => { const n = control.noteAsks.length; await run(`brainRightRefresh(); true`); const end = Date.now() + 5000; while (control.noteAsks.length === n && Date.now() < end) await sleep(20); await sleep(100); };
     await ask();
     out.unreadable = await nodes();
@@ -715,6 +718,16 @@ async function scenarioAbsorb() {
     send('pane-status-view', { paneId: ids[0], state: 'working' });
     await run(`window.__t.waitFor(() => window.__t.nodes().length === 3, 3000)`);
     out.back = await nodes();
+    // Its turn ends, with the note and the old reading of its folder: it stays until the folder is read
+    // again, and then only if it holds no newer commit.
+    control.noted = { ok: true, noted: [501] };
+    send('pane-status-view', { paneId: ids[0], state: 'turn ended' });
+    await run(`window.__t.waitFor(() => { brainRefresh(); return brainStage.state().tasks.some((t) => /one/.test(t.title) && t.state === 'ended'); }, 3000)`);
+    await ask(); await run(`brainRefresh(); true`);
+    out.staleReading = await nodes();
+    control.worktrees = control.worktrees.map((w) => (w.branch === 'claude/one' ? { ...w, head: '1'.repeat(40) } : w));
+    await reread(); await ask(); await run(`brainRefresh(); true`);
+    out.newerCommit = await nodes();
     // Less motion: the second task only fades, where it stands.
     await motion('reduce');
     control.noted = { ok: true, noted: [502] };

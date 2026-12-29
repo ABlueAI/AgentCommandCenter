@@ -2720,7 +2720,7 @@ function brainAbsorbRefresh() {
   const name = A.repoName(state.githubUrl);
   const panes = Array.from(terms, ([id, t]) => [id, t.worktree]);
   const worktrees = state.worktrees;
-  const { found, why, quiet } = A.finished({ panes, repo, worktrees, worktreesListed: worktreesListedFor === repo, prs: state.agentPrs, prsNote: state.agentPrsNote, refreshFailed: !!repo && agentRefreshFailedFor === repo, name });
+  const { found, why, quiet } = A.finished({ panes, repo, worktrees, readAt: worktreesReadAt, worktreesListed: worktreesListedFor === repo, prs: state.agentPrs, prsNote: state.agentPrsNote, refreshFailed: !!repo && agentRefreshFailedFor === repo, name });
   if (why) { if (!quiet && found.size) refused(why); return; }
   const settle = (noted) => {
     brainAbsorbDone = A.settle({ kept: brainAbsorbDone, panes, worktrees, found, noted });
@@ -3501,6 +3501,7 @@ let agentRefreshFailedFor = '';
 // Which repo's worktree list state.worktrees holds (set only by a successful read), so the brain
 // tab can tell "not one of this repo's folders" from "the list isn't read yet".
 let worktreesListedFor = '';
+let worktreesReadAt = 0; // when the reading of state.worktrees began (ms), for brain-absorb.js
 
 async function refreshRepos() {
   const generation = repoChangeGeneration;
@@ -3574,6 +3575,7 @@ async function onRepoChange(repo) {
 async function refreshAgents() {
   const repo = state.repo;
   const generation = ++worktreeRefreshGeneration;
+  const readAt = Date.now();
   appendLog('[TIMING] refreshAgents: listWorktrees START\n');
   let all;
   let failure = '';
@@ -3598,6 +3600,7 @@ async function refreshAgents() {
   // main's list-worktrees answers [] when Git fails, and a real repo always lists its primary
   // checkout, so an empty answer is an unread list: the brain tab keeps "Repo unknown" and asks again.
   worktreesListedFor = all.length > 0 ? repo : '';
+  worktreesReadAt = readAt;
   renderAgents();
   requestAgentPrs(repo);
   refreshBranchStatuses();

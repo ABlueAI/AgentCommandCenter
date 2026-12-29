@@ -38,13 +38,14 @@ process.stdout.write('\none read, and what the next one keeps\n');
 
 process.stdout.write('\nwhen a task leaves the stage\n');
 const task = (over) => Object.assign({ id: 'p1', status: 'turn ended', state: 'ended', stalled: false }, over);
-const noted = new Map([['p1', { number: 5, state: 'MERGED' }]]);
-eq(A.absorbs(task(), noted, null), true, 'its PR is finished, its note is written and its turn ended');
-eq(A.absorbs(task({ status: 'idle', state: 'idle' }), noted, null), true, 'or its pane is idle');
-eq(A.absorbs(task(), new Map(), null), false, 'no note written yet: it stays');
-eq(A.absorbs(task(), noted, 'p1'), false, 'Blue has its card open: it stays');
+const noted = new Map([['p1', { number: 5, state: 'MERGED', readAt: 100 }]]);
+eq([A.absorbs(task(), noted, null, 101), A.absorbs(task(), noted, null, undefined)], [false, false], 'its folder was read before it went quiet, or that moment is unknown: it stays');
+eq(A.absorbs(task(), noted, null, 100), true, 'its PR is finished, its note is written and its turn ended');
+eq(A.absorbs(task({ status: 'idle', state: 'idle' }), noted, null, 50), true, 'or its pane is idle');
+eq(A.absorbs(task(), new Map(), null, 50), false, 'no note written yet: it stays');
+eq(A.absorbs(task(), noted, 'p1', 50), false, 'Blue has its card open: it stays');
 for (const [status, state, more] of [['working', 'working'], ['attention', 'needs'], ['failed', 'needs'], ['unknown', 'idle'], ['turn ended', 'held'], ['turn ended', 'ended', { receiptFailed: true }], ['idle', 'needs', { stalled: true }], ['exited', 'exited']]) {
-  eq(A.absorbs(task(Object.assign({ status, state }, more)), noted, null), false, `${status} / ${state}${more ? ` ${JSON.stringify(more)}` : ''}: it stays`);
+  eq(A.absorbs(task(Object.assign({ status, state }, more)), noted, null, 50), false, `${status} / ${state}${more ? ` ${JSON.stringify(more)}` : ''}: it stays`);
 }
 eq(A.absorbedWord({ number: 5, state: 'CLOSED' }), 'PR #5 closed, note written: into the shark', 'the Activity list says why the node went');
 

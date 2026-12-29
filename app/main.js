@@ -3116,8 +3116,8 @@ ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
 ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
 ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // ---- S81: absorb: which finished PRs have their vault note (app/vault-task-notes.js) -------------
-// Read-only, trusted sender only; the repo name and the numbers are checked there, and only numbers
-// come back, never a note's text.
+// Read-only, trusted sender only; the repo name and the numbers are checked there; numbers come back,
+// and the vault paths of notes it skipped, never a note's text.
 const taskNotes = createTaskNotes({ fs, openVault: () => vaultKnows.openVault() });
 handleTrustedIpc('brain-task-notes', (repo, numbers) => taskNotes.read(repo, numbers));
 // ---- S18: the brain tab's right panel: the brief's own words and this week's merges -----------

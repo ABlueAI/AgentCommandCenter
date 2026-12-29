@@ -859,7 +859,7 @@
       // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
       // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
       activity: [], noted: null, activityOpen: false,
-      done: new Map(), absorbed: new Set(), // S81 absorb: the finished PRs with their note (setDone), and the tasks off the stage for it
+      done: new Map(), absorbed: new Set(), quietSince: new Map(), // S81 absorb: the finished PRs with their note (setDone), the tasks off the stage for it, and since when each quiet pane has been quiet
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -1668,6 +1668,9 @@
       for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, at: t }); }
       // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
       for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
+      // S81 absorb: when each pane went quiet, noted while the tab is hidden or paused too.
+      for (const b of built) if (!d.absorb || !d.absorb.quiet(b)) st.quietSince.delete(b.id); else if (!st.quietSince.has(b.id)) st.quietSince.set(b.id, t);
+      for (const id of st.quietSince.keys()) if (!open.has(id)) st.quietSince.delete(id);
     }
 
     // S81 (V8, absorb): brain-absorb.js decides which tasks leave the stage and draws the flight.
@@ -1677,7 +1680,7 @@
       const A = d.absorb;
       if (!A) return;
       for (const b of built) {
-        if (!A.absorbs(b, st.done, st.focusId)) { st.absorbed.delete(b.id); continue; }
+        if (!A.absorbs(b, st.done, st.focusId, st.quietSince.get(b.id))) { st.absorbed.delete(b.id); continue; }
         if (st.absorbed.has(b.id)) continue;
         st.absorbed.add(b.id);
         st.activity.push({ at: t, id: b.id, title: b.title, word: A.absorbedWord(st.done.get(b.id)) });

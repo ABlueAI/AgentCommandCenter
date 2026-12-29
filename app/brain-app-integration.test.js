@@ -249,6 +249,7 @@ process.stdout.write('\nS81 absorb: a finished task flies into the shark once it
   eq([B.afterFailedRead, B.afterShortList, B.afterRecovery], [[1, 2], [1, 2], [[1, 2], 1]], 'a failed read or a short PR list after it left doesn\'t bring it back, and it never flies twice');
   eq(B.failedReadLogs, [1, 1, 1], 'and Logs name each reason once');
   eq(B.back, [0, 1, 2], 'a pane that works again is back on the stage');
+  eq([B.staleReading, B.newerCommit], [[0, 1, 2], [0, 1, 2]], 'a follow-up that ended stays: first its folder must be read again, then a newer commit keeps it');
   const [r0, r1] = B.reduced || [];
   assert(r0 && r1 && Math.abs(r0.x - r1.x) < 0.001 && Math.abs(r0.y - r1.y) < 0.001 && r0.w === r1.w && r1.opacity < 1, `with less motion asked for it fades without moving (got ${JSON.stringify(B.reduced)})`);
   eq(B.reducedLeft, [0, 2], 'and leaves the stage the same way');
