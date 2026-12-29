@@ -57,8 +57,8 @@
     Object.freeze({ keys: 'Up / Down, Enter', action: 'Pick and run a palette command', scope: 'Palette open' }),
     Object.freeze({ keys: 'F8', action: 'Jump to the next pane that needs you, oldest first', scope: 'Every tab, both layouts' }),
     Object.freeze({ keys: 'F or right-click', action: 'Favourite or unfavourite a repo on the rail (favourites stay first, in your order)', scope: 'Rail emblem focused' }),
-    Object.freeze({ keys: 'Esc', action: 'Close "What Mako knows"', scope: 'While it is open' }),
     Object.freeze({ keys: 'Alt Up / Alt Down', action: 'Move a favourite repo up or down the rail', scope: 'Rail emblem focused' }),
+    Object.freeze({ keys: 'Esc', action: 'Close "What Mako knows"', scope: 'While the keyboard is in it' }),
   ]);
 
   // The Settings page's sections (brief 8). Sections whose controls come with a later step say so

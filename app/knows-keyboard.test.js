@@ -1,7 +1,8 @@
 'use strict';
 // Run: node app/knows-keyboard.test.js   (Linux: under xvfb-run -a)
 //
-// S18 (docs/DESIGN-BRIEF-1.1.md 3.6, "every control is reachable by Tab ... Esc closes them"): the
+// S18 (docs/DESIGN-BRIEF-1.1.md 3.6, "every control is reachable by Tab"; "dialogs trap focus and Esc
+// closes them", of which this panel, being no dialog, takes the Esc and not the trap): the
 // brain tab's "What Mako knows" panel worked with the keyboard alone, in a REAL Electron window
 // running the real index.html, preload.js and app.js, over the real knows modules and a small vault
 // on disk, with real key events. Only main's other channels are stand-ins. This one file is both
@@ -82,7 +83,7 @@ function harness() {
       out.opened = [await shown(), await at()];
       await press('Tab');
       out.firstTab = await at();
-      await run('brainRefresh(); true');
+      out.refreshed = await run(`(() => { const on = brainStageOnScreen(); brainRefresh(); return on; })()`);
       out.afterRefresh = await at();
       await press('Escape');
       out.closed = [await shown(), await at()];
@@ -100,16 +101,20 @@ function harness() {
       out.searchFirst = [await shown(), await run(`document.querySelector('#makoKnows .mk-knows-query').value`)];
       await press('Escape');
       out.searchSecond = [await shown(), await at()];
-      // A topic phrase half typed is kept; after a topic is made the panel is drawn again and keeps the keyboard.
+      // A half-typed topic phrase is there again after the panel was closed; after a topic is made the panel is drawn again and keeps the keyboard.
       await open();
       await run(`document.querySelector('#makoKnows .mk-topic-input').focus(); true`);
       type('new topic: Harness topic');
       await until(`document.querySelector('#makoKnows .mk-topic-input').value.endsWith('Harness topic')`);
       await press('Escape');
-      out.topicFirst = [await shown(), await at(), await run(`document.querySelector('#makoKnows .mk-topic-input').value`)];
+      out.topicFirst = [await shown(), await at()];
+      await run(`window.__old = document.querySelector('#makoKnows .mk-topic-input'); true`);
+      await press('Enter');
+      if (!await until(`document.querySelector('#makoKnows .mk-topic-input') !== window.__old`)) throw new Error('the panel was not drawn again');
+      out.topicBack = [await shown(), await run(`document.querySelector('#makoKnows .mk-topic-input').value`)];
       await run(`document.querySelector('#makoKnows .mk-topic-input').focus(); true`);
       await press('Enter');
-      out.topicMade = await until(`/Harness topic/.test(document.querySelector('#makoKnows [data-section="topics"]').textContent) && document.querySelector('#makoKnows .mk-topic-input').value === ''`);
+      out.topicMade = await until(`document.querySelector('#makoKnows .mk-topic-input').value === ''`) && await until(`/Harness topic/.test(document.querySelector('#makoKnows .mk-topic[data-topic]').textContent)`);
       out.afterRedraw = await at();
       await press('Escape');
       out.topicClosed = [await shown(), await at()];
@@ -120,9 +125,19 @@ function harness() {
       out.elsewhere = [await shown(), await at()];
       await run('knowsToggle(false); true');
       out.elsewhereClosed = [await shown(), await at()];
+      // Opened with the keyboard on nothing, as a click on the shark's body leaves it.
+      await run(`document.activeElement.blur(); knowsToggle(true); true`);
+      out.fromNothing = [await shown(), await at()];
+      await press('Escape');
+      out.fromNothingClosed = [await shown(), await at()];
+      // The Library reader left maximized in the hidden control room doesn't take the key.
+      await open();
+      out.maximized = await run(`libMaximizer.toggle('lib-reader', document.getElementById('libReader'))`);
+      await press('Escape');
+      out.maximizedClosed = [await shown(), await at(), await run('libMaximizer.maximizedId')];
       finish({ ok: true, out });
     } catch (e) { finish({ ok: false, error: String((e && e.stack) || e) }); }
-  });
+  }).catch((e) => finish({ ok: false, error: `set-up: ${String((e && e.stack) || e)}` }));
 }
 
 function checks() {
@@ -141,21 +156,23 @@ function checks() {
   const args = process.platform === 'linux' ? ['--no-sandbox', __filename] : [__filename];
   const res = spawnSync(require('electron'), args, { cwd: __dirname, env, encoding: 'utf8', timeout: 90000 });
   const line = String(res.stdout || '').split('\n').find((l) => l.startsWith('{"ok"'));
-  const report = line ? JSON.parse(line) : { ok: false, error: `no report; exit ${res.status}; ${String(res.stderr).slice(-1500)}` };
+  const report = line ? JSON.parse(line) : { ok: false, error: `no report; exit ${res.status}; ${res.error ? res.error.message : ''}; ${String(res.stderr).slice(-1500)}` };
   eq(report.ok, true, `the real page ran (${report.error || 'ok'})`);
   if (report.ok) {
     const o = report.out;
     const CLOSE = 'Close "What Mako knows"';
     eq([o.booted, o.opened], [true, [true, 'makoKnows']], 'Enter on the Mako button opens the panel, and the panel has the keyboard');
-    eq([o.firstTab, o.afterRefresh], [CLOSE, CLOSE], 'the next Tab is its Close button, which keeps the keyboard through the tab\'s own refresh');
+    eq([o.firstTab, o.refreshed, o.afterRefresh], [CLOSE, true, CLOSE], 'the next Tab is its Close button, which keeps the keyboard through the tab\'s own refresh');
     eq(o.closed, [false, 'makoShark'], 'Esc closes the panel and the Mako button has the keyboard again');
     eq(o.closeButton, [false, 'makoShark'], 'so does Enter on Close');
     eq([o.found, o.searchFirst], [true, [true, '']], 'a search by keys finds the note; Esc in the search box clears the words and leaves the panel open');
     eq(o.searchSecond, [false, 'makoShark'], 'a second Esc closes it');
-    eq(o.topicFirst, [true, 'makoKnows', 'new topic: Harness topic'], 'Esc in a half-typed topic phrase keeps the words and the panel');
+    eq([o.topicFirst, o.topicBack], [[false, 'makoShark'], [true, 'new topic: Harness topic']], 'Esc in a half-typed topic closes the panel, and the words are there when it opens again');
     eq([o.topicMade, o.afterRedraw], [true, 'makoKnows'], 'after Enter makes the topic, the panel is drawn again and still has the keyboard');
     eq(o.topicClosed, [false, 'makoShark'], 'and Esc still closes it');
     eq(o.elsewhere, [true, 'makoMessageInput'], 'Esc in the message box does not close the panel');
+    eq([o.fromNothing, o.fromNothingClosed], [[true, 'makoKnows'], [false, 'makoShark']], 'opened with the keyboard on nothing, Esc gives it to the Mako button');
+    eq([o.maximized, o.maximizedClosed], [true, [false, 'makoShark', 'lib-reader']], 'a reader left maximized on the hidden control room does not take the Esc');
     eq(o.elsewhereClosed, [false, 'makoMessageInput'], 'closing the panel from elsewhere does not move the keyboard');
   }
   process.stdout.write(`\nknows-keyboard: ${passed} passed, ${failed} failed\n`);

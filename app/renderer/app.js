@@ -2300,7 +2300,6 @@ function brainConvoRefresh() {
 // checks isTrusted before calling these). A refusal is drawn with its reason, never a blank panel.
 let knowsOpen = false;
 let knowsBusy = false;
-let knowsOpener = null; // what had the keyboard when the panel opened (the Mako button)
 function knowsRefusedLine(where, r) {
   const reason = r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'read-failed';
   const detail = r && typeof r.detail === 'string' && r.detail ? `: ${r.detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200)}` : '';
@@ -2349,15 +2348,23 @@ function knowsShow(node) {
   // or after an action, not on the 5-second refresh.
   const host = brainStage.knowsHost;
   const hadKeyboard = host.contains(document.activeElement);
+  // A half-typed topic phrase is Blue's words: it is there again when the panel is next drawn.
+  const typed = host.querySelector('.mk-topic-input');
+  const words = typed ? typed.value : '';
   host.replaceChildren(node);
+  const topic = host.querySelector('.mk-topic-input');
+  if (topic && words) topic.value = words;
   if (hadKeyboard && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
 }
-// Design brief 3.6: Esc closes the panel, from anywhere in it. In a box with words in it, Esc is for
-// the words first: the search box clears itself, and a topic phrase is kept, out of the box.
+// Esc closes the panel, from anywhere in it (design brief 3.6 asks this of dialogs; this panel is no
+// dialog, so the keyboard isn't trapped in it). In the search box with words in it, Esc clears them
+// first, as in every search box. It is read on the way down (window, capture), before a pane left maximized in the hidden control room
+// takes the key.
 function knowsKeydown(e) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-  const box = e.target;
-  if (box.tagName === 'INPUT' && box.value) { if (box.type !== 'search') brainStage.knowsHost.focus({ preventScroll: true }); return; }
+  if (!knowsOpen || !brainStage || !brainStage.knowsHost.contains(e.target)) return;
+  e.stopPropagation();
+  if (e.target.type === 'search' && e.target.value) return;
   e.preventDefault();
   knowsToggle(false);
 }
@@ -2383,12 +2390,12 @@ function knowsToggle(force) {
   const wasOpen = knowsOpen;
   const hadKeyboard = host.contains(document.activeElement);
   knowsOpen = typeof force === 'boolean' ? force : !knowsOpen;
-  if (knowsOpen && !wasOpen) knowsOpener = document.activeElement;
   host.hidden = !knowsOpen;
   // The keyboard goes into the panel as it opens, so the next Tab is its Close button and not the
-  // stage behind it, and back to where it was as the panel closes.
-  if (knowsOpen && !wasOpen) { host.tabIndex = -1; host.onkeydown = knowsKeydown; host.focus({ preventScroll: true }); }
-  if (!knowsOpen && hadKeyboard && knowsOpener && knowsOpener.isConnected) knowsOpener.focus({ preventScroll: true });
+  // stage behind it, and to the Mako button as the panel closes (a click on the shark opens it too).
+  if (knowsOpen && !wasOpen) { host.tabIndex = -1; window.addEventListener('keydown', knowsKeydown, true); host.focus({ preventScroll: true }); }
+  const makoButton = document.getElementById('makoShark');
+  if (!knowsOpen && hadKeyboard && makoButton) makoButton.focus({ preventScroll: true });
   if (knowsOpen) knowsRefresh();
 }
 // S82: the control room's Topics list and dispatch log (V5), in its Logs view. The dispatch log is
