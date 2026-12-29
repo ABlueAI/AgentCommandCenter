@@ -501,4 +501,4 @@ function mergeOrder(counted, passing, m) {
   return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }
 
-module.exports = { mergeList, compute, HOLD_LABELS };
+module.exports = { mergeList, compute, codexSays, HOLD_LABELS };
