@@ -365,7 +365,8 @@ if (sharedBlocks.length > 0) {
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
   assert(pacing.includes('at most 24 pushes and at most 120 GitHub writes') && pacing.includes('never retry in a loop'),
     'the pacing section has 24 pushes, 120 writes and no retry loop');
-  assert(flat.includes("fix Codex's, the final security check's or the second review's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
+  assert(flat.includes("fix Codex's, the final security check's or the second review's findings (as a draft again, step 3)") && flat.includes('except the five in "How work flows" step 5')
+    && flat.includes('fix what a last look that says NO found on a finished PR (D-190: the newest last look on its latest head, posted by an agent login and edited by no one else; as a draft again, back through its reviews, only while a run is left under the caps, else Mako main decides)')
     && !flat.includes('optional reviewer') && flat.includes('required second reviewer') && flat.includes('given after the latest head was pushed'),
     "step 5's post-ready push list, the review loop's count, Who does what and the latest-head timing agree");
   assert(flat.includes('A comment by any other account, `ABlueAgent` included, never counts')
