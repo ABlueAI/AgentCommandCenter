@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { stripComments } = require('./test-helpers/strip-comments');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -100,8 +101,8 @@ process.stdout.write('\nthe policy is PURE and safe to load as a classic rendere
 // ---------------------------------------------------------------------------
 {
   const src = fs.readFileSync(POLICY_PATH, 'utf8');
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')
-    .filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  // Comments go, strings, templates and regexes stay whole (#1011); a comment-only line is left blank.
+  const code = stripComments(src);
 
   assert(!/require\s*\(/.test(code), 'it calls require() nowhere — no fs, no path, no Electron');
   assert(!/\bprocess\./.test(code), 'it reads no process state');

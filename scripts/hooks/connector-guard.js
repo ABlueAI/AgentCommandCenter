@@ -90,6 +90,20 @@ const CEILING = Object.freeze([
       Object.freeze({ tool: 'mcp__claude_ai_Gmail__create_draft', args: Object.freeze(['to', 'cc', 'bcc']), otherArgs: Object.freeze(['subject', 'body']) }),
     ]),
   }),
+  Object.freeze({
+    id: 'google-calendar',
+    serverName: 'claude.ai Google Calendar',
+    source: 'claudeai',
+    // Read only: Calendar has no draft tool.
+    tools: Object.freeze([
+      'mcp__claude_ai_Google_Calendar__list_calendars',
+      'mcp__claude_ai_Google_Calendar__list_events',
+      'mcp__claude_ai_Google_Calendar__search_events',
+      'mcp__claude_ai_Google_Calendar__get_event',
+      'mcp__claude_ai_Google_Calendar__suggest_time',
+    ]),
+    requiredArgs: Object.freeze([]),
+  }),
 ]);
 
 // A draft's recipients: plain addresses only (Google's create_draft refuses "Name <address>"

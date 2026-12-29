@@ -100,6 +100,15 @@ eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its
 eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
+// S18: the finished card's Open PR, by real clicks in the running app.
+eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
+assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
+assert(/^Not opened: worktrees-not-listed\. Git could not list/.test(S.openPrUnlistedNotice || '') && Array.isArray(S.openPrUnlistedOpened) && S.openPrUnlistedOpened.length === 0, `S18: when git listed no folders, Open PR says git failed and opens nothing, never "pick its project" (got ${JSON.stringify(S.openPrUnlistedNotice)})`);
+eq(S.openPrShellOpened, [], 'S18: and opens nothing');
+eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
+assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');
+assert(/^Not opened: open-failed\./.test(S.openPrRefusedNotice || ''), `S18: when open-external refuses, the find line says the browser was not opened (got ${JSON.stringify(S.openPrRefusedNotice)})`);
+assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: and Logs has open-external\'s reason');
 
 process.stdout.write('\nCtrl+F, grouping and Open pane\n');
 eq(S.findFocused, 'makoStageFind', 'a real Ctrl+F on the brain tab focuses find');
@@ -210,6 +219,18 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
   assert(/Vault not readable\./.test(K.refusedText || '') && (K.refusedText || '').includes(`Folder: ${K.missingPath}`) && /Reason: ENOENT/.test(K.refusedText || ''), 'a missing vault: "Vault not readable" with its path and reason');
 }
 
+process.stdout.write('\nthe Activity list: changes made while Blue is on the control room\n');
+{
+  const A = (report.scenarios || {}).away || {};
+  const got = A.entries || [];
+  const sent = A.sent || [];
+  assert(A.tabHidden === true, 'the brain tab was not on screen while the pane changed');
+  eq(got.map((e) => e.word), ['New', 'Working', 'Needs you', 'Working'], 'a pane opened, asked and answered while the tab was hidden: every change is listed once');
+  // Each line's time is its own change's (within half a second), not the time the tab was shown.
+  assert(sent.length === 3 && sent.every((t, i) => got[i + 1] && Math.abs(got[i + 1].at - t) < 500), `each with the time it happened (got ${JSON.stringify(got.map((e) => e.at - (sent[0] || 0)))} against ${JSON.stringify(sent.map((t) => t - sent[0]))}, shown at ${(A.shownAt || 0) - (sent[0] || 0)})`);
+  assert((A.lines || []).length === 4 && /: Working$/.test(A.lines[0]) && /: New$/.test(A.lines[3]), `and drawn newest first (got ${JSON.stringify(A.lines)})`);
+}
+
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');
@@ -225,9 +246,61 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
   eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
   eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
+  eq(V.lookSetRunning, true, 'S81: a look picked on the Settings page is taken');
+  eq(V.lookAfterSet, { name: 'Rosette', shell: '#4a2fc8', hot: '#ffd6a0', deep: '#ff4f7a', core: 0.9 }, 'and the running drawing switches to Rosette with Rosette\'s own glow at once');
+  eq(V.lookStatusRunning, '', 'with no "next starts it" note');
+  eq(V.lookGlowRunning, true, 'a glow change after it is taken');
+  eq(V.lookGlowAfter, { name: 'Rosette', core: 0.45 }, 'and keeps the look: 50% of Rosette\'s 0.9');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');
+}
+
+process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
+{
+  const L = (report.scenarios || {}).sharkLookSaved || {};
+  const o = L.orion || {}; const b = L.badGlow || {}; const u = L.unknown || {};
+  eq(o.started, true, 'the shark starts with uiSharkLook saved');
+  eq(o.drawn, { name: 'Orion', hot: '#ffd1e8', deep: '#ff3fa4', core: 0.8 }, 'a saved Orion is drawn as Orion with its own glow (none saved)');
+  eq([o.list, o.state], ['orion', 'orion'], 'and the Colours list and the shell start on Orion');
+  eq(o.glow, o.ownGlow, 'and the glow controls start on Orion\'s own glow');
+  eq([o.lookLine, o.glowLine], [false, false], 'with no fallback line in Logs');
+  eq(b.drawn, { name: 'Veil', hot: '#ff8fd0', deep: '#7a3cff', core: 0.7 }, 'a bad saved glow gives the look\'s own glow in the drawing, not Dusk\'s');
+  eq(b.glow, b.ownGlow, 'and in the glow controls, so the two agree');
+  eq([b.list, b.glowLine, b.lookLine], ['veil', true, false], 'and Logs say the saved glow was not recognised');
+  eq(u.drawn && u.drawn.name, 'Dusk', 'an unknown saved look falls back to Dusk');
+  eq([u.list, u.state, u.lookLine], ['dusk', 'dusk', true], 'with the list on Dusk and a Logs line');
+}
+
+  process.stdout.write('\nIssue #974 (from #973): the shark starts again after a graphics reset, in the running app\n');
+{
+  const R = (report.scenarios || {}).sharkRestart || {};
+  const rounds = Array.isArray(R.rounds) ? R.rounds : [];
+  eq(R.started, true, 'the shark starts on the brain tab');
+  eq(R.loseContext, true, 'the shark\'s canvas offers WEBGL_lose_context, so a real reset can be made');
+  eq(rounds.length, 4, 'four resets are made in one session');
+  for (let i = 0; i < 3; i++) {
+    const r = rounds[i] || {};
+    eq(r.lostNote, { text: 'The shark stopped (webgl-context-lost)', error: true }, `reset ${i + 1}: losing the graphics says the shark stopped, in the error colour`);
+    eq(r.canvases, 1, `reset ${i + 1}: after the graphics come back there is exactly one canvas in the stage`);
+    eq(r.newCanvas, true, `reset ${i + 1}: and it is a new canvas, not the lost one`);
+    eq(r.newRenderer, true, `reset ${i + 1}: and a new renderer draws it`);
+    eq(r.note, { text: 'The shark is drawing again', error: false }, `reset ${i + 1}: the stage says "The shark is drawing again", not in the error colour`);
+    eq(r.logLine, true, `reset ${i + 1}: Logs say it started again (${i + 1} of 3)`);
+  }
+  const last = rounds[3] || {};
+  eq(last.note, { text: 'The shark stopped after a graphics reset; it started again 3 times, so it stays off until Mako restarts', error: true }, 'reset 4: past the limit the stage says the shark stays off, in the error colour');
+  eq(last.newRenderer, false, 'reset 4: and no new renderer starts');
+  eq(last.logLine, true, 'reset 4: and Logs say it was refused at the limit');
+  assert(typeof R.errorColour === 'string' && typeof R.plainColour === 'string' && R.errorColour !== R.plainColour, `the error colour differs from the plain note's colour (got ${JSON.stringify([R.errorColour, R.plainColour])})`);
+  const O = R.oldCanvas || {};
+  eq(O.started, true, 'old canvas: a fresh session\'s shark starts');
+  eq(O.firstNote, 'The shark is drawing again', 'old canvas: the first reset starts the shark again');
+  eq(O.afterOldLost, { text: 'The shark is drawing again', error: false, sameRenderer: true, clock: true }, 'old canvas: a "lost" event from the canvas the restart let go is ignored (the new shark keeps drawing)');
+  eq(O.afterOldRestored, { sameRenderer: true, restarts: 1 }, 'old canvas: a "restored" event from it is ignored too, and uses up no restart');
+  eq(O.secondNote, 'The shark is drawing again', 'old canvas: a second real reset straight after still starts the shark again');
+  eq(O.restartsAfter, 2, 'old canvas: and that one counts as the second restart');
+  eq(O.canvases, 1, 'old canvas: one canvas in the stage at the end');
 }
 
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);

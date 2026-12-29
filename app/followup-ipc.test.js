@@ -205,6 +205,26 @@ runAsyncSuite('followup-ipc', async () => {
     assert(r2.ok === false && r2.error === 'report-too-large-for-follow-up' && over.counters.children.length === 0,
       'a report over 200,000 units refuses BEFORE the child spawns (fail closed, never truncated)');
   }
+  // Last-look follow-up from PR #957: a report Claude made (route 'claude') is never sent to
+  // Gemini. The follow-up box answers with Gemini, and Blue never asked for that on a Claude report.
+  for (const req of [LIB_REQ(), PANE_REQ()]) {
+    const claude = makeIpc({ readReport: async () => ({ ...GOOD_READ, route: 'claude' }) });
+    const r = await claude.ipc.handleAsk(claude.ev, req);
+    assert(r.ok === false && r.error === 'claude-report-not-sent-to-gemini' && claude.counters.children.length === 0,
+      `a Claude report (${req.source}) is refused with zero Gemini calls`);
+    assert(claude.counters.logs.some((l) => l.indexOf('claude-report-not-sent-to-gemini') !== -1),
+      `that refusal is logged, not silent (${req.source})`);
+  }
+  for (const route of ['sdk', 'cli', null, undefined]) {
+    const gem = makeIpc({ readReport: async () => ({ ...GOOD_READ, route }) });
+    const r = await gem.ipc.handleAsk(gem.ev, LIB_REQ());
+    assert(r.ok === true && gem.counters.children.length === 1, `a Gemini report (route ${route}) still gets its follow-up`);
+  }
+  {
+    const odd = makeIpc({ readReport: async () => ({ ...GOOD_READ, route: 'Claude' }) });
+    const r = await odd.ipc.handleAsk(odd.ev, LIB_REQ());
+    assert(r.ok === false && odd.counters.children.length === 0, 'an unknown route (any spelling but sdk or cli) is refused too: fail closed');
+  }
 
   // ── question policy through the handler (main is authoritative) ────────────────────────────
   {
