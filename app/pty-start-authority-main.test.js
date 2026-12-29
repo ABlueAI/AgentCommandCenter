@@ -904,6 +904,19 @@ process.exitCode = 1;
     assert(hardRow && hardRow.model === 'opus' && hardRow.effort === 'xhigh', 'a Hard task row in the offer carries its model and effort');
     const gone = offer.ok && offer.rows.find((r) => r.sessionId === SID_GONE);
     assert(gone && gone.worktreeMissing === true, 'a pane whose folder is gone is flagged');
+    // S100 (f): the offer names an agent from main's own saved records, and says when it can't.
+    assert(hardRow.agent === null && offer.namesUnread === false, 'a pane in a folder Mako made no agent in has no name');
+    const namesPath = path.join(USER_DATA, 'agent-records.json');
+    const agentRow = async () => { const o = await offerIpc(goodEvent); return { o, row: o.rows.find((x) => x.sessionId === SID_HARD) }; };
+    fs.writeFileSync(namesPath, JSON.stringify({ version: 1, records: [{ id: 'abcdefgh', repo: REPO, worktree: OTHER_REPO, branch: 'agent/abcdefgh',
+      name: 'Fixture name', taskText: 'A task', provider: 'claude', createdAt: '2026-10-27T09:00:00.000Z', automatic: false }] }));
+    const namedOffer = await agentRow();
+    assert(JSON.stringify(namedOffer.row.agent) === JSON.stringify({ name: 'Fixture name', taskText: 'A task', createdAt: '2026-10-27T09:00:00.000Z' }),
+      'a pane in an agent\'s folder carries its name, task and date, and nothing else of the record');
+    fs.writeFileSync(namesPath, '{broken');
+    const unreadOffer = await agentRow();
+    assert(unreadOffer.o.ok === true && unreadOffer.o.namesUnread === true && unreadOffer.row.agent === null, 'an unreadable names file still offers the panes, and is said');
+    fs.rmSync(namesPath);
 
     const refusedResumes = [
       ['a different folder', { role: 'builder', cli: 'claude', cwd: OTHER_REPO, resumeSessionId: SID }],

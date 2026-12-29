@@ -110,6 +110,7 @@ function renderer(ipc = {}) {
     window: {
       addEventListener: noop,
       ccAuthorityChoice: require('./authority-choice'),
+      ccAgentList: require('./agent-list'),
       ccAgentTokenView: require('./agent-token-view'),
       ccAudioModuleHealth: { createAudioModuleHealth: noop },
       ccQuickLinksView: { createQuickLinksView: noop },

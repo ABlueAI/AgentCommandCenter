@@ -154,6 +154,19 @@ process.stdout.write('\nprovider badge\n');
   assert(p(wt('/x/a', 'agent/a'), null, []) === null, 'nothing known: no badge');
 }
 
+process.stdout.write('\nS100 (f): the name for the panes, tabs, Ctrl K and the resume list\n');
+{
+  const rec = (o) => Object.assign({ name: null, taskText: null, createdAt: '2026-12-03T12:00:00Z' }, o);
+  assert(L.nameOf(rec({ name: 'Fix it', taskText: 'A task' }), now) === '\u201cFix it\u201d', 'a typed name, in quotation marks, exactly as typed');
+  assert(L.nameOf(rec({ taskText: 'A task' }), now) === '3 Dec · A task', 'no name: the date and the task');
+  assert(L.nameOf(rec({}), now) === '3 Dec', 'no name and no task: the date, never a branch or a folder');
+  assert(L.nameOf(null, now) === null && L.nameOf(undefined, now) === null && L.nameOf({ createdAt: 'x' }, now) === null, 'no record, or nothing to say: null');
+  assert(L.paneLabel(rec({ name: 'Fix it' }), 'Builder', now) === '\u201cFix it\u201d · Builder' && L.paneLabel(null, 'Builder', now) === null, 'a pane adds what runs in it, and an unknown folder keeps its own words');
+  const trees = [wt('D:/W/repo-a', 'agent/a'), wt('C:/Store/abc', 'agent/abc', null, rec({ name: 'N' }))];
+  assert(L.recordFor('c:\\store\\ABC\\', trees).name === 'N', 'the folder is matched as Windows does, whichever slashes and case');
+  assert(L.recordFor('D:\\W\\repo-a', trees) === null && L.recordFor('', trees) === null && L.recordFor(undefined, trees) === null && L.recordFor('x', null) === null, 'no record for a folder Mako did not make, or none at all');
+}
+
 process.stdout.write('\nremembered groups\n');
 {
   assert(L.validOpenGroups([]) && L.validOpenGroups(['automatic', 'finished']), 'known groups are accepted');

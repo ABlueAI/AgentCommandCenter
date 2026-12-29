@@ -306,6 +306,7 @@ const LEDGER = 'admission-ledger.json';
     const sentBefore = r.record.sent.length;
     const withoutRecords = await list(trusted, r.userDataDir);
     await list(trusted, r.userDataDir);
+    assert(withoutRecords[1].recordUnread === true && !('recordUnread' in listed[1]), 'S100 (f): the list is told the names could not be read, so it can say so');
     assert(withoutRecords.length === 2 && !withoutRecords[1].record && fs.readFileSync(path.join(r.userDataDir, 'agent-records.json'), 'utf8') === '{broken',
       'a malformed record file is kept as it is and the list still works without it');
     assert(r.record.sent.slice(sentBefore).filter((line) => /^agent records refused: agent-records-invalid/.test(line)).length === 1,

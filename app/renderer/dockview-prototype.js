@@ -444,9 +444,39 @@
         host.log(`[dockview] REFUSED addPane: add-panel-failed (${paneId})\n`);
         return { ok: false, reason: 'add-panel-failed' };
       }
+      showTabNames();
       return { ok: true };
     }
 
+
+    // ---- S100 (f): the agent's name on its tab ---------------------------------------------------
+    //
+    // A name is SHOWN on the live tab and never part of a layout. A pane id is reused after a restart
+    // (pty1 is a new pane every time), so a name kept in a saved arrangement would come back on
+    // another agent's tab. describeLayout() therefore puts the neutral title ("Terminal 3") back into
+    // everything toJSON gives, and showTabNames() sets the names again after a panel is added and
+    // after every fromJSON. It also keeps the layout validator's title rules exactly as they were.
+    function describeLayout() {
+      const layout = api.toJSON();
+      const panels = layout && layout.panels;
+      if (panels && typeof panels === 'object') {
+        for (const id of Object.keys(panels)) {
+          const neutral = panelPolicy.defaultTitleFor(id);
+          if (neutral && panels[id]) panels[id].title = neutral;
+        }
+      }
+      return layout;
+    }
+
+    function showTabNames() {
+      if (typeof host.paneTabName !== 'function') return;
+      for (const id of hostedPanes.keys()) {
+        const name = host.paneTabName(id);
+        if (!name) continue;
+        try { api.getPanel(id).api.setTitle(name); }
+        catch { host.log(`[dockview] the tab of ${id} keeps its number: its name could not be set\n`); }
+      }
+    }
 
     // ---- Phase C: layout persistence ------------------------------------------------------------
     //
@@ -542,6 +572,7 @@
         // layout fragments, and no state content may reach the Logs tab.
         return { ok: false, reason: REASON.APPLY_THREW, applied: true };
       }
+      showTabNames();
       return { ok: true, applied: true };
     }
 
@@ -598,7 +629,7 @@
       const elements = new Map();
       for (const [id, record] of hostedPanes) elements.set(id, record.element);
       let layout = null;
-      try { layout = api.toJSON(); } catch { layout = null; }
+      try { layout = describeLayout(); } catch { layout = null; }
       let activePaneId = null;
       try { activePaneId = (api.activePanel && api.activePanel.id) || null; } catch { activePaneId = null; }
       return { ids: [...hostedPanes.keys()], elements, layout, activePaneId, counts: ownershipCounts() };
@@ -679,7 +710,7 @@
     async function saveArrangement() {
       return runExclusive('save', async () => {
         let current = null;
-        try { current = api.toJSON(); } catch { current = null; }
+        try { current = describeLayout(); } catch { current = null; }
         if (!current) {
           return refuseOperation('save', REASON.LAYOUT_SHAPE,
             'Save refused: the layout engine could not describe the current arrangement. Nothing was saved.');

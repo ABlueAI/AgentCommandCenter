@@ -183,6 +183,37 @@
     return { quoted, date, title, text };
   }
 
+  // ---- S100 (f): the name Blue gave an agent, everywhere it shows -----------------------------------
+  // The list, the pane's header, its tab, Ctrl K and the resume list all take their words from the
+  // agent's saved record through these three, so they can't drift apart. Text only, as labelOf's.
+
+  /**
+   * nameOf(record, now) -> the name in quotation marks, exactly as typed; without one, the date it was
+   * made and its task text; null without a record. Never a branch or a folder name.
+   */
+  function nameOf(record, now) {
+    if (!record || typeof record !== 'object') return null;
+    const { quoted, date } = labelOf({ path: '', branch: '' }, record, null, now);
+    if (quoted) return quoted;
+    const task = typeof record.taskText === 'string' && record.taskText ? shortTitle(record.taskText) : '';
+    return [date, task].filter(Boolean).join(' · ') || null;
+  }
+
+  // The record of the agent whose folder this is, among the worktrees on screen.
+  function recordFor(folder, worktrees) {
+    const key = pathKey(folder);
+    if (!key || !Array.isArray(worktrees)) return null;
+    const wt = worktrees.find((w) => w && pathKey(w.path) === key);
+    return (wt && wt.record) || null;
+  }
+
+  // A pane's words: the name first, so a narrow tab cuts the tail and not the name, then what runs in
+  // the pane (its role, or its CLI). Null without a record: the caller keeps the words it had.
+  function paneLabel(record, runs, now) {
+    const name = nameOf(record, now);
+    return name && runs ? `${name} · ${runs}` : name;
+  }
+
   /**
    * buildModel(worktrees, { prs, panes, now }) -> { live, groups, liveCounts }
    *   worktrees  [{ path, branch, head?, record? }] (the primary checkout already removed)
@@ -247,7 +278,7 @@
   const api = {
     MAX_VISIBLE_LIVE, AUTOMATIC_PATTERNS, STATUS, STATUS_ORDER, STATUS_LABEL, GROUP, GROUP_ORDER,
     GROUP_LABEL, OTHER_SUB_LABEL, PROVIDER_LABEL, NEEDS_PANE_STATES,
-    pathKey, otherAppOf, automaticPatternOf, providerOf, labelOf, formatDate, shortTitle, buildModel,
+    pathKey, otherAppOf, automaticPatternOf, providerOf, labelOf, nameOf, recordFor, paneLabel, formatDate, shortTitle, buildModel,
     groupCount, validOpenGroups, mergedPrOf: (wt, prs) => mergedPrOf(wt, indexPrs(prs), prs),
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
