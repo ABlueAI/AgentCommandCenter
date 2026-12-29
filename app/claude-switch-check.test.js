@@ -2,12 +2,22 @@
 // Run: node app/claude-switch-check.test.js. Issue #1156 part 1 (row S96): the version check for every
 // Claude pane but the apps pane. How main.js uses it: pty-start-authority-main.test.js, "#1156".
 
-const test = require('node:test');
+const { test: nodeTest, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge } = require('./claude-switch-check');
 const { MIN_CLAUDE_VERSION, compareVersions } = require('./connector-launch');
+
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  nodeTest(name, async () => {
+    try { await run(); passed++; }
+    catch (error) { failed++; throw error; }
+  });
+}
+after(() => process.stdout.write(`claude-switch-check: ${passed} passed, ${failed} failed\n`));
 
 const line = (v) => `${v} (Claude Code)`;
 function rig({ executable = 'C:\\made-up\\claude.exe', version = '2.1.358' } = {}) {
@@ -122,10 +132,10 @@ test('the message names a known reason and never an unexpected text', async () =
   r.answer = () => ({ ok: false, raw: null, reason: 'version-probe-timeout' });
   await r.check.refresh();
   assert.match(r.check.verdict().message, /longer than 15 seconds/);
-  r.answer = () => { throw new TypeError('C:\\Users\\made-up'); };
+  r.answer = () => { throw new TypeError('C:\\made-up\\secret'); };
   await r.check.refresh();
   assert.match(r.check.verdict().message, /\(the check failed: TypeError\).*claude --version/);
-  r.answer = () => ({ ok: false, raw: null, reason: 'C:\\Users\\made-up' });
+  r.answer = () => ({ ok: false, raw: null, reason: 'C:\\made-up\\secret' });
   await r.check.refresh();
   assert.match(r.check.verdict().message, /\(the check failed\)/);
 });
