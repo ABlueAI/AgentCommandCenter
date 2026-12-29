@@ -11,11 +11,14 @@
 //      can't be read;
 //   3. the new one changes the level, which must be saved, with the rest of the old settings kept.
 // A second run damages the old files between the two (PLANTED) and must fail exactly the checks it should
-// trip. A damage that goes unnoticed fails the run.
+// trip, with a Logs line for each damaged file. A damage that goes unnoticed fails the run.
+// A third run does step 1's clicks in THIS checkout's own Mako. The next change uses them as its old ones, so
+// a change that moves a button (or renames what the planted run damages) without updating them must fail
+// here, not on every change after it.
 //
 // In CI the old one is the commit this change is merged onto (HEAD^1), so each change is checked against the
 // `main` Blue has just before it. The clicks in the old Mako are the old checkout's own (its copy of `useMako`),
-// so a change may move a button; the first change that has this file uses its own.
+// so a change may move a button if it updates `useMako` too; the first change that has this file uses its own.
 //
 // Not covered: a jump over many versions, going back to an older Mako, keys and the safe phrase (Windows
 // encrypts them for the user), agents made in the New agent window, and the vault.
@@ -30,8 +33,20 @@ const NEXT_LEVEL = 'minimum';
 const LINK = Object.freeze({ label: 'Made-up link', url: 'https://example.com/made-up' });
 const DAY_MS = 86400000;
 const PLANTED = Object.freeze(['level', 'link', 'mode', 'offer', 'resume', 'logs']);
-// A Logs line about something Mako saved and now can't use.
-const UNREADABLE = /\[(authority|settings|build-mode|quick-links|session-memory|resume|hygiene)\][^\n]*(could not (be )?read|can't be read|not recognised|unreadable|invalid|malformed|refused)/i;
+// Settings the clicks don't touch, with values that aren't the defaults (app/main.js SETTING_KEYS).
+const OTHER_SETTINGS = Object.freeze({ ttsSpeed: 1.25, uiSharkLook: 'orion', agentGroupsOpen: ['finished'] });
+// How Logs names each saved file it can't use. `damaged`: the planted run damages that file.
+const UNUSABLE = "(could not (be )?read|couldn't read|can't be read|not recognised|unreadable|invalid|malformed|refused)";
+const FILES = Object.freeze([
+  { name: 'settings.json', damaged: true, says: new RegExp(`\\[(authority|settings)\\].*${UNUSABLE}`, 'i') },
+  { name: 'settings.json (the look)', damaged: false, says: /\[(shell|brain)\] stored .*not recognised/i },
+  { name: 'quick-links.json', damaged: true, says: new RegExp(`\\[quick-links(-ui)?\\].*${UNUSABLE}`, 'i') },
+  { name: 'build-modes.json', damaged: true, says: new RegExp(`\\[build-mode\\].*${UNUSABLE}`, 'i') },
+  { name: 'session-memory.json', damaged: true, says: new RegExp(`(\\[(session-memory|resume|hygiene)\\]|Session memory).*${UNUSABLE}`, 'i') },
+  { name: 'the saved pane layout', damaged: false, says: /\[dockview-layout\].*refused/i },
+  { name: 'pane-status-install-id', damaged: false, says: /pane status: .*(couldn't (read|save)|didn't hold a valid id)/i },
+  { name: 'agent-records.json', damaged: false, says: /agent records refused/i },
+]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(pred, ms) {
@@ -50,8 +65,10 @@ function plantedProblem(failed, want) {
   return [missed.length ? `not noticed: ${missed.join(', ')}` : '', extra.length ? `also failed: ${extra.join(', ')}` : ''].filter(Boolean).join('; ');
 }
 
-/** The Logs lines that say a saved file or setting can't be used. */
-const unreadable = (log) => String(log).split('\n').filter((l) => UNREADABLE.test(l));
+/** The Logs lines that say a saved file can't be used, each with the file: [{ name, line }]. */
+const unreadable = (log) => String(log).split('\n').flatMap((line) => FILES.filter((f) => f.says.test(line)).map((f) => ({ name: f.name, line })));
+/** The damaged files Logs says nothing about. */
+const unsaid = (found) => FILES.filter((f) => f.damaged && !found.some((x) => x.name === f.name)).map((f) => f.name);
 
 /** The older checkout's `app` folder, refused when it isn't one or is this very checkout. */
 function oldApp(dir) {
@@ -111,6 +128,22 @@ function damage(ctx) {
   }
 }
 
+async function shot(ctx, m, name) {
+  if (!ctx.opts.artifactsDir) return;
+  fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+  await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-${name}.png`), timeout: 10000 });
+}
+
+/** The folders and settings both kinds of run start from. */
+function seed(ctx) {
+  ctx.repo('alpha');
+  const repo = ctx.repo('beta');
+  const folder = ctx.agentWorktree(repo, 'update-task');
+  ctx.writeSettings(Object.assign({ projectsRoot: ctx.paths.projects, selectedRepo: repo }, OTHER_SETTINGS), 'stable');
+  return { repo, folder };
+}
+const endDate = () => new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
+
 function installStub(ctx) {
   const calls = ctx.installClaudeStub(); // sets MAKO_E2E_CLAUDE_LOG for this copy's launches
   // Elsewhere than Windows a stand-in for PowerShell runs the same command, enough to work on this file.
@@ -134,15 +167,7 @@ function scenario(planted) {
         process.stdout.write(`    . ${ok ? 'holds' : 'fails'}: ${label}${ok ? '' : ` (${detail})`}\n`);
         return !!ok;
       };
-      const shot = async (m, name) => {
-        if (!ctx.opts.artifactsDir) return;
-        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
-        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-${name}.png`), timeout: 10000 });
-      };
-      const other = ctx.repo('alpha');
-      const repo = ctx.repo('beta');
-      const folder = ctx.agentWorktree(repo, 'update-task');
-      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo }, 'stable');
+      const { repo, folder } = seed(ctx);
 
       // 1. The old Mako, by its own harness on the same folders.
       const app = oldApp(ctx.opts.old);
@@ -151,17 +176,27 @@ function scenario(planted) {
       const clicks = fs.existsSync(own) ? require(own).useMako : useMako;
       if (typeof clicks !== 'function') throw new Error('the older checkout has this check but no useMako to use its Mako with');
       const old = harness.createContext(`${ctx.id}-old`, ctx.paths.root, ctx.opts);
+      // When this run is timed out or closed, so is the old copy.
+      Object.defineProperty(old, 'cancelled', { get: () => ctx.cancelled });
+      const closeNew = ctx.closeAll;
+      ctx.closeAll = async () => { await old.closeAll(); await closeNew(); };
       let sessionId;
       let before;
-      const ends = new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
+      const ends = endDate();
+      let m0 = null;
       try {
         const calls = installStub(old);
-        const m = await old.launch({ instance: 'stable' });
+        const m = m0 = await old.launch({ instance: 'stable' });
         before = m.title;
         ({ sessionId } = await clicks({ ctx: old, m, calls, level: LEVEL, link: LINK, ends }));
-        await shot(m, 'old');
+        await shot(old, m, 'done');
         await m.close();
         if (m.pageErrors.length) throw new Error(`the old Mako had an error of its own: ${m.pageErrors[0]}`);
+      } catch (e) {
+        // The harness only takes pictures of its own copies, so the old one's is taken here.
+        if (ctx.opts.artifactsDir) { fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true }); await old.screenshotAll(ctx.opts.artifactsDir); }
+        if (m0 && m0.pageErrors.length) process.stdout.write(`    ! errors in the old Mako's page: ${m0.pageErrors.join(' | ')}\n`);
+        throw e;
       } finally {
         await old.closeAll();
         // Its harness kept its own list: a dialog, or a close that failed, belongs to this run.
@@ -169,6 +204,9 @@ function scenario(planted) {
       }
       if (planted) damage(ctx);
       const kept = ctx.readSettings('stable');
+      const idFile = path.join(ctx.userData('stable'), 'pane-status-install-id');
+      const installId = () => (fs.existsSync(idFile) ? fs.readFileSync(idFile, 'utf8') : null);
+      const oldId = installId();
 
       // 2. The new Mako.
       const calls = installStub(ctx);
@@ -184,22 +222,20 @@ function scenario(planted) {
       // Everything is read from files at start-up: wait until all of it is there, or say what is not.
       await until(async () => { const s = await now(); return s.links.length && /^Full tilt/.test(s.mode) && s.banner; }, planted ? 5000 : STEP_MS);
       const seen = await now();
-      await shot(m, 'new');
+      await shot(ctx, m, 'new');
       check('level', `2: the authority level is still ${LEVEL}`, seen.level === LEVEL, seen.level);
-      check('repo', '2: the selected repository is still selected', path.basename(seen.repo) === path.basename(repo) && path.basename(other) !== path.basename(repo), seen.repo);
+      check('repo', '2: the selected repository is still selected', path.basename(seen.repo) === path.basename(repo), seen.repo);
       check('link', '2: the Quick Link is still there', seen.links.includes(LINK.label), JSON.stringify(seen.links));
       const month = new Date(`${ends}T12:00:00`).toLocaleString('en-US', { month: 'short' });
       check('mode', '2: the build mode is still full tilt, with its end date', seen.mode.startsWith(`Full tilt to ${month} ${Number(ends.slice(8))}`), seen.mode);
       check('offer', '2: the pane that was open is offered', seen.banner === '1 pane to resume', seen.banner || 'nothing is offered');
-      const log = await m.log();
-      const lines = unreadable(`${log}\n${m.mainOut}`);
-      check('logs', '2: Logs name no saved file or setting that can\'t be read', lines.length === 0, lines.slice(0, 3).join(' | '));
       await openView(m, 'terminals');
       const n = calls().length;
       const button = m.page.locator('#resumeHost button:text-is("Resume")');
-      if (await button.count()) { await button.first().click(); await until(() => calls().length > n); }
+      const shown = await button.count();
+      if (shown) { await button.first().click(); await until(() => calls().length > n); }
       const call = calls()[n];
-      check('resume', '2: Resume starts it again with its own session, in its own folder', !!call && argAfter(call.argv, '--resume') === sessionId && path.basename(call.cwd) === path.basename(folder), JSON.stringify(call || null));
+      check('resume', '2: Resume starts it again with its own session, in its own folder', !!call && argAfter(call.argv, '--resume') === sessionId && path.basename(call.cwd) === path.basename(folder), call ? JSON.stringify(call) : shown ? `Resume was clicked, and no agent started within ${STEP_MS / 1000} seconds` : 'there is no Resume button');
 
       // 3. The new Mako saves into the old file.
       await m.page.selectOption('#authoritySelect', NEXT_LEVEL);
@@ -207,16 +243,40 @@ function scenario(planted) {
       const after = ctx.readSettings('stable');
       const lost = Object.keys(kept).filter((k) => k !== 'authority' && JSON.stringify(kept[k]) !== JSON.stringify(after[k]));
       check('save', '3: a new level is saved, and every other setting of the old Mako is kept', saved && !lost.length, `saved: ${!!saved}; changed or lost: ${lost.join(', ') || 'none'}`);
+      check('id', '3: the ID Claude Code\'s status hooks were installed under is the same', !!oldId && installId() === oldId, `${oldId} to ${installId()}`);
+      // Last, so a line that comes late, or from Resume or the save, counts too.
+      const lines = unreadable(`${await m.log()}\n${m.mainOut}`);
+      check('logs', '3: Logs name no saved file that can\'t be read', lines.length === 0, lines.slice(0, 3).map((x) => x.line).join(' | '));
       ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
       if (planted) {
         const wrong = plantedProblem(failed, PLANTED);
         ctx.check('exactly the checks the planted damage should trip failed', wrong === null, wrong);
+        const silent = unsaid(lines);
+        ctx.check('Logs name each damaged file', silent.length === 0, `nothing about: ${silent.join(', ')}`);
       }
     },
   };
 }
 
-const SCENARIOS = [scenario(false), scenario(true)];
+const ownClicks = {
+  id: 'update-profile-clicks',
+  steps: [],
+  rows: ['S74'],
+  title: 'this Mako can be used by this file\'s own clicks, as the next change will do',
+  async run(ctx) {
+    seed(ctx);
+    const calls = installStub(ctx);
+    const m = await ctx.launch({ instance: 'stable' });
+    const { sessionId } = await useMako({ ctx, m, calls, level: LEVEL, link: LINK, ends: endDate() });
+    ctx.check('useMako works on this Mako (if not, update it: every later change needs it)', typeof sessionId === 'string' && !!sessionId, sessionId);
+    ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    await m.close();
+    damage(ctx); // throws when a file no longer has what the planted run damages
+    ctx.check('the planted run still knows how to damage this Mako\'s files', true);
+  },
+};
+
+const SCENARIOS = [scenario(false), scenario(true), ownClicks];
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -246,4 +306,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIOS, PLANTED, useMako, oldApp, plantedProblem, unreadable };
+module.exports = { SCENARIOS, PLANTED, useMako, oldApp, plantedProblem, unreadable, unsaid };

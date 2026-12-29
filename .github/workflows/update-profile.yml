@@ -20,7 +20,7 @@ jobs:
   update:
     name: Update over an old profile (Windows)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       # Two commits: this one, and its first parent, which is the `main` it is merged onto.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -43,7 +43,7 @@ jobs:
         run: cd ../old-mako/app && npm ci --no-audit --no-fund
       - name: Use the old Mako, then open the new one on its profile
         working-directory: app
-        timeout-minutes: 8
+        timeout-minutes: 13
         run: node e2e/update-profile.js --old ../../old-mako --artifacts e2e-artifacts
       # Only made-up names and this run's temporary folders show on them. Kept only after a failure.
       - name: Keep the pictures
