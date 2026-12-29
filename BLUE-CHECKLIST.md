@@ -1352,6 +1352,34 @@ you upgrade (step 8).
     licence, year, holder and link; or, if the licence doesn't allow this use, has told you before
     changing any code. It ticks this with the date.
 
+- [x] **125. Make the agents' own Google account (D-180, D-189).** *Done 2026-12-26 on Blue's word:
+  "google account created" (to his main chat, relayed by Mako main; not checked by an agent). Its
+  address and password are not in this repository; Blue keeps the password and no agent asks for
+  it (as Mako main relayed it).* This is the separate Google account connected apps use instead of
+  his own (D-180). A private "Agent drafts" folder exists in its Drive (D-178; as Mako main
+  reported it, not checked by an agent).
+
+- [ ] **126. Link Google Drive in Claude with the agents' Google account (D-189).** **About 5
+  minutes**, any time, in your normal browser, signed in to Claude.
+  - Open https://claude.ai/customize/connectors (the address is from worker F's prompt, not
+    verified by an agent; if it doesn't open, use Settings > Connectors in claude.ai). **Stop if
+    your own Google account is already connected there** for Google Drive: tell an agent first,
+    and don't link the agents' account on top of it.
+  - Otherwise connect Google Drive and, when Google asks which account, pick the agents' Google
+    account (step 125), not your own. Approve only what the page asks for Drive.
+  - Then open https://claude.ai/code/routines and open each routine and scheduled worker (the
+    runner, the PR sweeper, the digest and workers A to F). Check that none lists Google Drive
+    among its connectors; if one does, remove it there. Routines and cloud sessions are outside
+    Mako's reach (D-152); only Mako's apps pane is meant to use Drive, through its guard (D-172).
+  - Then start one new Claude Code cloud session at https://claude.ai/code and look at its
+    connector list. If Google Drive is on there, turn it off for new sessions if claude.ai offers
+    that; if it doesn't, tell an agent, so it is recorded as an open gap and not read as closed.
+  - From then on, when a routine or scheduled worker is made or refilled, its connector list is
+    checked for Google Drive the same way (the main chat that refills it asks you to look).
+  - *Done when:* you tell an agent "drive linked, no routine or new cloud session has Drive" (or
+    which one had it and what you did). It ticks this with the date, on your word (an agent can't see your
+    connector or routine settings).
+
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
 Steps 54 to 61 come from the sheet you signed on 2026-11-16, and steps 62 and 63 from your
