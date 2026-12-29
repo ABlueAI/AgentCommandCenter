@@ -1,6 +1,6 @@
 # S74: Mako is killed with panes open, as in a crash, and opened again, on GitHub's Windows machines
 # (app/e2e/crash-recovery.js): nothing it had started may keep running, and the open pane is offered.
-# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+# Not a required check unless Blue adds it to the ruleset. Read-only token, no secret.
 name: Crash recovery
 
 on:

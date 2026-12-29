@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { SCENARIOS, PLANTED, leftOver, plantedProblem, listProcesses } = require('./e2e/crash-recovery.js');
+const { SCENARIOS, PLANTED, leftOver, plantedProblem, processesUntil } = require('./e2e/crash-recovery.js');
 
 let passed = 0;
 let failed = 0;
@@ -19,8 +19,6 @@ const before = [{ pid: 10, ppid: 1, name: 'electron.exe' }, { pid: 11, ppid: 10,
 check('nothing is left when none of the programs is listed', leftOver(before, [{ pid: 5, ppid: 1, name: 'node.exe' }]).length === 0);
 check('a program that lives on is left over, whoever its parent is now', leftOver(before, [{ pid: 12, ppid: 1, name: 'node.exe' }]).map((r) => r.pid).join() === '12');
 check('a freed ID given to another program is not left over', leftOver(before, [{ pid: 11, ppid: 4, name: 'svchost.exe' }]).length === 0);
-const rows = listProcesses();
-check('the real process list holds this program', rows.some((r) => r.pid === process.pid), rows.length);
 
 check('the planted run is right when exactly the named checks fail', plantedProblem(PLANTED.slice().reverse(), PLANTED) === null);
 check('a planted fault nobody noticed is named', plantedProblem(PLANTED.slice(1), PLANTED) === `not noticed: ${PLANTED[0]}`);
@@ -31,5 +29,17 @@ const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', '
 check('CI runs it on every pull request, on Windows, both runs', /^ {2}pull_request:/m.test(yml) && /runs-on: windows-latest/.test(yml) && /run: node e2e\/crash-recovery\.js --artifacts e2e-artifacts\r?$/m.test(yml));
 check('and no step may fail quietly', !/continue-on-error/.test(yml));
 
-process.stdout.write(`\ne2e-crash-recovery: ${passed} passed, ${failed} failed\n`);
-if (failed || passed !== 10) process.exit(1);
+async function listing() {
+  const real = await processesUntil(() => true, 20000);
+  check('the real process list holds this program', !!real.rows && real.rows.some((r) => r.pid === process.pid), real.error);
+  let n = 0;
+  const second = await processesUntil(() => true, 5000, () => { n++; if (n === 1) throw new Error('listing broke'); return before; });
+  check('a listing that fails once is tried again', n === 2 && second.rows === before && second.error === null, second);
+  const never = await processesUntil(() => true, 1, () => { throw new Error('listing broke'); });
+  check('a list that is never read says so, and is never an empty list', never.rows === null && never.error === 'listing broke', never);
+}
+
+listing().then(() => {
+  process.stdout.write(`\ne2e-crash-recovery: ${passed} passed, ${failed} failed\n`);
+  if (failed || passed !== 12) process.exit(1);
+}, (e) => { process.stderr.write(`${(e && e.stack) || e}\n`); process.exit(1); });
