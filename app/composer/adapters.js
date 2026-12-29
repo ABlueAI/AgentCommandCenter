@@ -43,6 +43,7 @@ const { sliceWhole } = require('../slice-whole');
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
 const codexReview = require('./codex-review');
+const { withReceiptFormat } = require('./receipt-format');
 
 const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
@@ -345,7 +346,8 @@ function createClaudeAdapter(deps) {
     },
 
     // Types text into the pane as one bracketed paste and presses Enter. S77 puts the checked send
-    // path on top (refuse while the pane waits on Blue, confirm the submit, retries).
+    // path on top (refuse while the pane waits on Blue, confirm the submit, retries). After the text
+    // comes Mako's fixed rule for the worker's report (receipt-format.js), never logged with the brief.
     async send(paneId, text) {
       const t = taskFor(paneId);
       if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SEND_CHARS) throw new AdapterError('invalid_arguments', `text must be 1 to ${MAX_SEND_CHARS} characters`);
@@ -353,7 +355,7 @@ function createClaudeAdapter(deps) {
       const brief = schemas.EventRecord.safeParse({ v: 1, seq: 1, at: '2026-01-01T00:00:00Z', ...intentFor(t, 'send', { brief: text }) }).success;
       c.logOrRefuse(intentFor(t, 'send', brief ? { brief: text } : {}));
       c.newTurn(paneId);
-      writeOrThrow(paneId, PASTE_START + text + PASTE_END + '\r');
+      writeOrThrow(paneId, PASTE_START + withReceiptFormat(text) + PASTE_END + '\r');
       return { pane_id: paneId, delivery: 'delivered' };
     },
 

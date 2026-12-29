@@ -22,6 +22,7 @@ const contracts = require('./contracts');
 // S94: untrusted text reaches a pane inside a Spotlighting block, datamarked (each run of spaces is
 // "ˆ"), so the planted words are looked for in that form.
 const { datamark } = require('../spotlight');
+const { RECEIPT_FORMAT } = require('./receipt-format');
 const policy = require('./dispatch-policy');
 const labels = require('./trust-labels');
 
@@ -442,8 +443,9 @@ async function main() {
     r.core.clearContext('c1');
     const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     const typed = pastes(r.writes).slice(-1)[0][1];
-    const part = typed.slice(typed.indexOf('Your last report'));
-    assert(re.ok && /\[cut\u02C6at\u02C61800\u02C6characters;\u02C6Blue\u02C6sees\u02C6all\u02C6of\u02C6it\u02C6on\u02C6the\u02C6card\]/.test(part) && part.length < 2200, 'a report over 1800 characters is cut visibly for the retry, after a clear too, and stays within the evidence limit');
+    // The form of the report comes after it (receipt-format.js), as with every brief.
+    const part = typed.slice(typed.indexOf('Your last report'), typed.lastIndexOf(RECEIPT_FORMAT));
+    assert(re.ok && typed.includes(RECEIPT_FORMAT) && /\[cut\u02C6at\u02C61800\u02C6characters;\u02C6Blue\u02C6sees\u02C6all\u02C6of\u02C6it\u02C6on\u02C6the\u02C6card\]/.test(part) && part.length < 2200, 'a report over 1800 characters is cut visibly for the retry, after a clear too, and stays within the evidence limit');
   }
 
   {
