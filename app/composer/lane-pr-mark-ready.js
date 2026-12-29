@@ -147,4 +147,4 @@ function createMarkReady(deps) {
   };
 }
 
-module.exports = { createMarkReady, LOOK, MARK };
+module.exports = { createMarkReady, LOOK, MARK, answerOf, isLimit, kindOf, REFUSALS };
