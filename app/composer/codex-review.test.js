@@ -81,7 +81,7 @@ async function main() {
     assert(cr.psLiteral('C:\\a~b') === "'C:\\a~b'", 'psLiteral passes a ~');
     const LINE = /won't put on a command line/;
     for (const [o, re, label] of [
-      [{ model: 'opus-5.5' }, /not a Codex model/, 'a Claude model'], [{ model: 'gpt-haiku' }, /not a Codex model/, 'a Haiku name'],
+      [{ model: 'opus-5.6' }, /not a Codex model/, 'a Claude model'], [{ model: 'gpt-haiku' }, /not a Codex model/, 'a Haiku name'],
       [{ model: 'gpt-5.5; rm' }, /not a Codex model/, 'a model with a space and ;'],
       [{ effort: 'max' }, /takes effort low, medium, high/, 'effort max'], [{ effort: 'xhigh' }, /takes effort/, 'effort xhigh'],
       [{ outputFile: 'output.md' }, /not an absolute path/, 'a relative output path'], [{ briefFile: "C:\\Data\\O'Brien\\brief.md" }, LINE, 'a path with a quote'],

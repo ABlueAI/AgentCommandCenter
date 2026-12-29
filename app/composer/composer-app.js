@@ -203,9 +203,9 @@ function createComposerApp(deps) {
     return p.catch((e) => { log(`[composer] a pane state could not reach the dispatch core (${why(e)})`); return null; });
   }
 
-  // S80 part 2: Blue's approval from the plan card ("Start" for one lane or the whole plan, or Opus 5.5
+  // S80 part 2: Blue's approval from the plan card ("Start" for one lane or the whole plan, or Opus 5.6
   // at max for one lane). The renderer is the trusted window (main.js checks the sender first), but its
-  // input is still checked field by field before the core sees it. Opus 5.5 at max needs a lane:
+  // input is still checked field by field before the core sees it. Opus 5.6 at max needs a lane:
   // Blue approves it one lane at a time, never for a whole plan at once. A refusal is answered and
   // named in Logs by its code only (a plan's text can quote a worker), never thrown to the renderer.
   const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind'];
@@ -222,7 +222,7 @@ function createComposerApp(deps) {
     const laneId = a.lane_id === undefined ? null : a.lane_id;
     if (laneId !== null && !Id.safeParse(laneId).success) return no('bad_approval', 'the approval\'s lane is not a lane id');
     if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
-    if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
+    if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.6 at max is approved for one lane at a time');
     try {
       built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
     } catch (e) {

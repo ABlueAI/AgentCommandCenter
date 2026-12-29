@@ -24,7 +24,7 @@ const path = require('path');
 const { PHRASE_DENY_RULES } = require('./safe-phrase');
 
 const COMPOSER_PANE_SETTING = 'composerPaneOn';
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'claude-opus-5-6';
 const EFFORT = 'high';
 // Agent carries the Sonnet triage helper; the subagents inherit the lock-down (verified on 2.1.355).
 const TOOLS = 'Read,Grep,Glob,Agent';

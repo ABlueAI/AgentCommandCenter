@@ -103,7 +103,7 @@ process.stdout.write('topics: a topic survives a Composer pane restart and a led
   let t0 = Date.parse('2026-12-09T09:00:00Z');
   const log = createEventLog({ dir: logDir, fs, now: () => new Date((t0 += 1000)) });
   eq(log.readBack().state, 'ok', 'a new event log reads back empty');
-  const intent = (lane, session) => ({ kind: 'intent', action: 'start', task_id: 'brain', lane_id: lane, provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, session_id: session, repo: 'AgentCommandCenter' });
+  const intent = (lane, session) => ({ kind: 'intent', action: 'start', task_id: 'brain', lane_id: lane, provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, session_id: session, repo: 'AgentCommandCenter' });
   for (const r of [intent('lane-1', S1), { kind: 'state', pane_id: 'pane-1', to: 'working', task_id: 'brain', lane_id: 'lane-1' }, intent('lane-2', S2), { kind: 'state', pane_id: 'pane-2', to: 'working', task_id: 'brain', lane_id: 'lane-2' }]) {
     const a = log.append(r);
     assert(a.ok !== false, `fixture record appended (${r.kind}${a.ok === false ? `: ${a.reason}` : ''})`);

@@ -95,7 +95,7 @@ function rig(o = {}) {
   return { core, live, writes, events, notes, records: () => createEventLog({ dir }).readBack().records };
 }
 
-const LANE = { lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const LANE = { lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' };
 const BRIEF = (extra = '') => ({ brief: `Build the thing and report back. ${extra} ${'Keep the change small and run the whole suite. '.repeat(4)}`.slice(0, 590), done_checks: ['the tests pass'] });
 

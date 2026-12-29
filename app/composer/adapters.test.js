@@ -34,7 +34,7 @@ const FENCED = new Set(['web-scout', 'operator', 'source-scout', 'page-reader'])
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-adapters-'));
 let n = 0;
 const SID = (k) => `00000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
-const SPEC = { task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 };
+const SPEC = { task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1 };
 const CODEX_OPTS = { brief: 'Mako review brief: review the branch against main (S83 builds the real one).' };
 
 function rig(opts) {
@@ -119,7 +119,7 @@ async function main() {
     assert(gone.state === 'gone' && /not running|no pane/.test(gone.reason), 'a pane that no longer runs reads as "gone" with a reason, never an empty status');
     live.set('pane-1', { pane_id: 'pane-1', state: 'exploded' });
     await rejects(a.status('pane-1'), /unknown_pane.*malformed/, 'a malformed pane status is refused by name');
-    live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-07T01:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 });
+    live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-07T01:00:00Z', model: 'opus-5.6', effort: 'high', tier: 1 });
     const none = await a.receipt('pane-1');
     assert(none.receipt_state === 'none', 'no Stop message yet reads "no receipt"');
     const i = await a.interrupt('pane-1');
@@ -238,7 +238,7 @@ async function main() {
     await createClaudeAdapter(base.deps).start(SPEC); // pane-1 in run 1
     const log2 = createEventLog({ dir: base.dir }); const rb = log2.readBack();
     const r2 = rig({ log: log2, records: rb.records });
-    r2.live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-07T01:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 }); // another pane now has that id
+    r2.live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-07T01:00:00Z', model: 'opus-5.6', effort: 'high', tier: 1 }); // another pane now has that id
     const a2 = createClaudeAdapter(r2.deps);
     await rejects(a2.send('pane-1', 'hello'), /unknown_pane/, 'after a restart, an old run\'s pane id does not reach whatever pane has it now (send)');
     await rejects(a2.interrupt('pane-1'), /unknown_pane/, 'nor does interrupt');
@@ -267,7 +267,7 @@ async function main() {
     const dir = path.join(tmpRoot, 'planted');
     fs.mkdirSync(dir, { recursive: true });
     const line = (o) => JSON.stringify({ v: 1, at: '2026-12-07T01:00:00Z', ...o });
-    const intent = { kind: 'intent', action: 'start', task_id: 'task-a', lane_id: 'lane-1', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, repo: 'AgentCommandCenter' };
+    const intent = { kind: 'intent', action: 'start', task_id: 'task-a', lane_id: 'lane-1', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, repo: 'AgentCommandCenter' };
     fs.writeFileSync(path.join(dir, 'event-log.jsonl'), [
       line({ ...intent, seq: 1, session_id: '--dangerously-skip-permissions' }),
       line({ ...intent, seq: 2, session_id: 'X; calc' }),

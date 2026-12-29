@@ -110,7 +110,7 @@ async function main() {
 
   process.stdout.write('\nPause all and Resume all (V10)\n');
   const rec = (o, seq) => ({ v: 1, seq, at: `2026-12-07T01:00:${String(seq).padStart(2, '0')}Z`, ...o });
-  const base = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+  const base = { provider: 'claude', model: 'opus-5.6', effort: 'high', repo: 'AgentCommandCenter' };
   const records = [
     rec({ kind: 'intent', action: 'start', task_id: 'a', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...base }, 1),
     rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'working' }, 2),
@@ -203,7 +203,7 @@ async function main() {
 
   process.stdout.write('\nPane ids reused across Mako runs, and launches that answer out of order\n');
   {
-    const cl = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const cl = { provider: 'claude', model: 'opus-5.6', effort: 'high', repo: 'AgentCommandCenter' };
     const recs = [
       // run 1: task X on pty1, finished
       rec({ kind: 'intent', action: 'start', task_id: 'x', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...cl }, 1),
@@ -250,7 +250,7 @@ async function main() {
 
   process.stdout.write('\nA stale pane binding never marks a resumed task lost (issue #618)\n');
   {
-    const cl = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const cl = { provider: 'claude', model: 'opus-5.6', effort: 'high', repo: 'AgentCommandCenter' };
     const sid = '00000000-0000-4000-8000-000000000007';
     const recs = [
       // run 1: task R on pty1, then resumed onto pty9 by an intent that names no pane (before #629 byPane kept mapping pty1 to R)

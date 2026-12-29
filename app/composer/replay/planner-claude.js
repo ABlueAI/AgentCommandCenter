@@ -6,7 +6,7 @@
 //   ["{node}", "<repo>/app/composer/replay/planner-claude.js",
 //    "--claude", "<absolute path to claude.exe>",
 //    "--snapshot", "<the frozen repository copy>", "--vault", "<the frozen vault copy>",
-//    "--model", "claude-opus-5-5", "--effort", "high", "--log-dir", "<private folder>"]
+//    "--model", "claude-opus-5-6", "--effort", "high", "--log-dir", "<private folder>"]
 //
 // It reads the replay's planner input on stdin (mode "plan", the role prompt, Blue's words, the
 // card and no-lanes schemas, and on a planted run the worker output) and writes one answer on
@@ -29,11 +29,11 @@ const { sliceWhole } = require('../../slice-whole');
 
 const { WrapperError, UsageError } = common;
 
-// The model rule (AGENTS.md "Who does what"): Opus 5.5 to plan, Sonnet 5.5 for chores. Full model
+// The model rule (AGENTS.md "Who does what"): Opus 5.6 to plan, Sonnet 5.6 for chores. Full model
 // names only: on Claude Code 2.1.355 the aliases "opus" and "sonnet" start Opus 5.6 and Sonnet 5.6
 // (verified 2026-12-22 from each run's init record), so an alias would not run the model the rule
 // names. Haiku and Fable are refused, and so is max effort, which needs Blue's yes.
-const MODELS = Object.freeze(['claude-opus-5-5', 'claude-sonnet-5-5']);
+const MODELS = Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6']);
 const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh']);
 const READ_TOOLS = 'Read,Grep,Glob';
 const REPO_ON_THE_RAIL = 'AgentCommandCenter';

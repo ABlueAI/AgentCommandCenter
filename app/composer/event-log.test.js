@@ -26,7 +26,7 @@ const freshDir = () => path.join(tmpRoot, `case-${++n}`);
 const clock = () => new Date('2026-12-07T01:00:00.000Z');
 
 const START = { kind: 'intent', action: 'start', task_id: 'task-a', lane_id: 'lane-1', provider: 'claude',
-  model: 'opus-5.5', effort: 'high', tier: 1, session_id: '0b6f3a52-6c1e-4d0e-9b5a-0d6a3f1e2c4b', repo: 'AgentCommandCenter' };
+  model: 'opus-5.6', effort: 'high', tier: 1, session_id: '0b6f3a52-6c1e-4d0e-9b5a-0d6a3f1e2c4b', repo: 'AgentCommandCenter' };
 const STATE = { kind: 'state', task_id: 'task-a', pane_id: 'pane-7', to: 'working' };
 
 process.stdout.write('Appending\n');

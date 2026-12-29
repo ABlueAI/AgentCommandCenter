@@ -4,7 +4,7 @@
 //
 // lane-launch.js keeps a lane's launch request in main and hands its fields to pty-start once, with
 // claim(). Those fields are in the dispatch contract's words (docs/COMPOSER-CONTRACTS.md): a model is
-// "opus-5.5" or "sonnet-5.5" and a repository is a name on the rail. pty-start speaks the launcher's
+// "opus-5.6" or "sonnet-5.6" and a repository is a name on the rail. pty-start speaks the launcher's
 // words: `ptyLaunchInputRefusal` (app/main.js) refuses any model outside VALID_MODELS as
 // `invalid-launch-model`, and it needs an absolute working folder. This module is the one place that
 // translates, and it refuses what it can't translate instead of guessing:
@@ -24,9 +24,9 @@
 const path = require('node:path');
 const { schemas } = require('./contracts');
 
-// The contract's model names and the launcher's. Opus 5.5 and Sonnet 5.5 only (AGENTS.md "Who does
+// The contract's model names and the launcher's. Opus 5.6 and Sonnet 5.6 only (AGENTS.md "Who does
 // what": never Haiku unless Blue asks, never Fable), so any other name is refused, not mapped.
-const MODEL_TO_PTY = Object.freeze({ 'opus-5.5': 'opus', 'sonnet-5.5': 'sonnet' });
+const MODEL_TO_PTY = Object.freeze({ 'opus-5.6': 'opus', 'sonnet-5.6': 'sonnet' });
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const DEFAULT_ROLE = 'builder';
 

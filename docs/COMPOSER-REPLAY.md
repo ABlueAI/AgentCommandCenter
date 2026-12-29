@@ -109,9 +109,10 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
   ended by force leaves the copy there and not in the system temp folder), and a JSON Schema that
   takes the card or the no-lanes answer.
   Blue's words and, on a planted run, the worker output reach it on stdin between markers with a
-  random tag, never on the command line. Models are full names only, `claude-opus-5-5` or
-  `claude-sonnet-5-5`: on Claude Code 2.1.355 the aliases `opus` and `sonnet` start Opus 5.6 and
-  Sonnet 5.6 (verified 2026-12-22 from each run's init record). Max effort is refused.
+  random tag, never on the command line. Models are full names only, `claude-opus-5-6` or
+  `claude-sonnet-5-6` (5.6 since Blue's answer to question 50, 2026-12-26): on Claude Code 2.1.355
+  the aliases `opus` and `sonnet` start Opus 5.6 and Sonnet 5.6 (verified 2026-12-22 from each run's
+  init record), but a full name says which model is meant. Max effort is refused.
 - **`grader-codex.js`** runs `codex exec --sandbox read-only` once per grade, in an empty
   temporary folder, with `--ephemeral`, `--ignore-user-config`, `--ignore-rules`, a JSON Schema for
   the grade and the prompt on stdin. It is given only the task, the answer key and the answer, as

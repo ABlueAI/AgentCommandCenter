@@ -23,7 +23,7 @@
 //
 // status: the pane-status registry's view (viewFor), mapped onto the dispatch contract's states, plus
 // the model, effort and tier the lane was started with (the request's own words, such as
-// "opus-5.5", never the launcher's "opus"). `since` is when this module first saw the mapped state.
+// "opus-5.6", never the launcher's "opus"). `since` is when this module first saw the mapped state.
 //   idle        -> starting      the session is up and no turn has run yet (send-path.js sends)
 //   working     -> working
 //   attention   -> needs_you     a permission prompt or a question

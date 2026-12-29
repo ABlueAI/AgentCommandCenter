@@ -102,7 +102,7 @@ function rig(o = {}) {
   return { core, live, launches, writes, events, endTurn, clock, records, watch, now, receiptFile };
 }
 
-const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', ...o });
 const PLAN = (lanes) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };

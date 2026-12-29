@@ -50,7 +50,7 @@ function fakeCore() {
       }
       if (name !== 'read_status') return { refusal: { code: 'not_built', message: contracts.REFUSAL_CODES.not_built } };
       if (args.pane_id !== `pane-of-${caller}`) return { refusal: { code: 'unknown_pane', message: contracts.REFUSAL_CODES.unknown_pane } };
-      return { ok: { pane_id: args.pane_id, state: 'working', since: '2026-12-08T08:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 } };
+      return { ok: { pane_id: args.pane_id, state: 'working', since: '2026-12-08T08:00:00Z', model: 'opus-5.6', effort: 'high', tier: 1 } };
     },
   };
 }

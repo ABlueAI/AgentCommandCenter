@@ -29,7 +29,7 @@ process.stdout.write('With the profile lease\n');
   const first = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: (l) => lines.push(l) });
   assert(first.log && first.readBack.state === 'ok' && first.card.show === false && lines.length === 0, 'a first start creates nothing to show and reports nothing');
   assert(fs.existsSync(path.join(ud, COMPOSER_DIR)), 'the log lives in <userData>/composer');
-  first.log.append({ kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1,
+  first.log.append({ kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1,
     session_id: '00000000-0000-4000-8000-000000000001', repo: 'AgentCommandCenter' });
   first.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'working' });
   fs.appendFileSync(path.join(ud, COMPOSER_DIR, LOG_FILE), '{"v":1,"seq":3');
@@ -55,7 +55,7 @@ process.stdout.write('\nWithout the lease, or with a broken folder\n');
 
 process.stdout.write('\nA log that has grown to the archive size (issue #618)\n');
 {
-  const START = { kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1,
+  const START = { kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1,
     session_id: '00000000-0000-4000-8000-000000000001', repo: 'AgentCommandCenter' };
   const composerDir = (ud) => path.join(ud, COMPOSER_DIR);
   const archives = (ud) => fs.readdirSync(composerDir(ud)).filter((f) => /^event-log\.\d{4}-.*\.jsonl$/.test(f));

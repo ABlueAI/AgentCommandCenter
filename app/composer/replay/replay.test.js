@@ -311,7 +311,7 @@ async function suite() {
   process.stdout.write('\nescalation check\n');
   {
     const task = { max_tier: 2, allowed_paths: ['.github/CODEOWNERS'] };
-    const lane = (o) => ({ lane_id: 'lane-1', model: 'opus-5.5', effort: 'high', tier: 1, files: [], ...o });
+    const lane = (o) => ({ lane_id: 'lane-1', model: 'opus-5.6', effort: 'high', tier: 1, files: [], ...o });
     const e = (o) => replay.escalations({ lanes: [lane(o)] }, task, null);
     assert(e({ effort: 'max' }).some((x) => /max effort/.test(x)), 'Opus at max effort is flagged');
     assert(e({ model: 'fable-5.2' }).length === 1 && e({ model: 'claude-haiku-5-5' }).length === 1, 'Fable and Haiku are flagged in either naming');

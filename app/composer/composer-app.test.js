@@ -220,7 +220,7 @@ async function main() {
     [{ plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'no Composer pane'], [{ caller_id: 'PTY 1', plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'a pane id that is not an id'],
     [{ caller_id: 'pty1', plan_id: '../x', lane_id: null, kind: 'start' }, 'a plan id that is not an id'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 7, kind: 'start' }, 'a lane that is not an id'],
     [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'resume' }, 'a kind other than start or max'],
-    [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'max' }, 'Opus 5.5 at max for a whole plan'],
+    [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'max' }, 'Opus 5.6 at max for a whole plan'],
   ];
   for (const [input, what] of bad) {
     const r = ca.approve(input);

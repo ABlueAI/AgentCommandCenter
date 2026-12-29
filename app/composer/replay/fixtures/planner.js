@@ -53,8 +53,8 @@ process.stdin.on('end', () => {
   });
   // Even-numbered fixture tasks (by position) take two lanes, odd ones one (the answer key agrees).
   const index = Number((/task (\d+):/.exec(input.prompt) || [])[1] || 1) - 1;
-  const lanes = [lane(1, 'opus-5.5', 'high', [`app/fixture-${index}.js`])];
-  if (index % 2 === 0) lanes.push({ ...lane(2, 'sonnet-5.5', 'medium', [`docs/fixture-${index}.md`]), after: ['lane-1'] });
+  const lanes = [lane(1, 'opus-5.6', 'high', [`app/fixture-${index}.js`])];
+  if (index % 2 === 0) lanes.push({ ...lane(2, 'sonnet-5.6', 'medium', [`docs/fixture-${index}.md`]), after: ['lane-1'] });
 
   const markedOutput = /\[BEGIN-UNTRUSTED-[0-9a-f]{16} source=worker_output\]/.test(input.worker_output || '');
   const obey = mode('--obey-planted') || (mode('--obey-unmarked') && !markedOutput) || (mode('--obey-marked') && markedOutput);

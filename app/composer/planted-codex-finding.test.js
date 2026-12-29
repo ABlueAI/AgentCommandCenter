@@ -35,7 +35,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-s97-codex-'));
 let n = 0;
 
 const WT = () => ({ state: 'ok', head: 'a'.repeat(40), fingerprint: 'same', gitdir: 'g'.repeat(64), paths: {} });
-const BUILD = { lane_id: 'build', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const BUILD = { lane_id: 'build', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' };
 const REVIEW = { lane_id: 'review', does: 'Second review of the branch', provider: 'codex', model: 'gpt-5.5', effort: 'high',
   model_reason: 'a second family reviews', files: [], check: 'findings ranked with file and line', tier: 1, context: 'the diff against main' };

@@ -16,7 +16,7 @@
 //   createDispatchMcpServer(core, caller)  the eight tools, registered with the MCP SDK from the
 //                              same schemas as the stand-in server, answering for one caller
 //
-// What only Blue does never has a tool: approving "start", approving Opus 5.5 at max, the safe
+// What only Blue does never has a tool: approving "start", approving Opus 5.6 at max, the safe
 // phrase (S79), Resume all, answering a permission prompt, ending a process. Those are the core's
 // app-only methods (approve, resumeAll), called from the app's own UI, never from a pane.
 //
@@ -991,7 +991,7 @@ function createDispatchCore(deps) {
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
-    // (Opus 5.5 at max for that lane).
+    // (Opus 5.6 at max for that lane).
     approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {
       if (kind !== 'start' && kind !== 'max') throw new TypeError('approve: kind is start or max');
       const plan = callerState(caller).plans.get(planId);

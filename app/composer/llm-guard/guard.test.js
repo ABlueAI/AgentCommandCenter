@@ -54,7 +54,7 @@ function rig(o = {}) {
   let lastMessage;
   const deps = {
     log, records: [], fencedRoles: new Set(),
-    launch: async () => { live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-10T01:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 }); return { ok: true, pane_id: 'pane-1' }; },
+    launch: async () => { live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-10T01:00:00Z', model: 'opus-5.6', effort: 'high', tier: 1 }); return { ok: true, pane_id: 'pane-1' }; },
     write: (id, data) => { writes.push([id, data]); return { ok: true }; },
     status: (id) => live.get(id) || null,
     lastMessage: () => lastMessage,
@@ -68,7 +68,7 @@ function rig(o = {}) {
   return {
     guarded, guard, writes, notes, setMessage: (m) => { lastMessage = m; },
     records: () => createEventLog({ dir }).readBack().records,
-    start: () => guarded.start({ task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 }),
+    start: () => guarded.start({ task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1 }),
   };
 }
 

@@ -43,7 +43,7 @@ let n = 0;
 
 const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'], tests: [{ command: 'npm test', result: 'pass' }], open_questions: [], claims: [{ text: 'the tests pass', certainty: 'verified' }], ...o });
 const fenced = (obj) => `Done.\n\`\`\`mako-receipt\n${JSON.stringify(obj)}\n\`\`\``;
-const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', ...o });
 const PLAN = (lanes) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };

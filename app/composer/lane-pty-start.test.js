@@ -25,7 +25,7 @@ const TRUSTED = { sender: 'trusted' };
 const UNTRUSTED = { sender: 'other' };
 
 function req(extra) {
-  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
+  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.6', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
 }
 
 function rig(o) {
@@ -79,9 +79,9 @@ function rig(o) {
     assert.equal(r.lanes.pending(), 0);
   });
 
-  await test('sonnet-5.5 starts as sonnet, and no size means pty-start picks its own', async () => {
+  await test('sonnet-5.6 starts as sonnet, and no size means pty-start picks its own', async () => {
     const r = rig();
-    r.lanes.launch(req({ model: 'sonnet-5.5', effort: 'medium', role: null }));
+    r.lanes.launch(req({ model: 'sonnet-5.6', effort: 'medium', role: null }));
     r.handler.handle(TRUSTED, {}, 'pty2', r.asked[0].request_id);
     assert.deepEqual(r.starts[0].opts, { agent: 'claude', role: 'builder', model: 'sonnet', effort: 'medium', cwd: ROOT });
   });
@@ -182,7 +182,7 @@ function rig(o) {
     const r = rig({ onStarted: (id, f) => noted.push({ id, model: f.model, effort: f.effort, tier: f.tier, answeredYet: answered }) });
     const answer = r.lanes.launch(req()).then((a) => { answered = true; return a; });
     assert.equal(r.handler.handle(TRUSTED, {}, 'pty7', r.asked[0].request_id).ok, true);
-    assert.deepEqual(noted, [{ id: 'pty7', model: 'opus-5.5', effort: 'high', tier: 1, answeredYet: false }]);
+    assert.deepEqual(noted, [{ id: 'pty7', model: 'opus-5.6', effort: 'high', tier: 1, answeredYet: false }]);
     assert.equal((await answer).pane_id, 'pty7');
     // A refused start is never noted.
     const r2 = rig({ start: () => ({ ok: false, error: 'cwd-not-authorized' }), onStarted: () => noted.push('refused') });
