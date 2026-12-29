@@ -67,6 +67,7 @@ const TRUSTED_ONLY = {
   'app/composer/composer-pane.js': 'S80 part 2c: the system prompt file is Mako\'s own composer.md, read when Mako starts; no worker text',
   'scripts/gemini-video-sdk.js': 'the prompt is Mako\'s brief plus Blue\'s focus; the video goes by URL as media, never as prompt text',
   'app/spotlight.js': 'the marker itself',
+  'app/composer/lane-pr-ready.js': 'git commit-tree\'s -p option names a parent commit; no model prompt',
   'scripts/lib/invoke-duration-probe.ps1': 'yt-dlp\'s --print option prints a video\'s duration; no model prompt',
 };
 
