@@ -157,6 +157,53 @@ const GUARDED = [
   ["git push && echo 'unclosed && gh api repos/o/r/pulls/5/merge -X PUT", 'gh api merge'],
   ["gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'", 'gh api merge'],
   ["gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'", 'gh api merge'],
+  // Issue #683, case 3: assignment prefixes other than a plain `X=value` (bash runs the command after
+  // each of these; a subscripted one with a "not a valid identifier" warning; verified with bash 5.2).
+  ['X+=1 gh pr merge 5', 'gh pr merge'],
+  ['a[0]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[0]+=1 gh pr create', 'gh pr create'],
+  ['a[x y]=1 gh pr merge 5', 'gh pr merge'],
+  ['X=1 Y+=2 a[1]=3 git push origin topic', 'git push'],
+  // Issue #683, case 2: ANSI-C quoting is decoded, and `$"..."` reads as "...".
+  ["$'gh' pr merge 5", 'gh pr merge'],
+  ["$'\\x67h' pr merge 5", 'gh pr merge'],
+  ["$'\\147\\150' pr create", 'gh pr create'],
+  ["gh pr $'\\155erge' 5", 'gh pr merge'],
+  ["gh $'p\\u0072' $'re\\U00000076iew' 5", 'gh pr review'],
+  ["git $'\\x70ush' origin topic", 'git push'],
+  ["g$'i't push", 'git push'],
+  ["$'gh\\0zz' pr merge 5", 'gh pr merge'],
+  ['$"gh" pr merge 5', 'gh pr merge'],
+  ['bash -c $\'gh pr merge 5\'', 'gh pr merge'],
+  // An unclosed `$'` falls back to the text scan, like an unclosed `'` (review run 1 on #838).
+  ["git push && echo $'unclosed && gh api repos/o/r/pulls/5/merge -X PUT", 'gh api merge'],
+  // Review run 1 on #838 (each checked with bash 5.2): the quote ends where bash's lexer ends it, a
+  // quote after `$$` is a plain one, and `#` inside a subscript is not a comment.
+  ["$'\\c'; gh pr merge 5 #'", 'gh pr merge'],
+  ["echo $'\\c';gh pr create #'", 'gh pr create'],
+  ["echo $'\\c\\\\';gh pr create #'", 'gh pr create'],
+  ["echo $'\\c\\' x ' ; gh pr merge 5 #'", 'gh pr merge'],
+  ["echo $$'\\' ; gh pr create #'", 'gh pr create'],
+  ["echo $$'\\' ; gh pr merge 5 #'", 'gh pr merge'],
+  ['a[x #]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x y]+=1 gh pr merge 5', 'gh pr merge'],
+  ['a[b[0]]=1 gh pr create', 'gh pr create'],
+  // Review run 2 on #838 (each checked with bash 5.2): bash reads a separator, a quote or a backslash
+  // inside a subscript as text, so the call goes to the text scan.
+  ['a[x;y]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x|y]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x\ny]=1 gh pr merge 5', 'gh pr merge'],
+  ['a["]"]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[\\]]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x>y]=1 git push origin topic', 'git push'],
+  ['a[x)]=1 gh pr create', 'gh pr create'],
+  // Bash runs neither of these (an unclosed `[`, or `a[x y]` as a program), but they hold an open
+  // subscript, so the text scan sees the words and refuses them: stricter than bash, never looser.
+  ['a[x gh pr merge 5', 'gh pr merge'],
+  ['a[x y] gh pr merge 5 z]=1', 'gh pr merge'],
+  // A git alias's value built with `+=` is read as bash builds it, left to right.
+  ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='!echo' GIT_CONFIG_VALUE_0+='; git push origin topic' git p", 'git push'],
+  ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=ali GIT_CONFIG_KEY_0+=as.p GIT_CONFIG_VALUE_0=push git p origin topic', 'git push'],
 ];
 // The other direction: a review or merge command first, then a login-dependent one, is still a merge.
 assert(guard.findGuardedCommand('gh pr merge 5 && git push') === 'gh pr merge', 'a review or merge command before a push is still reported');
@@ -219,10 +266,73 @@ const NOT_GUARDED = [
   'cat <<\\EOF\n$(git push)\nEOF',
   // In an unquoted body, an escaped substitution is text too, and other substitutions are fine.
   'cat <<EOF\n\\$(git push) costs $(date)\nEOF',
+  // Issue #683: the new readings leave ordinary commands alone.
+  'X+=1 npm test',
+  'a[0]=1 ls',
+  "echo $'gh pr merge 5'",
+  'echo $"git push"',
+  "printf '%s\\n' $'a\\tb'",
+  "echo \"$'gh' pr merge\"",
+  "echo $$'x'",
+  // A subscript with nothing special inside it stays a plain word.
+  'echo arr[@] arr[0] "${a[1]}"',
+  'ls a[x]',
+  'a[b[0]]=1 ls',
+  "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='st' GIT_CONFIG_VALUE_0+='atus' git p",
   '',
 ];
 for (const cmd of NOT_GUARDED) {
   assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+}
+// Final security check 1 on #838: a word whose name part was quoted or escaped is never read as an
+// assignment or an open subscript, and a `$'...'` holding `\c` or a decoded NUL goes to the text scan
+// too. Each case ends in a stray `)`, so bash refuses to run it (a syntax error, exit 2); each returns
+// null on 518ba51. The last one only mentions the words: the text scan flags it (stricter, never looser).
+for (const [cmd, want] of [
+  ['"A[b/gh" pr create --title "]=x" )', 'gh pr create'],
+  ["'A[b/gh' pr create --title ']=x' )", 'gh pr create'],
+  ['A\\[b/gh pr create --title "]=x" )', 'gh pr create'],
+  ['"A=b/gh" pr create )', 'gh pr create'],
+  ['A\\=b/gh pr create )', 'gh pr create'],
+  ['"A+=b/gh" pr create )', 'gh pr create'],
+  ["echo $'\\c\\\\0/gh' pr create )", 'gh pr create'],
+  ["echo $'\\c\\'' gh pr merge", 'gh pr merge'],
+  // Review run 4 and final security check 2 on #838: a quote or escape after a `+` or a subscript,
+  // before the `=`, and a second subscript holding a space. Bash 5.2 runs a stub program for each
+  // without the `)` (checked 2026-12-26); each returned null on c668fe4.
+  ['A+"="b/gh pr create )', 'gh pr create'],
+  ['A+\\=b/gh pr create )', 'gh pr create'],
+  ['a[0]"="b/gh pr create )', 'gh pr create'],
+  ['a[0]\\=b/gh pr create )', 'gh pr create'],
+  ["a[0]'+='b/gh pr create )", 'gh pr create'],
+  ['a[0][x/gh pr create y]=1 )', 'gh pr create'],
+  ['a[b[0]][x/gh pr create y]=1 )', 'gh pr create'],
+]) {
+  assert(guard.findGuardedCommand(cmd) === want, `${JSON.stringify(cmd)} -> ${want} (a quoted name part, or \\c in $'...')`);
+}
+// Quotes after the `=`, and quoted words that aren't assignment-shaped, are read as before.
+for (const cmd of ['X="a b" git status', '"$HOME"/bin/x --y', "A='x y' B=$'\\t' npm test", 'a[0]="v" A+="w" npm test', 'echo foo"bar"=baz']) {
+  assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+}
+
+process.stdout.write('\nANSI-C quoting is decoded as bash 5.2 decodes it (issue #683, case 2)\n');
+// Each expected word is bash 5.2's own output (`printf %s $'...'`, read 2026-12-24), kept as a table
+// so the test needs no bash on Windows CI.
+for (const [body, want] of [
+  ['\\x67h', 'gh'], ['\\147h', 'gh'], ['\\u0067h', 'gh'], ['\\U00000067h', 'gh'], ['g\\u68', 'gh'],
+  ['a\\tb', 'a\tb'], ["it\\'s", "it's"], ['\\"q\\"', '"q"'], ['\\\\x67h', '\\x67h'],
+  ['\\q', '\\q'], ['\\x', '\\x'], ['\\xzz', '\\xzz'], ['\\x6g', '\x06g'], ['\\1010', 'A0'],
+  ['\\cA', '\x01'], ['\\c?', '\x7f'], ['\\e[', '\x1b['], ['gh\\0x', 'gh'], ['\\x00zz', ''], ['a\\c', 'a\\c'],
+]) {
+  const [words] = guard.splitCommands(`x $'${body}'`);
+  assert(words && words[1] === want, `$'${body}' -> ${JSON.stringify(want)} (got ${JSON.stringify(words && words[1])})`);
+}
+{
+  const [words] = guard.splitCommands("$'gh\\0x'y pr");
+  assert(JSON.stringify(words) === JSON.stringify(['ghy', 'pr']), 'a NUL ends only the quoted part: $\'gh\\0x\'y is the word ghy, as in bash');
+  const ctx = guard.scanContext();
+  const c2 = guard.splitCommands("echo $'unclosed", 0, ctx);
+  assert(Array.isArray(c2) && c2.length === 1 && ctx.unbalanced === true, 'an unclosed $\' quote still yields the command and marks the scan unbalanced');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -874,7 +984,10 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   }
   for (const cmd of ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=https://github.com/o/r.git git push origin shared2',
     'GIT_DIR=/tmp/other/.git git push origin topic', 'env HOME=/tmp/h git push origin topic',
-    'export GIT_CONFIG_GLOBAL=/tmp/c; git push origin topic', 'git --config-env=remote.origin.pushurl=URL push origin topic']) {
+    'export GIT_CONFIG_GLOBAL=/tmp/c; git push origin topic', 'git --config-env=remote.origin.pushurl=URL push origin topic',
+    // Issue #683, case 3 (review run 1 on #838): the other assignment spellings reach the same check.
+    'GIT_DIR+=/x git push origin topic', 'HOME[0]=/x git push origin topic', 'a[x y]=1 GIT_DIR=/x git push origin topic',
+    'export GIT_DIR+=/x; git push origin topic', 'export HOME[0]=/x; git push origin topic']) {
     assert(refused(run(cmd), /environment variables/), `${cmd}: refused, it changes what git reads`);
   }
   for (const cmd of ["$env:GIT_DIR = 'C:\\x\\.git'; git push origin topic", "[Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'x'); git push origin topic"]) {
@@ -1796,9 +1909,82 @@ gh pr create #'`, 'gh pr create'],
     [`echo "\${x:-\${y#'"'}}"; gh pr create #'`, 'gh pr create'],
     [`eval 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
     ['echo ${x gh pr merge 5', 'gh pr merge'],
+    // #838's `$'...'` spellings behind the same mismatch: the splitter never reaches the `$'`, so
+    // the text scan reads the text with each `$'...'` decoded (#838's final check on 3229c1f).
+    [`echo "\${x#'"'}"; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; gh $'\\x70r' merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; $'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; $'\\x67it' push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; $'g\\x68' pr review 5 --approve #'`, 'gh pr review'],
+    // A `$'` bash doesn't read as ANSI-C, in front of the real one (run 7 on #838).
+    [`echo "\${x#'"'}"; echo "$'"; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo '$'; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo $$'a'; $'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; echo \\$'a'; $'\\x67it' push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; echo "\\$'"; $'\\x67h' pr review 5 --approve #'`, 'gh pr review'],
+    // A `$'` bash doesn't read as ANSI-C, whose "body" is script text that decoding would change or
+    // cut: each `$'` is read decoded and as written (run 8 on #838).
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x68' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; gh pr m$'\\x65rge' 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x68\\0zz' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x69't push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; echo 'a$'; gh p\\r m$'\\x65rge' 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo $'a$'; gh p\\r c$'\\x72eate' #'`, 'gh pr create'],
+    // Bash joins a line continuation between the `$` and its quote, and drops the `$` of `$"..."`.
+    [`$\\\n'\\x67h' pr merge 5`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; $\\\n'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; gh p$"r" merge 5 #'`, 'gh pr merge'],
+    // Review run 9 and final security check 4 on #838 (aff776d7). A line continuation inside `$$` or
+    // before a `(` in double quotes, and an escaped backslash at a line's end, which is none.
+    [`echo $\\\n$'\\' ; gh pr merge 5 #'`, 'gh pr merge'],
+    [`echo $\\\n$'a\\'; git push origin HEAD #'`, 'git push'],
+    [`echo $(echo $\\\n$'\\' ; gh pr create #')\n)`, 'gh pr create'],
+    [`echo "$\\\n(gh pr merge 5)"`, 'gh pr merge'],
+    [`echo a\\\\\ng$\\\n"h" pr merge 5`, 'gh pr merge'],
+    // `\x{HH...}`: any number of digits, the low byte, the brace optional.
+    [`$'\\x{67}h' pr merge 5`, 'gh pr merge'],
+    [`$'\\x{67'h pr create`, 'gh pr create'],
+    [`$'g\\x{168}' pr review 5`, 'gh pr review'],
+    // Backticks: bash unescapes the text before it reads it as a script.
+    [`{ \`echo \\\\$'a\\'; gh pr merge 5 >&2 #'\`; } 2>&1`, 'gh pr merge'],
+    [`{ \`g\\\\h pr merge 5 >&2\`; } 2>&1`, 'gh pr merge'],
+    [`{ echo "\`g\\\\h pr create >&2\`"; } 2>&1`, 'gh pr create'],
+    [`{ echo \`echo \\\`git push origin HEAD >&2\\\`\`; } 2>&1`, 'git push'],
+    // A `$'...'` with an escaped quote and a `)` inside a command substitution: the substitution
+    // ends where bash ends it, bare, in double quotes and in a heredoc body (#838's final check).
+    [`echo $(echo $'\\')'; $'\\x67h' pr create)`, 'gh pr create'],
+    [`echo "$(echo $'\\')'; $'\\x67h' pr merge 5)"`, 'gh pr merge'],
+    [`echo $(echo $'\\')'; git $'\\x70ush' origin HEAD)`, 'git push'],
+    [`cat <<EOF\n$(echo $'\\')'; $'\\x67h' pr create)\nEOF`, 'gh pr create'],
   ];
   for (const [cmd, want] of hidden) {
     assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);
+  }
+  // Honest `$'...'` next to a quote inside `${...}` still finds nothing; more differing ones than the
+  // scan reads in every combination is refused, never read in part; and a long run stays quick.
+  for (const cmd of [
+    `while read -r -d $'\\0' f; do echo "\${f//'/}"; done`,
+    `IFS=$'\\n'; x="\${y#'}"; echo $'\\t' $'a\\n'`,
+    `printf %s $\\\n'a'`,
+  ]) assert(guard.findGuardedCommand(cmd) === null, `#838: ${JSON.stringify(cmd)} -> not guarded`);
+  // After a wrapper, or in PowerShell, `A+=b/gh` and `a[0]=b/gh` are a program's path, not an
+  // assignment (final security check 4 on #838); as an assignment of a plain value they still are one.
+  for (const [cmd, want, tool] of [
+    ['command A+=b/gh pr merge 5 )', 'gh pr merge'],
+    ['exec a[0]=b/gh pr merge 5 )', 'gh pr merge'],
+    ['nohup A+=b/git push origin HEAD )', 'git push'],
+    ['A+=b\\gh pr merge 5', 'gh pr merge', 'ps'],
+    ['A+=b gh pr merge 5 )', 'gh pr merge'],
+    ['PATH+=:/opt/bin npm test', null],
+    ['a[0]=/tmp/x ls', null],
+  ]) assert(guard.findGuardedCommand(cmd, 0, tool || 'bash') === want, `#838: ${tool || 'bash'} ${JSON.stringify(cmd)} -> ${want}`);
+  const many = (n) => `echo "\${x#'}"; ${"echo $'a\\tb'; ".repeat(n)}`;
+  assert(guard.findGuardedCommand(many(6)) === null, '#838: six differing $\'...\' are read in every combination');
+  assert(guard.findGuardedCommand(many(7)) === 'command scan limit', '#838: a seventh is refused as over the scan limit');
+  {
+    const started = Date.now();
+    assert(guard.findGuardedCommand(`echo "\${x#'}"; ${"$'".repeat(20000)} gh pr merge 5`) !== null, '#838: a command after a long run of `$\'` is found or refused');
+    assert(Date.now() - started < 5000, '#838: and that run is read in under 5 seconds');
   }
   // A plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes
   // stays text); a flagged one with no guarded command anywhere still finds nothing.
