@@ -85,10 +85,27 @@ const err = (over) => Object.assign(new Error('secret words'), over);
   assert(x.r.state === 'draft' && /changed while Mako read it/.test(x.r.text) && !x.wrote, 'a PR that moved during the read');
   x = await go({ read: err({}) });
   assert(x.r.text === 'not marked ready: the PR could not be read (Error)' && !x.wrote, 'a read that fails, by its kind and without its words');
-  for (const [name, over] of [['a new commit', { headRefOid: OTHER }], ['a comment or a label', { updatedAt: '2026-12-28T13:00:09Z' }], ['a close', { state: 'CLOSED' }], ['someone marking it ready', { isDraft: false }]]) {
+  for (const [name, over] of [['a new commit', { headRefOid: OTHER }], ['a comment or a label', { updatedAt: '2026-12-28T13:00:09Z' }], ['a close', { state: 'CLOSED' }]]) {
     x = await go({ looks: [shown(pull()), shown(pull(over))] });
     assert(x.r.state === 'draft' && x.r.text === 'not marked ready: the PR changed since Mako read it' && !x.wrote, `${name} between the read and the write: no write`);
   }
+
+  console.log('--- someone else marks it ready meanwhile ---');
+  const noDraft = { isDraft: false, updatedAt: '2026-12-28T13:00:09Z' };
+  const says = 'already marked ready, by someone else, while Mako looked at it';
+  x = await go({ looks: [shown(pull()), shown(pull(noDraft))] });
+  assert(x.r.state === 'already' && x.r.text === says && !x.wrote && x.r.checks.length === 1, 'just before the write: it is never called a draft, and nothing is written');
+  x = await go({ looks: [shown(pull()), shown(pull(noDraft))], read: err({ code: 'moved' }) });
+  assert(x.r.state === 'already' && x.r.text === says && x.log.join() === 'look,read,look', 'during the read: one more look says so');
+  for (const [name, p] of [['is still a draft', pull({ headRefOid: OTHER })], ['was closed', pull({ ...noDraft, state: 'CLOSED' })], ['is another one by its id', pull({ ...noDraft, id: 'PR_8' })]]) {
+    x = await go({ looks: [shown(pull()), shown(p)], read: err({ code: 'moved' }) });
+    const y = await go({ looks: [shown(pull()), shown(p)] });
+    assert(x.r.state === 'draft' && /changed while Mako read it/.test(x.r.text) && y.r.state === 'draft' && !y.wrote, `a PR that ${name}: not "already"`);
+  }
+  x = await go({ looks: [shown(pull()), reply({}, { status: 502 })], read: err({ code: 'moved' }) });
+  assert(x.r.state === 'draft' && /HTTP 502/.test(x.r.text) && !/stays a draft/.test(x.r.text), 'a look that fails after a move says so');
+  x = await go({ looks: [shown(pull()), LIMITS[0][1]], read: err({ code: 'moved' }) });
+  assert(x.r.state === 'refused' && x.log.join() === 'look,read,look,limited 429', 'and a rate limit there stops every write');
 
   console.log('--- a look that fails ---');
   const bad = [['no answer', err({ code: 'no_answer' })], ['HTTP 502', reply({}, { status: 502 })], ['an error', reply({ data: { repository: { pullRequest: pull() } }, errors: [{ type: 'FORBIDDEN', message: 'secret' }] })], ['no such PR', shown(null)], ['another shape', shown(pull({ isDraft: 'no' }))], ['another PR', shown(pull({ number: 8 }))], ['nothing', null]];

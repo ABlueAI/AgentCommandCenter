@@ -15,8 +15,8 @@
 //   await mark({ repo, lane, held }) -> { state, text, checks?, unread? }
 //     held() true when Blue asked in Mako for this PR to wait, else false; asked again just before the write
 //     state  'ready'    GitHub says that it is no draft any more, by this call
-//            'already'  it was no draft before; nothing was written
-//            'draft'    it stays a draft; `text` says which condition and why
+//            'already'  it is no draft any more, by someone else's hand; nothing was written
+//            'draft'    Mako did not mark it; `text` says which condition and why
 //            'refused'  nothing was written, or GitHub said a clear no; `text` says why
 //            'unknown'  GitHub gave no clear answer to the write: someone looks at the PR
 //     `text` is for the lane's node. It holds this file's words and those of the parts above, never
@@ -42,6 +42,7 @@ const MARK = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRe
   pullRequest { id isDraft headRefOid } } }`;
 
 const UNKNOWN = 'it is not known whether the PR was marked ready';
+const ALREADY = 'already marked ready, by someone else, while Mako looked at it';
 const isStr = (v) => typeof v === 'string' && v !== '';
 const header = (h, name) => (h ? (typeof h.get === 'function' ? h.get(name) : h[name]) : null);
 
@@ -62,6 +63,9 @@ function answerOf(r) {
 const kindOf = (e) => (e && Number.isInteger(e.status) ? `HTTP ${e.status}` : (e && [e.code, e.name].find((w) => typeof w === 'string' && /^\w{2,40}$/.test(w))) || 'error');
 const isLimit = (x) => !!x && (x.status === 429 || (x.status === 403 && (header(x.headers, 'x-ratelimit-remaining') === '0' || !!header(x.headers, 'retry-after')
   || LIMIT_WORDS.test(String(x.message || '')))));
+
+// The same open PR, a draft before and none now.
+const markedMeanwhile = (was, is) => was.id === is.id && is.state === 'OPEN' && was.isDraft && !is.isDraft;
 
 function createMarkReady(deps) {
   const d = deps || {};
@@ -99,7 +103,13 @@ function createMarkReady(deps) {
     const readAt = now(); // from its start: the first thing read is the oldest
     try { got = await d.read({ repo, lane, app_hold: await held() }); } catch (e) {
       if (isLimit(e)) return stopped(e);
-      return { state: 'draft', text: e && e.code === 'moved' ? 'not marked ready: the PR changed while Mako read it' : `not marked ready: the PR could not be read (${kindOf(e)})` };
+      if (!e || e.code !== 'moved') return { state: 'draft', text: `not marked ready: the PR could not be read (${kindOf(e)})` };
+      // What moved may be that someone marked it ready: then it must not be called a draft.
+      const after = await look(vars);
+      if (after.limit) return stopped(after.limit);
+      if (after.problem) return { state: 'draft', text: `not marked ready: the PR changed while Mako read it, and then ${after.problem}` };
+      if (markedMeanwhile(before.pr, after.pr)) return { state: 'already', text: ALREADY };
+      return { state: 'draft', text: 'not marked ready: the PR changed while Mako read it' };
     }
     const { facts, unread } = got;
     const says = d.decide(facts);
@@ -111,10 +121,12 @@ function createMarkReady(deps) {
     // Inside the gate: the last look, then the write. `why` is set when nothing was written.
     let why = null;
     let sent = false;
+    let already = false;
     let over = false; // the gate gave up waiting: a look that answers after that must not write any more
     const r = await d.gate.run(async () => {
       const last = await look(vars);
       if (last.limit) return { status: 429, headers: last.limit.headers, message: last.limit.message };
+      if (last.pr && markedMeanwhile(before.pr, last.pr)) { already = true; return { status: 200 }; }
       let hold;
       try { hold = await held(); } catch { /* not a plain false */ }
       why = last.problem || (['id', 'state', 'isDraft', 'headRefOid', 'updatedAt'].some((k) => last.pr[k] !== before.pr[k]) ? 'the PR changed since Mako read it' : null)
@@ -125,6 +137,7 @@ function createMarkReady(deps) {
       return answerOf(await d.call('/graphql', { query: MARK, variables: { id: last.pr.id } }));
     });
     over = true;
+    if (already) return { state: 'already', text: ALREADY, ...more };
     if (why) return { state: 'draft', text: `not marked ready: ${why}`, ...more };
     if (!r || r.ok !== true) {
       const code = r && r.code;
