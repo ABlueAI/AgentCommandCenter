@@ -202,6 +202,7 @@ const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfi
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
+const { createClaimSample } = require('./composer/claim-sample');
 const { createBrainRight } = require('./brain-right');
 const { createBrainReady } = require('./brain-ready');
 const { createMergeHistoryStore } = require('./merge-history');
@@ -3071,12 +3072,20 @@ function saveVaultDir(dir) {
 // Mako/Summaries/<date>.md in the vault. A check runs at start-up and every minute, so a run missed
 // while Mako was closed or the PC asleep runs late and says so.
 const dailyUsageFile = defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform });
+// S91, issue #666: last week's 20 claims, drawn from the Composer's event log, for the summary's line.
+const claimSample = createClaimSample({
+  fs,
+  logDir: () => path.join(app.getPath('userData'), 'composer'),
+  sampleDir: () => path.join(app.getPath('userData'), 'composer', 'claim-samples'),
+  log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+});
 const dailyNotes = createDailyNotes({
   fs,
   now: () => Date.now(),
   openVault: () => vaultKnows.openVault(),
   fetch: globalThis.fetch,
   readUsage: () => readUsageFile(fs, dailyUsageFile),
+  claimSample: (now) => claimSample.line(now),
   // GitHub's waiting retry times, kept across a restart; in Mako's own data folder, never the vault.
   // Read at the first check, after the app is ready, when userData is final.
   retryFile: () => path.join(app.getPath('userData'), 'daily-notes-retries.json'),
