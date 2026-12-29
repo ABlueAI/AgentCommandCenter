@@ -219,6 +219,41 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(only.tasks[0].ms === null && has(only, 'time unknown (it ended without a report)'), 'a task whose only lane was dropped does not say "yet"', only.lines);
 }
 
+process.stdout.write('\nOne day of the log\n');
+{
+  // Minutes 0 to 100 are the day before, 100 to 200 the day asked for.
+  const inDay = (events, o) => laneMetrics(logOf(events).read(), { from: T0 + 100 * 60000, to: T0 + 200 * 60000, ...o });
+  const other = { task_id: 'task-b' };
+  const log = [
+    [0, intent('start', 'one', { tier: 2 })], [0, state('one', 'p1', 'starting')], [5, state('one', 'p1', 'needs_you', 'which one?')],
+    [10, intent('start', 'old', other)], [10, state('old', 'p9', 'starting', null, other)], [20, receipt('p9')],
+    [110, state('one', 'p1', 'needs_you', 'and this?')], [120, receipt('p1')],
+    [210, intent('start', 'late', { ...other, tier: 2 })], [220, state('one', 'p1', 'needs_you', 'tomorrow')],
+  ];
+  const m = inDay(log);
+  assert(m.ok && m.tasks.map((t) => t.task_id).join() === 'task-a' && m.lanes.map((l) => l.lane_id).join() === 'one', 'only what has a record that day is listed', m.lines);
+  assert(m.steps.total === 1 && m.steps.needs_you === 1 && m.steps.approvals === 0 && m.tasks[0].steps === 1, 'only that day\'s steps are counted', m.steps);
+  assert(m.tasks[0].ms === 120 * 60000, 'a task that began the day before keeps its whole time, and its report finds its lane', m.tasks);
+  assert(m.since === new Date(T0 + 110 * 60000).toISOString() && m.until === new Date(T0 + 120 * 60000).toISOString(), 'the span is that day\'s', [m.since, m.until]);
+  assert(inDay(log.slice(0, 7)).tasks[0].waiting_lanes === 1, 'a report that comes the next day is still out');
+  assert(inDay([[199, intent('start', 'one')], [200, state('one', 'p1', 'needs_you', 'x')]]).steps.total === 0, 'the end of the day belongs to the next one');
+  assert(inDay([[99, intent('start', 'one')], [100, state('one', 'p1', 'needs_you', 'x')]]).steps.total === 1, 'its first moment belongs to it');
+  const quiet = inDay(log.slice(0, 6));
+  assert(quiet.ok && quiet.lines.join() === 'No lane ran in this time.' && quiet.since === null, 'a day with nothing in it says so', quiet.lines);
+  const two = inDay([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [1, intent('start', 'two')], [1, state('two', 'p2', 'starting')], [120, receipt('p1')]]);
+  assert(two.lanes.length === 1 && two.tasks[0].waiting_lanes === 1, 'a silent lane of a listed task is still counted as out', two.tasks);
+  const asked = inDay([[90, refused('tier_needs_start', 'lane one')], [110, refused('tier_needs_start', 'lane one')], [111, intent('start', 'one', { tier: 2 })]]);
+  assert(asked.steps.total === 0, 'a question first asked the day before is that day\'s step', asked.steps);
+  const back = inDay([[210, intent('start', 'x')], [150, intent('start', 'one')], [150, state('one', 'p1', 'needs_you', 'x')]]);
+  assert(back.steps.total === 1 && back.lanes.length === 1, 'a clock that went back hides nothing', back.lines);
+  const stall = inDay([[0, intent('start', 'one')], [1, state('one', 'p1', 'stalled')], [110, receipt('p1')]]);
+  assert(stall.steps.stalled === 0, 'stalls the log holds for another day are 0 here, not unknown', stall.steps);
+  for (const bad of [{ from: NaN }, { to: null }, { from: '2026-12-29' }, { from: T0 + 300 * 60000 }]) {
+    assert(inDay(log, bad).ok === false && inDay(log, bad).tasks === undefined, `a day that can't be read gives no numbers (${Object.keys(bad)[0]}: ${Object.values(bad)[0]})`);
+  }
+  assert(laneMetrics(logOf(log).read(), null).ok === false, 'and neither does null, which is a day that got lost');
+}
+
 process.stdout.write('\nLanes that fell back to the full files\n');
 {
   assert(has(metrics(plain), 'fell back to the full files: unknown'), 'no lane said: unknown, not 0');

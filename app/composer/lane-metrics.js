@@ -4,8 +4,13 @@
 // step in, and how many lanes fell back to the full brain files. Read from the event log's own records
 // (event-log.js readBack), and from nothing else. Nothing shows this yet.
 //
-//   laneMetrics(readBack) -> { ok: true, since, until, tasks, lanes, fallback, steps, gaps, lines }
+//   laneMetrics(readBack, window) -> { ok: true, since, until, tasks, lanes, fallback, steps, gaps, lines }
 //                         or { ok: false, reason, lines } when the log could not be read
+//
+//   window    optional { from, to } in ms, `to` not included: for one day's numbers. The whole log is still
+//             read, because a lane's pane and an open question can come from the day before; only the tasks
+//             and lanes with a record inside it are listed, and only the steps inside it counted. A task's
+//             time stays its whole time, from its first start; its report, tokens and waiting are as at `to`.
 //
 //   tasks     [{ task_id, started_at, last_receipt_at, ms, waiting_lanes, unreadable_lanes, steps }]: `ms` runs from the task's
 //             first start to its last readable receipt, waiting and pauses included; null, with `why`, when it
@@ -39,16 +44,22 @@ const MINUTE = 60 * 1000;
 const ASKS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'model_needs_ask', 'runtime_mode_escalation_denied']);
 const laneKey = (taskId, laneId) => `${taskId}\u0000${laneId}`;
 
-function laneMetrics(readBack) {
+function laneMetrics(readBack, window) {
   const rb = readBack || {};
   if (rb.state !== 'ok' || !Array.isArray(rb.records)) {
     const reason = rb.state === 'unreadable' && rb.reason ? String(rb.reason) : 'the event log was not read';
     return { ok: false, reason, lines: ['Metrics: unavailable (the event log could not be read).'] };
   }
+  const { from, to } = { from: -Infinity, to: Infinity, ...window };
+  // A window that can't be read must not quietly give the whole log's numbers, or none.
+  if (window === null || typeof from !== 'number' || typeof to !== 'number' || !(from < to)) {
+    return { ok: false, reason: 'the window is not two times in order', lines: ['Metrics: unavailable (the day to count could not be read).'] };
+  }
   const gaps = (Array.isArray(rb.problems) ? rb.problems : []).map((p) => ({ kind: p.kind, ...(p.line ? { line: p.line } : {}), reason: p.reason }));
-  const { tasks, lanes, steps } = fold(rb.records, gaps);
-  const byTask = byTaskId([...lanes.values()]);
-  const taskRows = [...tasks.values()].map((t) => {
+  const { tasks, lanes, steps } = fold(rb.records, gaps, from, to);
+  const shown = [...lanes.values()].filter((l) => l.active);
+  const byTask = byTaskId([...lanes.values()]); // a task's time and waiting come from all its lanes
+  const taskRows = [...tasks.values()].filter((t) => t.active).map((t) => {
     const mine = byTask.get(t.task_id) || [];
     const ends = mine.map((l) => l.receiptAt).filter((x) => x !== null);
     const waiting = mine.filter((l) => l.owes && !l.ended).length;
@@ -61,12 +72,12 @@ function laneMetrics(readBack) {
     else row.ms = last - t.startedAt;
     return row;
   });
-  const laneRows = [...lanes.values()].map((l) => ({ task_id: l.task_id, lane_id: l.lane_id, tokens: l.tokens, brain: l.brain }));
+  const laneRows = shown.map((l) => ({ task_id: l.task_id, lane_id: l.lane_id, tokens: l.tokens, brain: l.brain }));
   const said = laneRows.filter((l) => l.brain !== null);
   const fallback = { count: said.filter((l) => l.brain === 'fallback').length, known: said.length, lanes: laneRows.length };
-  const times = rb.records.map((r) => Date.parse(r.at)).filter(Number.isFinite);
+  const times = rb.records.map((r) => Date.parse(r.at)).filter((x) => x >= from && x < to);
   const out = { ok: true, since: times.length ? iso(times[0]) : null, until: times.length ? iso(times[times.length - 1]) : null, tasks: taskRows, lanes: laneRows, fallback, steps, gaps };
-  return { ...out, lines: toLines(out) };
+  return { ...out, lines: toLines(out, window !== undefined) };
 }
 // Grouped once: a search per task would take minutes on a big log.
 function byTaskId(lanes) {
@@ -79,22 +90,27 @@ const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
 // One pass over the records. A receipt, and Blue's question to a worker, name only their pane, so panes are
 // tied to lanes as recovery.js foldTasks does it: a start or resume lets go of the lane's old pane, and the
 // lane's next state record names the new one (pane ids start again each time Mako does).
-function fold(records, gaps) {
+function fold(records, gaps, from, to) {
   const tasks = new Map();
   const lanes = new Map();
   const byPane = new Map();
   const steps = { total: 0, needs_you: 0, approvals: 0, stalled: null, no_task: 0 };
+  let inside = false; // whether this record is in the window
   let asked = []; // refusals Blue has not answered yet: the same one, tried again, asks him once
   const taskOf = (id) => {
-    if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false });
+    if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false, active: false });
+    if (inside) tasks.get(id).active = true;
     return tasks.get(id);
   };
+  const touch = (lane) => { if (lane && inside) { lane.active = true; taskOf(lane.task_id); } return lane; };
   const laneOf = (taskId, laneId) => {
     const key = laneKey(taskId, laneId);
-    if (!lanes.has(key)) lanes.set(key, { task_id: taskId, lane_id: laneId, pane: null, oldPane: null, receiptAt: null, owes: true, ended: false, restarted: false, unreadable: false, lastReceipt: null, tokens: null, brain: null, lastStep: null });
-    return lanes.get(key);
+    if (!lanes.has(key)) lanes.set(key, { task_id: taskId, lane_id: laneId, pane: null, oldPane: null, receiptAt: null, owes: true, ended: false, restarted: false, unreadable: false, lastReceipt: null, tokens: null, brain: null, lastStep: null, active: false });
+    return touch(lanes.get(key));
   };
   const step = (kind, taskId) => {
+    if (kind === 'stalled' && steps.stalled === null) steps.stalled = 0; // this log does hold stalls
+    if (!inside) return;
     steps.total += 1;
     steps[kind] = (steps[kind] || 0) + 1;
     if (taskId) taskOf(taskId).steps += 1; else steps.no_task += 1;
@@ -104,6 +120,8 @@ function fold(records, gaps) {
 
   for (const r of records) {
     const at = Date.parse(r.at);
+    if (at >= to) continue; // not a break: the PC's clock can go back
+    inside = !(at < from);
     if (r.kind === 'intent') {
       const lane = laneOf(r.task_id, r.lane_id);
       const task = taskOf(r.task_id);
@@ -148,7 +166,7 @@ function fold(records, gaps) {
       const named = r.task_id && r.lane_id ? laneOf(r.task_id, r.lane_id) : null;
       if (named) taskOf(r.task_id); // a lane whose start was archived still has a task to show it under
       if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); }
-      const lane = named || byPane.get(r.pane_id) || null;
+      const lane = named || touch(byPane.get(r.pane_id)) || null;
       if (lane && lane.pane === r.pane_id) { lane.restarted = false; lane.ended = r.to === 'gone'; }
       const kind = r.to === 'needs_you' ? 'needs_you' : r.to === 'stalled' ? 'stalled' : null;
       // The same card written twice in a row is one step.
@@ -156,17 +174,17 @@ function fold(records, gaps) {
       if (kind && !(lane && lane.lastStep === card)) step(kind, lane ? lane.task_id : r.task_id);
       if (lane) lane.lastStep = card;
     } else if (r.kind === 'drop') {
-      const lane = lanes.get(laneKey(r.task_id, r.lane_id));
+      const lane = touch(lanes.get(laneKey(r.task_id, r.lane_id)));
       if (lane) lane.ended = true;
     } else if (r.kind === 'refusal' && ASKS_BLUE.has(r.code)) {
-      const lane = byPane.get(r.pane_id) || null;
+      const lane = touch(byPane.get(r.pane_id)) || null;
       if (asked.some((a) => a.code === r.code && a.message === r.message && a.lane === lane)) continue;
       asked.push({ code: r.code, message: r.message, lane });
       step('approvals', lane ? lane.task_id : null);
     } else if (r.kind === 'receipt') {
       if (r.receipt_state === 'none') continue; // it says there is no receipt
-      const lane = byPane.get(r.pane_id);
-      if (!lane) { gaps.push({ kind: 'receipt_without_lane', ...(r.line ? { line: r.line } : {}), reason: 'a report names a pane the log ties to no lane' }); continue; }
+      const lane = touch(byPane.get(r.pane_id));
+      if (!lane) { if (inside) gaps.push({ kind: 'receipt_without_lane', ...(r.line ? { line: r.line } : {}), reason: 'a report names a pane the log ties to no lane' }); continue; }
       // Some of these are Mako failing to read the file for a moment, so one never ends a lane's work.
       if (r.receipt_state !== 'ok') { lane.unreadable = true; continue; }
       lane.owes = false;
@@ -210,9 +228,9 @@ function duration(ms) {
 const GAPS = { torn_last_record: 'the last record was cut off', corrupt_record: 'a record could not be read', receipt_without_lane: 'a report names a pane the log ties to no lane' };
 
 // The words to show, in the order V14 lists them. Task and lane ids are ids (contracts.js), never free text.
-function toLines(m) {
+function toLines(m, windowed) {
   const lines = [];
-  if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : 'No lane has run yet.');
+  if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : windowed ? 'No lane ran in this time.' : 'No lane has run yet.');
   const byTask = byTaskId(m.lanes);
   for (const t of m.tasks) {
     const out = [t.waiting_lanes ? `${count(t.waiting_lanes, 'lane', 'lanes')} still out` : '',
