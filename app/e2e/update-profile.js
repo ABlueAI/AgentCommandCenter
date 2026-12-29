@@ -119,9 +119,12 @@ async function useMako({ ctx, m, calls, level, link, ends }) {
 function damage(ctx) {
   const at = (name) => path.join(ctx.userData('stable'), name);
   ctx.writeSettings(Object.assign(ctx.readSettings('stable'), { authority: 'level-3' }), 'stable');
-  for (const [name, key] of [['quick-links.json', 'entries'], ['build-modes.json', 'repos'], ['session-memory.json', 'records']]) {
+  // The names each version gives the part that is damaged. A change that renames one adds its new name here
+  // and keeps the old: the planted run damages the old Mako's files, the clicks run this one's.
+  for (const [name, keys] of [['quick-links.json', ['entries']], ['build-modes.json', ['repos']], ['session-memory.json', ['records']]]) {
     const doc = ctx.readJson(at(name));
-    if (!doc[key]) throw new Error(`${name} has no ${key} to damage: this file's planted run needs updating`);
+    const key = keys.find((k) => doc[k]);
+    if (!key) throw new Error(`${name} has no ${keys.join(' or ')} to damage: add its new name to damage() and keep the old one`);
     doc[`old_${key}`] = doc[key];
     delete doc[key];
     ctx.writeJson(at(name), doc);

@@ -28,8 +28,8 @@ const bad = [
 // These as the app's source writes them (shell-nav.js, brain-stage.js, main.js, pane-status-install-id.js); no run has shown them.
 const alsoBad = [
   ['settings.json (the look)', '[shell] stored shark look not recognised; using Dusk'],
-  ['settings.json (the look)', '[brain] stored shark view not recognised; using the first'],
-  ['the saved pane layout', '[main error] [dockview-layout] operation=load REFUSED reason=made-up'],
+  ['settings.json (the look)', '[brain] stored shark view not recognised; showing the shark'],
+  ['the saved pane layout', '[main error] [dockview-layout] dockview-layout-load REFUSED: made-up reason'],
   ['pane-status-install-id', "[main error] pane status: pane-status-install-id didn't hold a valid id; replaced it with a new one"],
   ['agent-records.json', '[main error] agent records refused: made-up reason'],
 ];
@@ -80,6 +80,7 @@ check('CI runs it on every pull request, on Windows, every run', /^ {2}pull_requ
 check('against the commit just before it', /fetch-depth: 2\r?$/m.test(yml) && /git worktree add --detach \.\.\/old-mako 'HEAD\^1'\r?$/m.test(yml));
 check('and no step may fail quietly, and it can only read', !/continue-on-error/.test(yml) && /^permissions:\r?\n {2}contents: read\r?$/m.test(yml) && !/secrets\./.test(yml));
 
-process.stdout.write(`\ne2e-update-profile: ${passed} passed, ${failed} failed\n`);
 if (passed + failed !== WANT) process.stdout.write(`expected ${WANT} checks, ran ${passed + failed}\n`);
+// The summary comes last: test-summary-formats.test.js counts a suite by its last such line.
+process.stdout.write(`\ne2e-update-profile: ${passed} passed, ${failed} failed\n`);
 if (failed || passed !== WANT) process.exit(1);
