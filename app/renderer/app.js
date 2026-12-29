@@ -2114,10 +2114,10 @@ function brainInput(id, opts) {
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
+    asks: brainAsking.has(id), askedAt: brainAsking.has(id) ? brainAsking.get(id).at : null,
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
-    asks: brainAsking.has(id), askedAt: brainAsking.has(id) ? brainAsking.get(id).at : null,
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),

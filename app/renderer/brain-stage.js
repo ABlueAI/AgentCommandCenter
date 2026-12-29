@@ -269,14 +269,14 @@
    * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
    * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
    *   try (stall-watch.js, RECOVERED_MS): a pane still working is then not stalled by its tries.
+   * asks, askedAt: S80 part 2c (d): true while the worker waits for Blue's answer to its own question
+   *   (composer-questions-read), and when it asked. It counts as waiting on Blue, though its pane
+   *   still says working; a pane that already needs him, or that he holds, keeps its own word.
    * receiptOutcome: S80 (D-161 follow-up 1): the checked `outcome` of the worker's receipt for the
    *   turn that just ended ('done' or 'failed', contracts.js ReceiptSchema), or absent. A turn that
    *   ended with a `failed` receipt shows "Failed", never "Turn ended"; any other value, or a pane
    *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
    *   can't mark a pane that is working again.
-   * asks, askedAt: S80 part 2c (d): true while the worker waits for Blue's answer to its own question
-   *   (composer-questions-read), and when it asked. It counts as waiting on Blue, though its pane
-   *   still says working; a pane that already needs him, or that he holds, keeps its own word.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -319,17 +319,17 @@
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
     if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
+    // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
+    // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
+    const reset = num(p.usageResetAt);
+    const tries = num(p.failedTries) || 0;
+    const workingNow = task.state === 'working' || staleWorking;
     if (p.asks === true && task.state !== 'needs' && task.state !== 'held') {
       const asked = num(p.askedAt);
       task.state = 'needs'; task.asks = true; task.word = 'Asks you'; task.latest = ASKS_LINE;
       if (asked !== null) { task.since = asked; task.waitingMin = minutes(t - asked); }
       return task; // it waits for him, so it is neither stalled nor out of usage
     }
-    // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
-    // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
-    const reset = num(p.usageResetAt);
-    const tries = num(p.failedTries) || 0;
-    const workingNow = task.state === 'working' || staleWorking;
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
     } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
