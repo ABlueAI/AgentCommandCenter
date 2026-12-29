@@ -277,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '', rootExists: null, rootPath: null };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -389,7 +389,28 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  // A run saved while this scan was going on may have been missed by it: scan once more for it.
+  if (libState.rescanAfter) {
+    libState.rescanAfter = false;
+    showNewLibraryRun();
+  }
   return outcome;
+}
+
+// Mako worker D, item 0 (c): a Claude Video Scout run saved to the Library shows there at once.
+// Returns false when it can't, so the pane can say to press Refresh:
+// - a Library never opened in this window scans when it is first opened, so it needs nothing (true);
+// - a Library report open in the reader holds a handle that every scan replaces in main
+//   (library-ipc.js), so a scan behind Blue's back would leave its Ask refused as stale: no scan;
+// - a scan already going on may have listed the folder before this run was saved, so it is
+//   followed by one more scan.
+// The reader stays as it is (preserveReader): it shows a Library report only in the case above.
+function showNewLibraryRun() {
+  if (!libState.loaded) return true;
+  if (libState.selectedHandle !== null) return false;
+  if (libState.scanning) { libState.rescanAfter = true; return true; }
+  refreshLibrary({ preserveReader: true });
+  return true;
 }
 
 function clearReader() {
@@ -1901,6 +1922,12 @@ function startShell(settings) {
   storedSharkView = settings ? settings.uiSharkView : undefined;
   // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
+  // S81: the saved look (uiSharkLook), checked the same way; with no glow saved, the look's own glow.
+  storedSharkLook = window.ccShellNav && typeof window.ccShellNav.normalizeSharkLook === 'function' ? window.ccShellNav.normalizeSharkLook(settings ? settings.uiSharkLook : undefined).look : null;
+  // A bad saved glow also gives the look's own (shell-nav.js reports it), so drawing and Settings agree.
+  const glowFellBack = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' && settings && settings.uiSharkGlow !== undefined && settings.uiSharkGlow !== null
+    && window.ccShellNav.normalizeSharkGlow(settings.uiSharkGlow).fellBack;
+  if (storedSharkLook && (!settings || settings.uiSharkGlow === undefined || settings.uiSharkGlow === null || glowFellBack)) storedSharkGlow = window.ccShellNav.sharkLookGlow(storedSharkLook);
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1920,7 +1947,15 @@ function startShell(settings) {
       onSharkGlow: (glow) => {
         storedSharkGlow = glow;
         if (!sharkRenderer) return 'not-started';
-        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow));
+        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow, storedSharkLook));
+      },
+      // S81: the Settings page's look (the colour family), with that look's own glow: drawn at once
+      // on a running shark; one not started yet takes both when it starts.
+      onSharkLook: (look, glow) => {
+        storedSharkLook = look;
+        storedSharkGlow = glow;
+        if (!sharkRenderer) return 'not-started';
+        return sharkRenderer.setLook({ look, ...window.ccShellNav.sharkGlowLook(glow, look) });
       },
     });
   } catch (e) {
@@ -2019,8 +2054,20 @@ function brainNoteStatus(view) {
     }
     // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
     // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
+    // The Activity list records it now, tab shown or not, so the line has the time it happened.
+    brainActivityNote();
     brainRefreshSoon();
   }
+}
+// S18: what each open pane is doing, noted for the brain tab's Activity list. No screen is read and
+// nothing is drawn, so it runs while the tab is hidden too (brain-stage.js noteActivity).
+let brainActivityLogged = false;
+function brainActivityNote() {
+  if (!brainStage) return;
+  const facts = [];
+  for (const id of terms.keys()) { const p = brainInput(id, { screen: false }); if (p) facts.push(p); }
+  try { brainStage.noteActivity(facts); }
+  catch { if (!brainActivityLogged) { brainActivityLogged = true; appendLog('[brain] REFUSED: a change could not be noted for the Activity list (activity-failed)\n'); } }
 }
 // Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
 // paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
@@ -2037,12 +2084,13 @@ function brainResolveProject(t) {
   t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
-function brainInput(id) {
+// opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
+function brainInput(id, opts) {
   const t = terms.get(id);
   if (!t || !t.brain) return null;
   brainResolveProject(t);
   const s = brainStatus.get(id);
-  const screen = brainScreenLines(t);
+  const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
@@ -2399,6 +2447,9 @@ let storedSharkView;
 // The saved inner glow (uiSharkGlow, checked by shell-nav.js's normalizeSharkGlow), or null before
 // startShell has read it (the shark then draws Dusk's glow).
 let storedSharkGlow = null;
+// The saved look (uiSharkLook, a shark-renderer.js LOOKS id checked by shell-nav.js's
+// normalizeSharkLook), or null before startShell has read it (the shark then draws Dusk).
+let storedSharkLook = null;
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
@@ -2447,7 +2498,8 @@ function startShark(shape, opts) {
         // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
         // and the inner glow set on the Settings page.
         look: {
-          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
+          ...(storedSharkLook ? { look: storedSharkLook } : {}),
+          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow, storedSharkLook) : {}),
           show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
         },
         onError: (kind) => { if (mine !== null && sharkRenderer !== mine) return; if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
@@ -2584,6 +2636,11 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
+  // stall is time passing, not an event. This first one is the starting point: a pane opened from
+  // now on is a change.
+  brainActivityNote();
+  setInterval(brainActivityNote, 5000);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
@@ -4688,6 +4745,9 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
       writeClaudeVideoPane(id, result.saved.ok
         ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
         : `Not saved to the Library: ${result.saved.error}`);
+      if (result.saved.ok && !showNewLibraryRun()) {
+        writeClaudeVideoPane(id, 'Press Refresh in the Library to list it (a report is open there).');
+      }
     }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');

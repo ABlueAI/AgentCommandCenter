@@ -333,6 +333,17 @@ async function scenarioSettingsAndOldLayout() {
     out.glowAfterRefusal = [shell.getState().sharkGlow.strength, glowStrength && glowStrength.value];
     document.getElementById('makoSharkGlowReset').click();
     out.glowAfterReset = shell.getState().sharkGlow;
+    // S81: the colour family: a real pick in the list sets the look, puts the glow controls to its
+    // own glow, and saves both; Reset the glow then gives that look's glow.
+    if (colourSel) { colourSel.value = 'orion'; colourSel.dispatchEvent(new Event('change')); }
+    out.lookAfter = [shell.getState().sharkLook, shell.getState().sharkGlow, colourSel && colourSel.value];
+    out.lookGlowInputs = [glowHot && glowHot.value, document.getElementById('makoSharkGlowDeep').value, glowStrength && glowStrength.value];
+    out.lookStatus = document.getElementById('makoSharkLookStatus').textContent;
+    if (glowStrength) { glowStrength.value = '40'; glowStrength.dispatchEvent(new Event('change')); }
+    document.getElementById('makoSharkGlowReset').click();
+    out.lookGlowAfterReset = shell.getState().sharkGlow;
+    out.lookRefused = shell.setSharkLook('blend');
+    out.lookAfterRefusal = [shell.getState().sharkLook, colourSel && colourSel.value];
     out.escPrevented = t.key('Escape');
     out.viewAfterEsc = t.root().view;
     out.focusAfterEsc = document.activeElement && document.activeElement.id;
