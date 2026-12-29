@@ -1787,6 +1787,7 @@ function agentRecordsByFolder() {
       agentRecordsRefusal = reason;
       reportIpcRefusal('agent records', `${reason}; agent names and stored badges are not shown (the file is kept as it is)`);
     }
+    byFolder.unread = true; // S100 (f): said on screen as well, not only in Logs
     return byFolder;
   }
   agentRecordsRefusal = '';
@@ -1828,6 +1829,7 @@ handleTrustedIpc('list-worktrees', async (repo) => {
     for (const it of items) {
       const r = records.get(folderKey(it.path));
       if (r) it.record = { id: r.id, name: r.name, taskText: r.taskText, provider: r.provider, createdAt: r.createdAt, automatic: r.automatic };
+      if (records.unread) it.recordUnread = true;
     }
   }
   tlog(`list-worktrees: returning ${items.length} items`);
@@ -3322,12 +3324,15 @@ ipcMain.handle('session-resume-offer', (e) => {
   const offer = sessionMemoryCall(() => sessionMemory().resumeOffer());
   if (!offer || offer.ok !== true) return { ok: false, error: sessionResume.REASON.OFFER_UNREADABLE };
   const running = new Set(paneSessions.values());
+  // S100 (f): the offer names an agent as the list does, from the same saved records.
+  const agents = agentRecordsByFolder();
   const rows = sessionResume.offerView(offer.records.filter((r) => !running.has(r.sessionId)), {
     fencedRoles: FENCED_ROLES,
     exists: (p) => fs.existsSync(p),
+    agentOf: (p) => { const r = agents.get(folderKey(p)); return r ? { name: r.name, taskText: r.taskText, createdAt: r.createdAt } : null; },
   });
   tlog(`[session-memory] resume offer: ${rows.length} pane(s)`);
-  return { ok: true, rows, retentionDays: sessionResume.DEFAULT_RETENTION_DAYS };
+  return { ok: true, rows, namesUnread: agents.unread === true, retentionDays: sessionResume.DEFAULT_RETENTION_DAYS };
 });
 ipcMain.handle('session-resume-dismiss', (e, sessionId) => {
   const g = launcherGate.assess(e);

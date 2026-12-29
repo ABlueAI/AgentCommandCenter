@@ -28,15 +28,18 @@
     return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
   }
 
-  // The words for one row. `roleLabel` maps a role to its display name (app.js's ROLES).
-  function describeRow(row, roleLabel, timeZone) {
+  // The words for one row. `roleLabel` maps a role to its display name (app.js's ROLES). S100 (f):
+  // `agentLabel` names an agent Mako made, as its pane's header does (agent-list.js paneLabel); any
+  // other pane goes by its folder.
+  function describeRow(row, roleLabel, timeZone, agentLabel) {
     const who = row.role ? roleLabel(row.role) : 'Claude';
     const when = localTime(row.stoppedAt, timeZone);
     const how = row.stopReason === 'unknown' ? 'Mako stopped unexpectedly' : 'Mako closed';
     const warnings = [];
     if (row.worktreeMissing) warnings.push('Its folder no longer exists, so it can\'t be resumed.');
     else if (row.mayBeExpired) warnings.push('Claude Code may have deleted this conversation (cleanupPeriodDays, 30 days by default).');
-    return { label: `${who} · ${folderName(row.worktree)}`, detail: `${how} ${when}`, title: row.worktree || '', warnings };
+    const named = row.agent && typeof agentLabel === 'function' ? agentLabel(row.agent, who) : null;
+    return { label: named || `${who} · ${folderName(row.worktree)}`, detail: `${how} ${when}`, title: row.worktree || '', warnings };
   }
 
   // The first screen's button (Blue, 2026-12-23: "there is nothing to resume", because the offer was
@@ -61,6 +64,7 @@
     // always matches the rows still offered.
     const onCount = typeof d.onCount === 'function' ? d.onCount : null;
     let rows = [];
+    let offerNote = '';
     const pending = new Set();
     const failed = new Set();
 
@@ -123,8 +127,9 @@
       dismissAll.disabled = pending.size > 0;
       head.appendChild(dismissAll);
       box.appendChild(head);
+      if (offerNote) box.appendChild(node('div', 'resume-warn small', offerNote));
       for (const row of rows) {
-        const t = describeRow(row, roleLabel);
+        const t = describeRow(row, roleLabel, undefined, d.agentLabel);
         const line = node('div', 'resume-row');
         const label = node('span', 'resume-label', t.label);
         label.title = t.title;
@@ -150,7 +155,8 @@
       host.appendChild(box);
     }
 
-    function render(next) { rows = Array.isArray(next) ? next.slice() : []; draw(); }
+    // `note`: one line under the heading (the agents' names could not be read), or ''.
+    function render(next, note) { rows = Array.isArray(next) ? next.slice() : []; offerNote = note || ''; draw(); }
     return { render, rows: () => rows.slice() };
   }
 

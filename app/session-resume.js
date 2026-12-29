@@ -42,7 +42,7 @@ function launchRole(launch) {
 }
 
 /**
- * offerView(records, { fencedRoles, exists, now, retentionDays })
+ * offerView(records, { fencedRoles, exists, agentOf, now, retentionDays })
  *
  * `records` is session-memory's resumeOffer() batch. Returns the rows the renderer shows, oldest
  * first. Fenced roles are left out. `worktreeMissing` and `mayBeExpired` are shown as warnings.
@@ -52,6 +52,7 @@ function offerView(records, deps) {
   const fencedRoles = d.fencedRoles instanceof Set ? d.fencedRoles : new Set();
   const exists = typeof d.exists === 'function' ? d.exists : () => false;
   const now = typeof d.now === 'function' ? d.now : () => new Date();
+  const agentOf = typeof d.agentOf === 'function' ? d.agentOf : () => null;
   const days = Number.isFinite(d.retentionDays) ? d.retentionDays : DEFAULT_RETENTION_DAYS;
   if (!Array.isArray(records)) return [];
   return records
@@ -64,6 +65,8 @@ function offerView(records, deps) {
         sessionId: r.sessionId,
         role: r.role,
         worktree: r.worktree,
+        // S100 (f): the name, task and date of the agent Mako made in that folder, or null.
+        agent: agentOf(r.worktree) || null,
         startedAt: r.startedAt,
         stoppedAt: r.stoppedAt,
         stopReason: r.stopReason,

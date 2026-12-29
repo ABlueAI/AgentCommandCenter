@@ -600,6 +600,7 @@ function openComposerLane(msg) {
   return openInAppTerminal(laneOpts);
 }
 
+const CLI_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 async function openInAppTerminal(opts = {}) {
   // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
@@ -657,7 +658,12 @@ async function openInAppTerminal(opts = {}) {
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';
-  const label = title || (role ? `${ROLES[role].label} · ${wtName}` : `${cli ? cli + ' · ' : ''}${wtName}`);
+  // S100 (f): an agent Mako made goes by the name Blue gave it (else its date and task), here, on its
+  // tab and wherever this label is shown. The Resume offer brings its own record, because its agent
+  // may belong to a repo that isn't on screen. A pane with no record keeps the words it had.
+  const agentRecord = opts.agentRecord || window.ccAgentList.recordFor(worktree, state.worktrees);
+  const agentLabel = window.ccAgentList.paneLabel(agentRecord, role ? ROLES[role].label : (CLI_NAMES[cli] || cli || 'Shell'), new Date());
+  const label = agentLabel || title || (role ? `${ROLES[role].label} · ${wtName}` : `${cli ? cli + ' · ' : ''}${wtName}`);
   // Role badge (tinted + lock for read-only) replaces the plain CLI dot when a role is set.
   const badge = role
     ? { kind: 'role', role, glyph: ROLES[role].glyph, readOnly: ROLES[role].readOnly, label: ROLES[role].label }
@@ -970,6 +976,8 @@ async function openInAppTerminal(opts = {}) {
   // S73: which worktree and CLI this pane runs, for the agent list's status and badge.
   paneData.worktree = worktree || null;
   paneData.cli = paneCli || null;
+  // S100 (f): the tab's words. Null for a pane of no agent Mako made: its tab stays "Terminal 3".
+  paneData.tabName = agentLabel;
   // S20: what the aquarium's creature and crew row show for this pane (text only).
   paneData.aquarium = { label, repo: aquariumRepoLabel() };
   // S18: what the brain tab's task node shows for this pane. Text only; brain-stage.js never
@@ -1616,6 +1624,8 @@ function buildDockviewHost(container) {
     getContainer: () => container,
     log: appendLog,
     isTerminalPane: (paneId) => terms.has(paneId),
+    // S100 (f): the agent's name for its tab, or null. The adapter shows it and never saves it.
+    paneTabName: (paneId) => { const t = terms.get(paneId); return (t && t.tabName) || null; },
     getPaneElement: (paneId) => {
       const t = terms.get(paneId);
       if (t) return t.pane;
@@ -1752,6 +1762,7 @@ async function offerResume() {
         // The model and effort the pane was started with ("Hard task": opus, xhigh), from main's
         // record; main checks both again. None recorded: the defaults, as before.
         model: row.model || undefined, effort: row.effort || undefined,
+        agentRecord: row.agent || undefined,
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
         onStarted: acknowledged,
       });
@@ -1769,6 +1780,7 @@ async function offerResume() {
     document,
     host,
     roleLabel: (r) => (ROLES[r] ? ROLES[r].label : r),
+    agentLabel: (agent, runs) => window.ccAgentList.paneLabel(agent, runs, new Date()),
     onResume: (row) => launch(row, true),
     onFresh: (row) => launch(row, false),
     onDismiss: dismiss,
@@ -1782,7 +1794,8 @@ async function offerResume() {
     return;
   }
   if (offer.rows.length) appendLog(`[resume] ${offer.rows.length} Claude pane(s) were open when Mako last closed; offering Resume or Start fresh\n`);
-  resumeView.render(offer.rows);
+  if (offer.rows.length && offer.namesUnread) appendLog(`[resume] ${AGENT_NAMES_UNREAD}\n`);
+  resumeView.render(offer.rows, offer.namesUnread ? AGENT_NAMES_UNREAD : '');
 }
 
 // ---- S46: the daily idle-sessions list -------------------------------------------------------------
@@ -3760,8 +3773,9 @@ function taskOf(wt) {
 // What to LABEL a worktree in the UI — independent of whether it's app-removable. Prefer the branch,
 // then the derived task, then the raw folder name, so a row always shows something meaningful even
 // when taskOf() is null.
+// S100 (f): an agent Mako made is labelled as in the list, by the name Blue gave it.
 function displayNameOf(wt) {
-  return wt.branch || taskOf(wt) || wt.path.split(/[\\/]/).pop();
+  return window.ccAgentList.nameOf(wt.record, new Date()) || wt.branch || taskOf(wt) || wt.path.split(/[\\/]/).pop();
 }
 
 // The repo path comes from disk, so it is set as text, never as HTML.
@@ -3769,6 +3783,18 @@ function agentRefreshFailedNote(className) {
   const note = document.createElement('div');
   note.className = className;
   note.textContent = `Could not list agents for ${agentRefreshFailedFor.split(/[\\/]/).pop()}; see Logs.`;
+  return note;
+}
+
+// S100 (f): main could not read its saved agent records, so the list falls back to branches. Said on
+// screen, where the names are missing; the reason is in Logs.
+const AGENT_NAMES_UNREAD = 'The agents\' names could not be read; see Logs.';
+function agentNamesUnreadNote() {
+  const note = document.createElement('div');
+  note.className = 'agent-prs-note muted';
+  note.id = 'agentNamesNote';
+  note.setAttribute('role', 'status');
+  note.textContent = AGENT_NAMES_UNREAD;
   return note;
 }
 
@@ -3840,6 +3866,7 @@ function renderAgentList() {
   }
   // The last good list stays on screen after a failed refresh, under the failure's note.
   if (agentRefreshFailedFor) list.appendChild(agentRefreshFailedNote('agent-prs-note muted'));
+  if (state.worktrees.some((wt) => wt.recordUnread)) list.appendChild(agentNamesUnreadNote());
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
@@ -5079,7 +5106,11 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
     res = await cc.newAgent(request);
     appendLog('[TIMING] createAgent: newAgent END\n');
     // S73: the worktree exists but main could not save its record (name, badge): say so now.
-    if (res && res.ok === true && typeof res.warning === 'string') appendLog(`[agent] WARNING: ${res.warning}\n`);
+    if (res && res.ok === true && typeof res.warning === 'string') {
+      appendLog(`[agent] WARNING: ${res.warning}\n`);
+      // S100 (f): on screen too: without its record the name shows nowhere after this.
+      if (shell) shell.showNotice(res.warning, 10000);
+    }
     appendLog('[TIMING] createAgent: refreshAgents START\n');
     await refreshAgents();
     appendLog('[TIMING] createAgent: refreshAgents END\n');
