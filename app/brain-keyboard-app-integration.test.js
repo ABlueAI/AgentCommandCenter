@@ -9,7 +9,7 @@
 //   2. the redraw every few seconds never takes the keyboard from a control;
 //   3. Peek, Interrupt, an answer, Deny, grouping, find and Open pane all work from the keys, and
 //      an agent gets each key once.
-// Two planted faults go through the same walk and must be caught.
+// Three planted faults go through the same walk and must be caught.
 //
 // Not covered: a screen reader; the parts of the tab this run has no data for (the "Marked ready on
 // GitHub" and "Merged this week" buttons, the brief, plan cards, What Mako knows), a finished agent's
@@ -55,12 +55,12 @@ function missed(controls, walk) {
   return (controls || []).filter((c) => { const i = left.indexOf(c); if (i < 0) return true; left.splice(i, 1); return false; });
 }
 
-// Every control reached, each with an outline, on screen and with nothing over it.
+// Every control reached, each with an outline, on screen and not covered.
 function whole(controls, walk, what) {
   eq(missed(controls, walk), [], `Tab reaches each of the ${controls.length} controls ${what}`);
   eq((walk || []).length, controls.length, 'once each, and then leaves the tab');
   eq((walk || []).filter((x) => !x.ring).map((x) => x.name), [], 'each one shows an outline while it has the keyboard');
-  eq((walk || []).filter((x) => !x.onScreen || !x.uncovered).map((x) => x.name), [], 'and is on screen, with nothing over it');
+  eq((walk || []).filter((x) => !x.onScreen || !x.uncovered).map((x) => x.name), [], 'and is on screen, not covered');
 }
 
 process.stdout.write('\nTab reaches everything\n');
@@ -71,6 +71,7 @@ whole(controls, R.walk, 'of the tab as it opens');
 eq(R.shiftTab, `card|openPane||${ask}`, 'Shift+Tab goes back');
 eq(missed(controls, R.planted), ['tab|makoStageGroup||'], 'planted: a list Tab can\'t reach is caught');
 eq((R.planted || []).filter((x) => !x.ring).map((x) => x.name), ['tab|makoStagePause||'], 'planted: a button with no outline is caught');
+eq((R.planted || []).filter((x) => !x.uncovered).map((x) => x.name), ['tab|makoStageLook||'], 'planted: a covered list is caught');
 
 process.stdout.write('\na working agent\n');
 eq([W.nodeAt, W.afterRefresh], [true, `stage|node||${busy}`], 'its node keeps the keyboard through two redraws');

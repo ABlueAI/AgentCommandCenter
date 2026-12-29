@@ -57,9 +57,13 @@ const PRELUDE = `(() => {
     seen() {
       const n = document.activeElement; const s = getComputedStyle(n); const r = n.getBoundingClientRect();
       const ring = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 1) || s.outlineStyle === 'auto';
-      const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), y = r.top + r.height / 2;
-      const at = document.elementFromPoint(x, y);
-      return { name: name(n), ring, onScreen: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, uncovered: !!at && (n === at || n.contains(at)) };
+      // Covered means wholly covered: in a small window a node can lie over part of the Mako button.
+      let uncovered = false;
+      for (let i = 1; i < 10 && !uncovered; i++) for (let j = 1; j < 10 && !uncovered; j++) {
+        const at = document.elementFromPoint(r.left + r.width * i / 10, r.top + r.height * j / 10);
+        uncovered = !!at && (n === at || n.contains(at));
+      }
+      return { name: name(n), ring, onScreen: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, uncovered };
     },
   };
   return true;
@@ -131,9 +135,10 @@ async function sent(keyCode) {
 async function scenarioReach(_ids, out) {
   out.controls = await run('window.__k.controls()');
   out.walk = await walk();
-  // Planted faults, seen by the same walk: a list Tab can't reach, and a button that doesn't show
-  // that it has the keyboard. (Both are drawn once, so the 5-second redraw can't undo them.)
-  await run(`(() => { document.getElementById('makoStageGroup').tabIndex = -1; const st = document.createElement('style'); st.id = 'planted'; st.textContent = '#makoStagePause:focus-visible { outline: none !important; }'; document.head.appendChild(st); return true; })()`);
+  // Planted faults, seen by the same walk: a list Tab can't reach, a button that doesn't show
+  // that it has the keyboard, and a list the mouse goes
+  // through, as it does when something lies over it. (All are drawn once, so the 5-second redraw can't undo them.)
+  await run(`(() => { document.getElementById('makoStageGroup').tabIndex = -1; const st = document.createElement('style'); st.id = 'planted'; st.textContent = '#makoStagePause:focus-visible { outline: none !important; } #makoStageLook { pointer-events: none; }'; document.head.appendChild(st); return true; })()`);
   out.planted = await walk();
   await run(`(() => { document.getElementById('makoStageGroup').removeAttribute('tabindex'); document.getElementById('planted').remove(); return true; })()`);
   // And back: Shift+Tab from the message box goes to the last card's Open pane.
