@@ -91,7 +91,7 @@ function createLanePrSteps(deps) {
   };
   const fault = (what, e) => { try { d.log(`[composer] lane-pr-steps: ${what} (${sliceWhole(`${wordOf(e)} ${placeOf(e)}`.trim(), 300)})`); } catch { /* the text on the node still says it */ } };
   const keyOf = (l) => JSON.stringify([l.repo, l.branch, l.task_id, l.lane_id]);
-  const entryOf = (l) => ({ lane: l, turn: null, number: null, state: null, text: null, untold: false, busy: null, dropped: false, step: null, unreadSince: null, logged: null, missed: false, unsure: false, posting: false, under: null });
+  const entryOf = (l) => ({ lane: l, turn: null, number: null, state: null, text: null, untold: false, busy: null, dropped: false, step: null, unreadSince: null, logged: null, missed: false, unsure: null, posting: false, left: false, under: null });
   const turnOf = (id) => ({ id, since: d.now(), next: 0, commented: null, mismatch: false, checked: false, shown: true, warned: false, over: false });
   const viewOf = (e) => ({ task_id: e.lane.task_id, lane_id: e.lane.lane_id, pane_id: e.lane.pane_id, number: e.number, state: e.state, text: e.text });
 
@@ -150,7 +150,7 @@ function createLanePrSteps(deps) {
       if (e.logged !== wordOf(err)) fault(`the state of pane ${id}`, err); // once, not at each tick
       e.logged = wordOf(err);
     }
-    if (e.lane.pane_id !== id) return 'unread'; // restarted in another pane meanwhile
+    if (e.left || e.lane.pane_id !== id) return 'unread'; // restarted in another pane: no turn begins in the old one
     if (!st || typeof st.state !== 'string' || st.state === 'unknown' || st.state === 'stalled') return 'unread';
     if (st.state === 'working') { begun(e); return 'at_work'; }
     const turn = st.state === 'turn_ended' ? `${id}|${st.since}` : st.state === 'gone' && !e.turn ? `${id}|gone` : null;
@@ -174,7 +174,7 @@ function createLanePrSteps(deps) {
 
   const later = (t) => { t.next = d.now() + (d.now() - t.since < FIRST_HOUR_MS ? RETRY_MS : SLOW_RETRY_MS); };
   const noteOf = (e) => (e.missed ? '. An earlier report of this worker was not put on the PR: its next turn began first' : '')
-    + (e.unsure ? '. Whether an earlier comment of this worker was posted is not known: look at the PR' : '');
+    + (e.unsure && e.unsure !== e.turn ? '. Whether an earlier comment of this worker was posted is not known: look at the PR' : '');
   const told = (e, t, text) => text + (t.shown ? '' : '. What the comment left out could not be shown to you: it is in the worker\'s report')
     + (t.warned ? '. Mako has a warning about this report' : '') + noteOf(e);
   function wait(e, t, text) { later(t); if (e.turn === t) set(e, 'waiting', told(e, t, text)); }
@@ -255,13 +255,13 @@ function createLanePrSteps(deps) {
       if (a.code !== 'outcome_unknown' && !POSTED.has(a.code) && e.turn !== t) e.missed = true;
       if (bar1 && a.code !== 'posted') { bar(e, t, bar1); return; }
       if (a.code === 'outcome_unknown' || (a.code === 'already_sent' && c.doubt)) {
-        if (e.turn !== t) e.unsure = true; // the new turn's texts say it
+        e.unsure = t; // said from the next turn on, until a comment is posted
         end(e, t, 'needs_you', 'whether the worker\'s comment was posted is not known: look at the PR; Mako does not mark it ready');
         return;
       }
       if (POSTED.has(a.code)) {
         t.commented = comment;
-        if (a.code === 'posted') e.missed = false;
+        if (a.code === 'posted') { e.missed = false; e.unsure = null; }
       }
       else if (d.gate.stopped()) { set(e, 'stopped', stopText()); return; }
       else {
@@ -355,13 +355,14 @@ function createLanePrSteps(deps) {
       if (!kept.has(key)) kept.set(key, entryOf(l));
       const e = kept.get(key);
       const moved = e.lane.pane_id !== l.pane_id; // a restarted lane has another pane
-      if (moved) begun(e);
+      if (moved) { begun(e); e.left = true; }
       if (e.busy !== null) {
         if (!moved) runs.push(observe(e).then(() => {})); // a new turn is seen during a long round too
         if (d.now() - e.busy >= BUSY_MS) cover(e, `Mako is still ${e.step}`, true);
         continue;
       }
       e.lane = l;
+      e.left = false;
       e.busy = d.now();
       e.step = 'reading the lane\'s state';
       runs.push(one(e).catch((err) => fault(`lane ${l.lane_id}`, err)).then(() => { e.busy = null; if (e.under && e.under.busy) uncover(e); }));

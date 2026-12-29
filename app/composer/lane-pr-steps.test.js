@@ -369,6 +369,10 @@ async function main() {
       free();
       await Promise.all([first, second]);
       assert(part === 'receipt' ? r.did() === '' : held === true, `a new turn ${what}, now at a question: nothing is written (${part})`);
+      if (what === 'in another pane') {
+        await r.tick();
+        assert(/An earlier report/.test(r.last().text) === (part === 'receipt'), `and the node says that its comment is missing only when it is (${part})`);
+      }
       if (what === 'seen by the timer' && part === 'receipt') {
         r.receipt = OK();
         r.end();
@@ -451,6 +455,41 @@ async function main() {
     await Promise.all([first, second]);
     await r.tick();
     assert(/^the worker is at work\. Whether an earlier comment/.test(r.last().text) && !/not put on/.test(r.last().text), 'a comment whose outcome is unknown when the next turn begins is called just that');
+    r.post = async () => POST;
+    r.end();
+    await r.tick();
+    assert(r.last().text === 'marked ready', 'until a comment is posted');
+    const q = rig({ post: async () => no('outcome_unknown') });
+    q.end();
+    await q.tick();
+    assert(!/an earlier comment/.test(q.last().text), 'said once in its own turn');
+    q.work();
+    await q.tick();
+    assert(/Whether an earlier comment/.test(q.last().text), 'and still in the next one');
+  }
+  {
+    const r = rig();
+    let free;
+    r.find = () => new Promise((z) => { free = () => z({ ok: true, pr: { repo: 'ABlueAI/AgentCommandCenter', number: 7, branch: 'b' } }); });
+    r.end();
+    const first = r.tick();
+    await new Promise((z) => { setTimeout(z, 2); });
+    later(r, BUSY_MS);
+    r.work();
+    const second = r.tick();
+    r.status['pane-a'] = { state: 'needs_you', since: 'a question' };
+    const during = r.last().text;
+    free();
+    await Promise.all([first, second]);
+    assert(/^Mako is still looking for the PR/.test(during) && r.last().text === 'the worker has not finished', 'the words "still busy" go when the round ends');
+  }
+  {
+    const r = rig({ lanes: [LANE('a'), LANE('b')], find: async (l) => ({ ok: true, pr: { repo: l.repo, number: 7, branch: l.branch } }) });
+    let open = 0, most = 0;
+    r.post = async (i, pr, may) => { most = Math.max(most, ++open); await new Promise((z) => { setTimeout(z, 3); }); const ok = await may(); open--; return ok ? POST : no('refused_by_github'); };
+    r.end('a'); r.end('b');
+    await r.tick();
+    assert(most === 1 && r.steps.view().every((v) => v.state === 'ready'), 'two lanes that lead to one PR post one after the other, each with its own check');
   }
   {
     const r = rig({ post: async () => no('budget_spent') });
