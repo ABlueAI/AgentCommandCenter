@@ -19,6 +19,12 @@
   const MOVE_GUARD_MS = 500;
   const DONE_MS = 15000; // how long "goes on" stays up
   const READ_MS = 5000;
+  // Why a worker gets no new work even once Mako no longer holds it (dispatch-server.js heldList, `still`).
+  const STILL = Object.freeze({
+    stopped: 'It was also stopped for writing outside its files, so it gets no new work either way.',
+    review: 'A Codex review runs only once, so it gets no new work either way. Ask Mako for a new review.',
+    gone: 'It has ended. Ask Mako for a new worker.',
+  });
   const isId = (v) => typeof v === 'string' && ID_RE.test(v);
   const str = (v, max) => { const s = String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' '); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
@@ -27,8 +33,8 @@
     const lanes = [];
     let unreadable = 0;
     for (const l of res) {
-      if (!l || !isId(l.pane_id) || typeof l.reason !== 'string' || lanes.some((x) => x.pane_id === l.pane_id)) { unreadable++; continue; }
-      lanes.push({ pane_id: l.pane_id, who: isId(l.lane_id) ? l.lane_id : l.pane_id, task: isId(l.task_id) ? l.task_id : null, reason: l.reason });
+      if (!l || !isId(l.pane_id) || typeof l.reason !== 'string' || !(l.still === null || Object.hasOwn(STILL, l.still)) || lanes.some((x) => x.pane_id === l.pane_id)) { unreadable++; continue; }
+      lanes.push({ pane_id: l.pane_id, who: isId(l.lane_id) ? l.lane_id : l.pane_id, task: isId(l.task_id) ? l.task_id : null, reason: l.reason, still: l.still });
     }
     return { ok: true, lanes, unreadable };
   }
@@ -62,28 +68,30 @@
       head.appendChild(h('span', 'mk-meta', `${l.who} (a worker${l.task ? ` on ${l.task}` : ''}) gets no new work`));
       el.appendChild(head);
       el.appendChild(h('p', 'mk-msg-text', `Mako couldn't check its last report: ${str(l.reason, 300)}`));
+      if (l.still) el.appendChild(h('p', 'mk-msg-text', STILL[l.still]));
       const acts = h('div', 'mk-card-actions');
-      const b = h('button', 'mk-btn', 'Let it go on', { type: 'button', 'data-action': 'releaseWorker' });
+      const b = h('button', 'mk-btn', l.still ? 'Close this card' : 'Let it go on', { type: 'button', 'data-action': 'releaseWorker' });
       acts.appendChild(b);
       el.appendChild(acts);
       const status = h('p', 'mk-meta', '', { 'aria-live': 'polite', 'data-held-status': '' });
       el.appendChild(status);
-      const c = { el, reason: l.reason, busy: false, doneAt: null };
+      const c = { el, reason: l.reason, still: l.still, busy: false, doneAt: null };
       b.addEventListener('click', (e) => {
         if (!deps.isBlueClick(e)) { status.textContent = 'Only your own click can do this.'; return; }
         if (c.busy || c.doneAt !== null) return;
         if (now() - movedAt < MOVE_GUARD_MS) { status.textContent = 'The cards just moved. Click again if you meant this one.'; return; }
         c.busy = true;
         b.disabled = true;
-        status.textContent = 'Letting it go on…';
-        const failed = (words, reason, err) => { b.disabled = false; status.textContent = `Still held: ${words}. Try again.`; deps.log(reason, err); };
+        status.textContent = 'One moment…';
+        const failed = (words, reason, err) => { b.disabled = false; status.textContent = `Not done: ${words}.`; deps.log(reason, err); };
         Promise.resolve().then(() => deps.release(l.pane_id)).then((r) => {
           c.busy = false;
           if (!r || r.ok !== true) { failed(str(r && r.reason, 200) || 'Mako gave no reason', 'release-refused'); return; }
           c.doneAt = now();
           acts.replaceChildren();
-          status.textContent = `${l.who} can get new work again. A task that waited for it was dropped, so ask Mako for it again.`;
-        }).catch((err) => { c.busy = false; failed('Mako did not answer', 'release-failed', err); });
+          movedAt = now(); // the cards below move up
+          status.textContent = l.still ? `Mako no longer holds ${l.who}.` : `Mako no longer holds ${l.who}, so it can get new work. If a task was waiting for it, that was dropped: ask Mako for it again.`;
+        }).catch((err) => { c.busy = false; failed('Mako did not answer; this card goes by itself if it worked', 'release-failed', err); });
       });
       return c;
     }
@@ -96,7 +104,7 @@
         if (c.busy) continue;
         const l = listed.get(id);
         // Held again (after a release too, or for another reason): a new card, with the new reason.
-        if (l ? c.doneAt !== null || l.reason !== c.reason : c.doneAt === null || now() - c.doneAt >= DONE_MS) drop(id);
+        if (l ? c.doneAt !== null || l.reason !== c.reason || l.still !== c.still : c.doneAt === null || now() - c.doneAt >= DONE_MS) drop(id);
       }
       for (const [id, l] of listed) {
         if (cards.has(id)) continue;

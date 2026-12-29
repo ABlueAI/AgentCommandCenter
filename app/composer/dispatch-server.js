@@ -209,6 +209,8 @@ function createDispatchCore(deps) {
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
+  const heldReport = new Map(); // pane_id -> the report the lane is, or was last, held for
+  const releasedReport = new Map(); // pane_id -> the report Blue let go: reading it again never holds the lane again
   const retryWords = new Map(); // S97: pane_id -> { caller, id, key, ref } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
   const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
@@ -511,7 +513,7 @@ function createDispatchCore(deps) {
       const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;
       const out = shown(p.pane_id, await d.sendPath.send(adapterFor(p.provider), p.pane_id, built.text));
-      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt, since);
+      if (out && out.delivery === 'delivered') { releasedReport.delete(p.pane_id); watch.onBriefSent(p.pane_id, sentAt, since); }
       if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) { retryWords.delete(p.pane_id); onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery }); }
       return out;
@@ -650,7 +652,10 @@ function createDispatchCore(deps) {
 
   // S97: holds a lane for Blue (facts unreadable, words not stored): no brief goes in until he
   // releases it on the card. Told to the brain tab and recorded, never silent.
-  function holdLane(p, code, why) {
+  function holdLane(p, code, why, r) {
+    const report = JSON.stringify([r.receipt_state, r.receipt, r.review_card]);
+    if (releasedReport.get(p.pane_id) === report) return; // its words still go nowhere: the caller refuses them
+    heldReport.set(p.pane_id, report);
     const reason = sliceWhole(why, 300);
     heldLanes.set(p.pane_id, reason);
     if (typeof d.sendPath.dropQueued === 'function' && d.sendPath.isQueued(p.pane_id)) d.sendPath.dropQueued(p.pane_id, `the lane is held for Blue: ${reason}`);
@@ -697,7 +702,7 @@ function createDispatchCore(deps) {
       ref = c.held.hold('receipt', key);
     } catch (e) {
       if (!(e instanceof heldWords.HeldWordsError)) throw e;
-      if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message);
+      if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message, r);
       return;
     }
     retryWords.set(p.pane_id, { caller, id: ref.variableId, key, ref });
@@ -713,7 +718,7 @@ function createDispatchCore(deps) {
       ({ facts, codexFacts } = factsOf(p, r));
     } catch (e) {
       if (!(e instanceof heldWords.FactsError)) throw e;
-      if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
+      if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message, r);
       throw new Refused('facts_unreadable', e.message);
     }
     const words = wordsOf(r);
@@ -731,7 +736,7 @@ function createDispatchCore(deps) {
           ref = c.held.hold('receipt', key);
         } catch (e) {
           if (!(e instanceof heldWords.HeldWordsError)) throw e;
-          if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message);
+          if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message, r);
           throw new Refused('words_not_stored', e.message);
         }
       }
@@ -800,7 +805,7 @@ function createDispatchCore(deps) {
       let read = null;
       try { read = factsOf(p, r); } catch (e) {
         if (!(e instanceof heldWords.FactsError)) throw e;
-        if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
+        if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message, r);
       }
       if (read) rememberRetry(p, r, read.facts);
     }
@@ -903,7 +908,7 @@ function createDispatchCore(deps) {
     const at = now();
     const since = watch.mark();
     const res = shown(id, await d.sendPath.deliverQueued(id, state));
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
+    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); releasedReport.delete(id); watch.onBriefSent(id, at, since); }
     return res;
   }
 
@@ -986,12 +991,18 @@ function createDispatchCore(deps) {
       // The hold lives in memory: its needs_you record is history for Blue, not rebuilt at start-up,
       // and the release writes no state record, which restart recovery would read as the pane's state.
       heldLanes.delete(paneId);
+      releasedReport.set(paneId, heldReport.get(paneId));
       onEvent({ type: 'lane_released', pane_id: paneId });
       return true;
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
     // The lanes held for Blue now, for his card (brain-held-lanes.js).
-    heldList: () => [...heldLanes].map(([id, reason]) => { const p = panes.get(id); return { pane_id: id, lane_id: p ? p.lane_id : null, task_id: p ? p.task_id : null, reason }; }),
+    // `still`: why the lane gets no new work even once he lets it go, or null.
+    heldList: () => Promise.all([...heldLanes].map(async ([id, reason]) => {
+      const p = panes.get(id);
+      const still = stopped.has(id) ? 'stopped' : p.provider === 'codex' ? 'review' : (await liveState(p)) === 'gone' ? 'gone' : null;
+      return { pane_id: id, lane_id: p.lane_id, task_id: p.task_id, reason, still };
+    })),
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
     // (Opus 5.5 at max for that lane).
     approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {

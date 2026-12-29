@@ -94,7 +94,7 @@ async function realClick(selector) {
 // S97: a worker Mako holds for Blue: its card, and his real click that lets it go on.
 const heldWorkers = new Map();
 async function scenarioHeld() {
-  heldWorkers.set('pty1', { pane_id: 'pty1', lane_id: 'build', task_id: 'login-page', reason: 'facts unreadable <img src=x onerror="window.__heldXss=1">' });
+  heldWorkers.set('pty1', { pane_id: 'pty1', lane_id: 'build', task_id: 'login-page', reason: 'facts unreadable <img src=x onerror="window.__heldXss=1">', still: null });
   await open('held', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
   const out = {};
   const button = '[data-kind="held-worker"] [data-action="releaseWorker"]';
@@ -107,12 +107,14 @@ async function scenarioHeld() {
   await sleep(200);
   out.afterCodeClick = heldWorkers.size;
   // The page can shift between measuring the button and the click landing: made again, as a person would.
+  out.clicks = 0;
   for (let i = 0; i < 5 && heldWorkers.size; i++) {
     await realClick(button);
+    out.clicks += 1;
     for (let t = 0; t < 30 && heldWorkers.size; t++) await sleep(50);
   }
   out.afterRealClick = heldWorkers.size;
-  await run(`window.__t.waitFor(() => /can get new work again/.test(document.getElementById('makoHeldWorkers').textContent))`);
+  await run(`window.__t.waitFor(() => /can get new work\\./.test(document.getElementById('makoHeldWorkers').textContent))`);
   out.done = await run(`document.getElementById('makoHeldWorkers').textContent`);
   out.xss = await run(`window.__heldXss === 1`);
   await shot('held-worker-goes-on');

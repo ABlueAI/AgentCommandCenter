@@ -218,7 +218,9 @@ function createComposerApp(deps) {
     if (!a || Object.keys(a).some((k) => k !== 'pane_id') || !Id.safeParse(a.pane_id).success) return no('the click names no worker');
     let was;
     try { was = built.composer.core.releaseLane(a.pane_id); } catch (e) { return no(why(e)); }
-    return was ? { ok: true } : no('this worker is not held any more');
+    if (!was) return no('Mako does not hold this worker any more');
+    log(`[composer] Blue let a held worker go (${a.pane_id})`);
+    return { ok: true };
   }
 
   // S80 part 2, step 4c: pane-status's state changes for lane panes reach the core, which delivers a
@@ -301,7 +303,7 @@ function createComposerApp(deps) {
       questions: () => (built ? built.broker.pending() : []),
       answer: answerQuestion,
     },
-    heldLanes: () => (built ? built.composer.core.heldList() : []),
+    heldLanes: () => (built ? built.composer.core.heldList() : Promise.resolve([])),
     releaseHeld,
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,

@@ -25,11 +25,11 @@ class Node {
   remove() { if (this.parentNode) { this.parentNode.kids = this.parentNode.kids.filter((k) => k !== this); this.parentNode = null; } }
   replaceChildren() { this.kids = []; }
   addEventListener(t, fn) { this.on[t] = fn; }
-  find(k, v) { for (const c of this.kids) { if (c.attrs[k] === v || (v === undefined && k in c.attrs)) return c; const f = c.find(k, v); if (f) return f; } return null; }
+  find(k, v) { for (const c of this.kids) { if (k in c.attrs && (v === undefined || c.attrs[k] === v)) return c; const f = c.find(k, v); if (f) return f; } return null; }
 }
 const doc = { createElement: (t) => new Node(t) };
 const CLICK = { isTrusted: true, type: 'click' };
-const HELD = (o) => ({ pane_id: 'pty1', lane_id: 'build', task_id: 'login-page', reason: 'facts unreadable (outcome)', ...o });
+const HELD = (o) => ({ pane_id: 'pty1', lane_id: 'build', task_id: 'login-page', reason: 'facts unreadable (outcome)', still: null, ...o });
 const settle = () => new Promise((r) => setImmediate(r));
 
 function rig(answer) {
@@ -58,7 +58,7 @@ async function main() {
     assert(r.asked.length === 0 && /your own click/.test(r.status()), 'a click from code does nothing');
     b.on.click(CLICK); b.on.click(CLICK);
     await settle();
-    assert(r.asked.join() === 'pty1' && /can get new work again/.test(r.status()) && r.button() === null, 'Blue\'s click lets it go on, once, and the card says so');
+    assert(r.asked.join() === 'pty1' && /no longer holds build, so it can get new work/.test(r.status()) && r.button() === null, 'Blue\'s click lets it go on, once, and the card says so');
     r.show([]);
     assert(r.cards.size() === 1, 'that stays up for a moment');
     r.clock.t += DONE_MS;
@@ -68,11 +68,41 @@ async function main() {
     r.show([HELD({ reason: 'words not stored' })]);
     assert(/words not stored/.test(r.host.textContent) && r.button() !== null, 'held again right after: a new card with its button and the new reason');
   }
+  process.stdout.write('A worker that gets no work either way\n');
+  for (const [still, words] of [['stopped', /stopped for writing outside its files/], ['review', /runs only once/], ['gone', /has ended/]]) {
+    const r = rig(async () => ({ ok: true }));
+    r.show([HELD()]);
+    r.show([HELD({ still })]);
+    assert(words.test(r.host.textContent) && r.button().textContent === 'Close this card', `${still}: the card changes to say so, and offers no work`);
+    r.later(); r.button().on.click(CLICK); await settle();
+    assert(r.asked.length === 1 && !/new work/.test(r.status()), 'its click promises none');
+  }
+  process.stdout.write('Clicks while things move\n');
+  {
+    let done = null;
+    const r = rig(() => new Promise((res) => { done = res; }));
+    r.show([HELD(), HELD({ pane_id: 'pty2', lane_id: 'tests' }), HELD({ pane_id: 'pty3', lane_id: 'docs' })]);
+    r.later(); r.button().on.click(CLICK); await settle();
+    r.show([HELD({ pane_id: 'pty2', lane_id: 'tests' }), HELD({ pane_id: 'pty3', lane_id: 'docs' })]);
+    assert(r.button() !== null, 'a read between his click and the answer leaves the card');
+    r.later(); done({ ok: true }); await settle();
+    assert(/no longer holds build/.test(r.status()), 'and the answer is still shown');
+    r.button('pty2').on.click(CLICK);
+    assert(r.asked.join() === 'pty1', 'the button row that went moves the cards below: a click then does nothing');
+    r.later(); r.show([HELD({ pane_id: 'pty3', lane_id: 'docs' })]);
+    r.button('pty3').on.click(CLICK);
+    assert(r.asked.join() === 'pty1', 'nor right after a card above has gone');
+    r.later(); r.cards.show({ ok: false, reason: 'x' });
+    r.button('pty3').on.click(CLICK);
+    assert(r.asked.join() === 'pty1', 'nor right after the note appears');
+    r.later(); r.button('pty3').on.click(CLICK); await settle();
+    assert(r.asked.join() === 'pty1,pty3', 'half a second later it does');
+  }
   process.stdout.write('What goes wrong is said\n');
   {
     for (const [what, answer, words, log] of [
-      ['a refusal', async () => ({ ok: false, reason: 'this worker is not held any more' }), /Still held: this worker is not held any more/, 'release-refused'],
-      ['no answer', async () => { throw new Error('PRIVATE'); }, /Still held: Mako did not answer/, 'release-failed'],
+      ['a refusal', async () => ({ ok: false, reason: 'Mako does not hold this worker any more' }), /^Not done: Mako does not hold this worker any more\.$/, 'release-refused'],
+      ['no answer', async () => { throw new Error('PRIVATE'); }, /^Not done: Mako did not answer; this card goes by itself/, 'release-failed'],
     ]) {
       const r = rig(answer);
       r.show([HELD()]); r.later(); r.button().on.click(CLICK); await settle();
@@ -112,7 +142,7 @@ async function main() {
     const logs = [];
     const fn = () => null;
     const c = createComposerApp({ net: {}, log: (l) => logs.push(l), makeGuard: fn, getEventLog: fn, getSafePhrase: fn, launch: fn, mintSessionId: fn, repos: fn, buildMode: fn, sleep: fn, notify: fn, onEvent: fn, onNotDelivered: fn });
-    assert(c.heldLanes().length === 0 && c.releaseHeld({ pane_id: 'pty1' }).ok === false && /not started/.test(logs[0]), 'before the Composer runs nobody is held, and a release is refused and named in Logs');
+    assert((await c.heldLanes()).length === 0 && c.releaseHeld({ pane_id: 'pty1' }).ok === false && /not started/.test(logs[0]), 'before the Composer runs nobody is held, and a release is refused and named in Logs');
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
     const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
     assert(/\nhandleTrustedIpc\('composer-held-read', \(\) => composerApp\.heldLanes\(\)\);\r?\nhandleTrustedIpc\('composer-lane-release', \(input\) => composerApp\.releaseHeld\(input\)\);/.test(main), 'main.js: two fixed, sender-checked calls');

@@ -60,8 +60,8 @@ const HW = (report.scenarios || {}).held || {};
 assert(HW.shown === true && /build \(a worker on login-page\) gets no new work.*facts unreadable <img src=x/.test(HW.text || ''), 'its card is on the brain tab, with why, as text only');
 eq(HW.xss, false, 'no script ran from the reason');
 eq(HW.afterCodeClick, 1, 'a click from code lets nobody go on');
-eq(HW.afterRealClick, 0, 'his real click does');
-assert(/build can get new work again/.test(HW.done || ''), 'and the card says so');
+eq(HW.afterRealClick, 0, `his real click does (clicks made: ${HW.clicks})`);
+assert(/no longer holds build, so it can get new work/.test(HW.done || ''), 'and the card says so');
 
 process.stdout.write('\nthe stage: nodes from live panes, more urgent higher\n');
 assert(S.mounted === true, 'stage, conversation and right panel are mounted in the brain frame');

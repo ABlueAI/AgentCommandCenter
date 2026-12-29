@@ -548,11 +548,38 @@ async function main() {
     assert(!r.events.some((e) => e.type === 'held_words' && e.pane_id === pane), 'no words were passed on or held for the Composer');
     const typed = pastes(r.writes).length;
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'lane_held') && pastes(r.writes).length === typed, 'a held lane takes no brief');
-    assert(JSON.stringify(r.core.heldList()) === JSON.stringify([{ pane_id: pane, lane_id: 'l1', task_id: r.core.snapshot().panes[0].task_id, reason: r.core.laneHeld(pane) }]) && !JSON.stringify(r.core.heldList()).includes('IGNORE'), 'his card gets the lane, its task and why, with no worker words');
-    assert(r.core.laneHeld(pane) && r.core.releaseLane(pane) === true && r.core.laneHeld(pane) === null && r.core.heldList().length === 0, 'Blue releases it on the card');
+    assert(JSON.stringify(await r.core.heldList()) === JSON.stringify([{ pane_id: pane, lane_id: 'l1', task_id: r.core.snapshot().panes[0].task_id, reason: r.core.laneHeld(pane), still: null }]) && !JSON.stringify(await r.core.heldList()).includes('IGNORE'), 'his card gets the lane, its task and why, with no worker words');
+    assert(r.core.laneHeld(pane) && r.core.releaseLane(pane) === true && r.core.laneHeld(pane) === null && (await r.core.heldList()).length === 0, 'Blue releases it on the card');
     assert(r.core.releaseLane(pane) === false, 'releasing a lane that isn\'t held says so');
     const after = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     assert(after.ok && ['delivered', 'queued_waiting_on_you'].includes(after.ok.delivery), 'once released, the lane takes a brief again (queued here: the worker is still running)');
+  }
+  {
+    // Blue lets a worker go whose turn has ended: the same report read again doesn't hold it again, its
+    // words still go nowhere, and a brief goes in; the next turn's report is judged afresh
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    const real = r.adapter.receipt;
+    r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: PLANTED }) });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(r.core.laneHeld(pane) !== null && r.core.releaseLane(pane) === true, 'the ended worker is held, and Blue lets it go');
+    const typed = pastes(r.writes).length;
+    assert(refused(await r.core.handle('c1', 'read_receipt', { pane_id: pane }), 'facts_unreadable') && r.core.laneHeld(pane) === null, 'the same report read again is still refused, and holds nobody again');
+    const go = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(go.ok && go.ok.delivery === 'delivered' && pastes(r.writes).length === typed + 1, 'and the next brief is really typed');
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(r.core.laneHeld(pane) !== null, 'the next turn\'s report, bad in the same way, holds it again');
+    // stopped as well: letting go lifts the hold only
+    await r.core.onWorkerWrite(pane, '../outside.js');
+    assert((await r.core.heldList())[0].still === 'stopped', 'a held worker that was stopped too says so');
+    assert(r.core.releaseLane(pane) && refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'write_outside_lane') && (await r.core.heldList()).length === 0, 'letting it go leaves the stop, and a stopped worker alone is not listed');
+    r.adapter.receipt = real;
   }
   {
     // a brief queued while the worker ran, then a report whose facts can't be read: the hold comes
