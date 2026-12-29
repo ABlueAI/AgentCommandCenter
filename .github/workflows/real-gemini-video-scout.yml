@@ -1,0 +1,39 @@
+# S74: Video Scout with a real Gemini CLI, on GitHub's Windows machines, through Mako's own script
+# (app/e2e/real-gemini-video-scout.js; checklist step 100, its Gemini part).
+# Nothing is signed in and nothing is paid for: the Gemini CLI talks to a stand-in service on the same
+# machine, with a made-up key. The version is pinned in app/e2e/real-gemini/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Gemini CLI Video Scout
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-gemini-video-scout-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  video-scout:
+    name: Real Gemini CLI Video Scout (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Install the pinned Gemini CLI
+        working-directory: app/e2e/real-gemini
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+      - name: Video Scout, with a real Gemini CLI
+        timeout-minutes: 9
+        run: node app/e2e/real-gemini-video-scout.js

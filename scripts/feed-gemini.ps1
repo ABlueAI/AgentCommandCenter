@@ -200,6 +200,8 @@ $ProbeTimeoutSec = 60   # (?) hard cap on the metadata probe; a hung/slow probe 
 # The Gemini CLI's file limits: captions fitted into the 2,000 lines it reads of a file, and the
 # 20 MB it attaches, checked before the paid call (lib/compact-captions.ps1).
 . (Join-Path $PSScriptRoot 'lib\compact-captions.ps1')
+# Whether the Gemini CLI sent the file it was given, read from its own record after the run.
+. (Join-Path $PSScriptRoot 'lib\get-gemini-attachment-state.ps1')
 # V5b1 content acceptance (FAIL 2): PS 5.1 decodes a native process's stdout bytes using
 # [Console]::OutputEncoding, which in the app PTY is the legacy OEM code page -- so UTF-8 provider
 # output (en/em dashes, etc.) arrived mojibaked. This helper is the single source of truth for the
@@ -744,7 +746,7 @@ try {
     $geminiJs = Join-Path $geminiDir 'node_modules\@google\gemini-cli\bundle\gemini.js'
     $nodeExe = Join-Path $geminiDir 'node.exe'
     if (-not (Test-Path -LiteralPath $nodeExe -PathType Leaf)) {
-        $nodeExe = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+        $nodeExe = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
     }
     $geminiArgs = @('-m', $Model, '--policy', $policyPath, '--extensions', 'none', '-p', "$Prompt @$($feedFile.Name)")
     if (Test-Path -LiteralPath $geminiJs -PathType Leaf) {
@@ -754,7 +756,7 @@ try {
     }
     else {
         $geminiExe = if ([IO.Path]::GetExtension($gemini) -eq '.exe') { $gemini }
-            else { (Get-Command gemini.exe -CommandType Application -ErrorAction SilentlyContinue).Source }
+            else { Get-Command gemini.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
         if (-not $geminiExe) {
             throw 'Video Scout Gemini CLI requires an npm bundle or native Gemini executable. Launch refused.'
         }
@@ -768,6 +770,12 @@ try {
     if (-not $settings) { throw 'Video Scout Gemini settings are empty. CLI launch refused.' }
     $geminiHome = Join-Path $runDir '.gemini-home'
     New-Item -ItemType Directory -Path $geminiHome | Out-Null
+    # Newer Gemini CLIs (0.68 and later seen) skip the settings file named by GEMINI_CLI_SYSTEM_SETTINGS_PATH
+    # when no administrator owns its folder, as in a checkout. Without it they have no sign-in type and exit.
+    # So this run's own profile gets the same settings; older CLIs still read the named file first.
+    $profileSettings = Join-Path $geminiHome '.gemini'
+    New-Item -ItemType Directory -Path $profileSettings | Out-Null
+    Copy-Item -LiteralPath $settingsPath -Destination (Join-Path $profileSettings 'settings.json') -ErrorAction Stop
     $geminiEnv = Get-VideoScoutProcessEnvironment $runDir
     foreach ($key in @('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'GEMINI_CLI_HOME')) {
         $geminiEnv[$key] = $geminiHome
@@ -783,9 +791,8 @@ try {
     Write-Host (Resolve-MediaResolutionLog -MediaResolution $MediaResolution -Route 'cli') -ForegroundColor Yellow
     # Room is kept for the covered-range line the report opens with, so the saved report stays
     # within the collector's limit (the Library refuses a longer one).
-    $reportCollector = if ($captionsCoverage) {
-        New-BoundedReportCollector -Limit ($script:BoundedReportDefaultLimit - $captionsCoverage.Length - 2)
-    } else { New-BoundedReportCollector }
+    # 200 more characters are kept for the line that says the attachment couldn't be checked.
+    $reportCollector = New-BoundedReportCollector -Limit ($script:BoundedReportDefaultLimit - "$captionsCoverage".Length - 200)
     $feedExit = 0
     $stderrTail = ''
     Invoke-VideoScoutProcess -Executable $geminiExe -Arguments $geminiArgs -WorkingDirectory $runDir `
@@ -806,6 +813,21 @@ try {
         throw "gemini CLI exited with code $feedExit (see the run output above)."
     }
     else {
+        # A clean exit doesn't mean Gemini got the file: some CLI versions leave a sound out without a
+        # word, and the answer is then about nothing. Such an answer is never saved as a report.
+        $attachment = Get-GeminiAttachmentState -GeminiHome $geminiHome -Mode $Mode -FileName $feedFile.Name
+        if ($attachment -eq 'left-out') {
+            $advice = if ($Mode -eq 'audio') { ' Gemini CLI 0.70 and later do this with sound. Use transcript mode, or the Claude Code provider.' } else { '' }
+            throw "The Gemini CLI left the $Mode file out of its request, so its answer above is not about this video. No report was saved.$advice"
+        }
+        # No proof either way. For sound, which newer CLIs are known to drop, that is a refusal too. For
+        # captions and pictures, which no version seen drops, the report is kept and says so itself.
+        $unchecked = $null
+        if ($attachment -ne 'sent') {
+            $unchecked = "Mako could not check that the Gemini CLI sent the $Mode file, so this answer may not be about the video."
+            if ($Mode -eq 'audio') { throw "$unchecked No report was saved. Use transcript mode, or the Claude Code provider." }
+            Write-Host $unchecked -ForegroundColor Yellow
+        }
         # Clean exit only past here: finalize the bounded text, write + rename the report, and ONLY
         # THEN complete the manifest pointing at it (atomic report-before-manifest ordering).
         $report = Complete-BoundedReport -Collector $reportCollector
@@ -821,6 +843,7 @@ try {
             # A transcript pass's report opens with the time range its captions cover, so a reader can
             # see the whole video was read.
             $reportText = if ($captionsCoverage) { "$captionsCoverage`n`n$($report.Text)" } else { $report.Text }
+            if ($unchecked) { $reportText = "$unchecked`n`n$reportText" }
             $reportName = Write-VideoScoutReportFile -RunDir $runDir -Text $reportText
             Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'completed' `
                 -VideoTitle $videoTitle -ReportFile $reportName
