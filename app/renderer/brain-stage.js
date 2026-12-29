@@ -521,15 +521,15 @@
 
   // S81 (docs/COMPOSER-V1.md V7): a node that turns red pulses once. The stage draws its nodes anew
   // at every read, so the start of each pulse is kept here (pane id -> time) and a node drawn in the
-  // middle of one goes on from there; an entry lives as long as its pane stays red, so a red node
-  // never pulses twice for the same wait. PULSE_MS is the length in styles.css (mk-node-pulse).
+  // middle of one goes on from there; an entry lives as long as its pane stays red (a status Mako
+  // can't read for a while ends no wait), so a red node never pulses twice for the same wait. PULSE_MS is the length in styles.css (mk-node-pulse).
   const PULSE_MS = 1200;
   function startPulses(pulses, tasks, t) {
     for (const x of tasks) if (x.state === 'needs' && !pulses.has(x.id)) pulses.set(x.id, t);
   }
   function endPulses(pulses, tasks) {
-    const red = new Set(tasks.filter((x) => x.state === 'needs').map((x) => x.id));
-    for (const id of pulses.keys()) if (!red.has(id)) pulses.delete(id);
+    const waits = new Set(tasks.filter((x) => x.state === 'needs' || x.status === 'unknown').map((x) => x.id));
+    for (const id of pulses.keys()) if (!waits.has(id)) pulses.delete(id);
   }
   // How far into its pulse a node is, in ms: the newest of its panes (a folded group has several),
   // or null when none is pulsing.
@@ -637,7 +637,7 @@
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
-   * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
+   * Returns { update(inputs, { onScreen }), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
 
@@ -1632,7 +1632,8 @@
           lines.appendChild(l);
         }
         const b = nodeButton(placed.item);
-        const age = pulseAge(st.pulses, placed.item.type === 'task' ? [placed.item.task.id] : placed.item.ids, t);
+        // A paused view stands still: a pulse left on its node would play again at each return to the tab.
+        const age = st.paused || lineState !== 'needs' ? null : pulseAge(st.pulses, placed.item.type === 'task' ? [placed.item.task.id] : placed.item.ids, t);
         if (age !== null) { b.className += ' mk-node-pulse'; b.style.animationDelay = `-${Math.round(age)}ms`; }
         b.style.left = `${(placed.x * 100).toFixed(2)}%`;
         b.style.top = `${(placed.y * 100).toFixed(2)}%`;
@@ -1692,7 +1693,8 @@
       for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
     }
 
-    function update(inputs) {
+    // opts.onScreen false: drawn while Blue can't see the stage, so no pulse starts (S81, V7).
+    function update(inputs, opts) {
       const t = now();
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
       recordActivity(built, t);
@@ -1703,7 +1705,7 @@
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
-      startPulses(st.pulses, st.tasks, t);
+      if (!opts || opts.onScreen !== false) startPulses(st.pulses, st.tasks, t);
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
       // The comparison key holds each match's live state too, so a matching pane that closes

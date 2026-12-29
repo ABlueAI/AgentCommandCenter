@@ -27,6 +27,7 @@ function setUp() {
   window.__p = {
     after: (ms) => { t += ms; },
     show: (states) => stage.update(inputs(states)),
+    showOffScreen: (states) => stage.update(inputs(states), { onScreen: false }),
     hidden: (states) => stage.noteActivity(inputs(states)),
     click: (sel) => document.querySelector(sel).click(),
     // Milliseconds into its pulse each node was drawn (null: no pulse).
@@ -67,6 +68,17 @@ async function measure(page, win) {
   // Another tab is on screen: the panes are only noted, nothing is drawn.
   await step('redWhileAway', `p.after(5000); p.hidden({ a: '${RED}', b: '${RED}' }); p.after(60000); p.show({ a: '${RED}', b: '${RED}' })`);
   await step('newWaitWhileAway', `p.after(5000); p.hidden({ a: '${A}', b: '${RED}' }); p.hidden({ a: '${RED}', b: '${RED}' }); p.after(5000); p.show({ a: '${RED}', b: '${RED}' })`);
+  // Off screen the stage is redrawn when a pane opens or closes: that must not use the pulse up.
+  await step('redrawnWhileAway', `p.after(5000); p.hidden({ a: '${A}', b: '${A}' }); p.showOffScreen({ a: '${RED}', b: '${A}' })`);
+  await step('backAfterThat', `p.after(60000); p.show({ a: '${RED}', b: '${A}' })`);
+  // The status can't be read for a while in the middle of a wait.
+  await step('statusLost', `p.after(300); p.show({ a: 'unknown', b: '${A}' })`);
+  await step('statusBack', `p.after(5000); p.show({ a: '${RED}', b: '${A}' })`);
+  // The view paused (its own Pause button): the stage stands still, and pulses after Resume.
+  await step('pausedView', `p.after(5000); p.show({ a: '${A}', b: '${A}' }); p.click('#makoStagePause'); p.show({ a: '${RED}', b: '${A}' })`);
+  await step('resumedView', `p.after(60000); p.click('#makoStagePause'); p.show({ a: '${RED}', b: '${A}' })`);
+  await step('pausedMidway', `p.after(300); p.click('#makoStagePause')`);
+  await page(`window.__p.click('#makoStagePause')`);
   // More than 8 tasks fold into one group per repo.
   const many = (red) => JSON.stringify(Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`g${i}`, red.includes(i) ? RED : A])));
   await step('foldedWorking', `p.after(5000); p.show(${many([])})`);
@@ -82,7 +94,8 @@ async function measure(page, win) {
 async function pictures(page, win) {
   for (const [name, ms] of [['start', 150], ['after', 1300]]) {
     if (name === 'start') await page(`window.__p.show({ m: '${RED}', n: '${A}' })`);
-    await page(`(() => { const p = window.__p; p.after(${ms}); p.show({ m: '${RED}', n: '${A}' }); p.read(); const a = document.getAnimations().find((x) => x.animationName === 'mk-node-pulse'); return !!a; })()`);
+    const pulsing = await page(`(() => { const p = window.__p; p.after(${ms}); p.show({ m: '${RED}', n: '${A}' }); p.read(); const a = document.getAnimations().find((x) => x.animationName === 'mk-node-pulse'); return !!a; })()`);
+    if (pulsing !== (name === 'start')) throw new Error(`picture ${name}: pulsing is ${pulsing}`);
     await new Promise((r) => setTimeout(r, 300));
     fs.writeFileSync(path.join(shots, `red-node-pulse-${name}.png`), (await win.webContents.capturePage()).toPNG());
   }

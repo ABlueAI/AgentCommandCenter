@@ -37,6 +37,13 @@ if (got && got.ok) {
   is('asksAgain', { a: 0, b: null }, 'the next question pulses again');
   is('redWhileAway', { a: null, b: 0 }, 'an agent that turned red while another tab was open pulses when Blue is back; one he saw already doesn\'t');
   is('newWaitWhileAway', { a: 0, b: null }, 'one that went on and asked again while he was away pulses when he is back');
+  is('redrawnWhileAway', { a: null, b: null }, 'a redraw while Blue is elsewhere (a pane opened or closed) starts no pulse');
+  is('backAfterThat', { a: 0, b: null }, 'so it pulses when he is back');
+  is('statusLost', { b: null, a: null }, 'a status that can\'t be read shows no pulse');
+  is('statusBack', { a: null, b: null }, 'and the same wait doesn\'t pulse again when it can be read');
+  is('pausedView', { a: null, b: null }, 'the view is paused: nothing pulses');
+  is('resumedView', { a: 0, b: null }, 'resumed: the one that turned red meanwhile pulses');
+  is('pausedMidway', { a: null, b: null }, 'pausing the view in the middle of a pulse ends it');
   is('foldedWorking', { alpha: null }, 'a folded group of working agents doesn\'t pulse');
   is('foldedRed', { alpha: 0 }, 'a folded group pulses when an agent in it turns red');
   is('foldedSecondRed', { alpha: 0 }, 'and once more for the second one');
