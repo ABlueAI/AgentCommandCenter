@@ -2283,8 +2283,8 @@ async function removeRecordedAgentChecked(req, refuse, onWorktree) {
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,
-    onWorktree,
     onKept: (text) => tlog(`remove-agent: ${text}`),
+    onWorktree,
     inProgress: removesInProgressStore(),
   });
   if (!res.ok) return refuse(sliceWhole(cleanLogLine(res.error), REMOVE_RECORDED_REASON_MAX));
