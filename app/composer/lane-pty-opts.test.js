@@ -129,10 +129,14 @@ test('worktrees: false refuses every lane by name, after the fields are checked'
   assert.equal(lanePtyOpts(fields(), { ...deps(), worktrees: true }).ok, true);
 });
 
-test('main.js refuses every lane until per-lane worktrees are wired', () => {
+// S80 part 2b: main makes each lane a worktree, so it no longer switches worktrees off; with
+// `worktrees: false` (any caller that has none) the refusal above still holds.
+test('main.js gives every lane its own worktree and never passes worktrees: false', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
   const at = main.indexOf('const lanePtyStart = createLanePtyStart({');
-  assert.match(main.slice(at, main.indexOf('});', at)), /\n  worktrees: false,\n/);
+  const wiring = main.slice(at, main.indexOf('});', at));
+  assert.match(wiring, /\n  makeWorktree: makeLaneWorktree,\n/);
+  assert.doesNotMatch(wiring, /worktrees:/);
 });
 
 test('missing dependencies are a programming error, refused loudly', () => {

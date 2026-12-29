@@ -39,6 +39,7 @@ function rig(o) {
     randomId: () => (++n).toString(16).padStart(32, '0'),
     setTimer: () => null,
     clearTimer: () => {},
+    ...(opts.now ? { now: opts.now } : {}),
   });
   const start = opts.start || ((e, o2, id, lane) => { starts.push({ e, opts: o2, id, lane }); return { ok: true, id, switchMode: null }; });
   const handler = createLanePtyStart({
@@ -50,6 +51,8 @@ function rig(o) {
     start,
     log: (line) => logs.push(line),
     ...(opts.onStarted ? { onStarted: opts.onStarted } : {}),
+    ...(opts.makeWorktree ? { makeWorktree: opts.makeWorktree } : {}),
+    ...('authorityLevel' in opts ? { authorityLevel: opts.authorityLevel } : {}),
   });
   return { lanes, handler, asked, starts, logs };
 }
@@ -203,6 +206,144 @@ function rig(o) {
     assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, onStarted: 'x' }), /onStarted/);
   });
 
+  // ---- S80 part 2b: each lane in its own git worktree ------------------------------------------
+  const WT = process.platform === 'win32' ? 'D:\\Mako\\worktrees\\AgentCommandCenter-a1b2c3' : '/srv/mako/worktrees/AgentCommandCenter-a1b2c3';
+
+  await test('without makeWorktree every lane is still refused by name, never started in the shared checkout', async () => {
+    const r = rig();
+    const handler = createLanePtyStart({ lanes: r.lanes, senderRefusal: () => null, repoDir: () => ROOT, validRoles: VALID_ROLES, fencedRoles: FENCED_ROLES, start: () => { throw new Error('started'); }, worktrees: false });
+    const answer = r.lanes.launch(req());
+    assert.deepEqual(handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: 'lane-worktree-not-wired' });
+    assert.deepEqual(await answer, { ok: false, reason: 'lane-worktree-not-wired' });
+  });
+
+  await test('with makeWorktree the pane starts in the new worktree, made from the rail repository, with the request\'s own fields', async () => {
+    const made = [];
+    const r = rig({ makeWorktree: async (repo, f) => { made.push({ repo, lane: f.lane_id, starts: r.starts.length }); return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    const res = await r.handler.handle(TRUSTED, { cols: 100 }, 'pty3', r.asked[0].request_id);
+    assert.equal(res.ok, true);
+    assert.deepEqual(made, [{ repo: ROOT, lane: 'l1', starts: 0 }], 'the worktree is made before any start, from the repository folder main looked up');
+    assert.equal(r.starts.length, 1);
+    assert.equal(r.starts[0].opts.cwd, WT, 'never the shared checkout');
+    assert.equal(r.starts[0].opts.cols, 100);
+    assert.equal(r.starts[0].lane.sessionId, SESSION);
+    assert.equal((await answer).pane_id, 'pty3');
+  });
+
+  await test('onStarted hears the lane\'s worktree with a worktree, and null without one', async () => {
+    const heard = [];
+    const r = rig({ makeWorktree: async () => ({ ok: true, dir: WT }), onStarted: (id, f, where) => heard.push(where) });
+    r.lanes.launch(req());
+    await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    const r2 = rig({ onStarted: (id, f, where) => heard.push(where) });
+    r2.lanes.launch(req());
+    r2.handler.handle(TRUSTED, {}, 'pty2', r2.asked[0].request_id);
+    assert.deepEqual(heard, [{ worktree: WT }, { worktree: null }]);
+    assert.ok(Object.isFrozen(heard[0]));
+  });
+
+  await test('a worktree that is refused, malformed, rejected or thrown refuses the lane, starts nothing and says so in Logs', async () => {
+    const cases = [
+      [() => ({ ok: false, reason: 'worktree-creation-failed\nsecond line' }), /lane worktree not made \[worktree-creation-failed second line\]/],
+      [() => ({ ok: true, dir: 'relative/dir' }), /lane worktree not made \[no folder\]/],
+      [() => ({ ok: true, dir: `${WT}\n` }), /lane worktree not made \[no folder\]/],
+      [() => ({ ok: true }), /lane worktree not made/],
+      [() => null, /lane worktree not made/],
+      [async () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); }, /lane worktree threw \[EACCES\]/],
+      [() => { throw new TypeError('sync'); }, /lane worktree threw \[TypeError\]/],
+    ];
+    for (const [makeWorktree, logged] of cases) {
+      const r = rig({ makeWorktree });
+      const answer = r.lanes.launch(req());
+      assert.deepEqual(await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: REASON.WORKTREE_FAILED });
+      assert.equal(r.starts.length, 0);
+      assert.deepEqual(await answer, { ok: false, reason: REASON.WORKTREE_FAILED });
+      assert.ok(r.logs.some((l) => logged.test(l)), r.logs.join('|'));
+    }
+  });
+
+  await test('a refusal before the worktree (sender, fields, role, resume) makes no worktree', async () => {
+    let made = 0;
+    const r = rig({ makeWorktree: async () => { made++; return { ok: true, dir: WT }; } });
+    r.lanes.launch(req({ role: 'web-scout' }));
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).error, 'lane-role-fenced');
+    r.lanes.launch(req({ resume: true }));
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[1].request_id).error, REASON.RESUME);
+    r.lanes.launch(req());
+    assert.equal(r.handler.handle(UNTRUSTED, {}, 'pty1', r.asked[2].request_id).error, REASON.SENDER);
+    assert.equal(r.handler.handle(TRUSTED, { cwd: '/x' }, 'pty1', r.asked[2].request_id).error, REASON.RENDERER_FIELDS);
+    assert.equal(made, 0);
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, makeWorktree: 'x' }), /makeWorktree/);
+  });
+
+  await test('a request that expires while its worktree is made starts no pane, and Logs name the worktree left', async () => {
+    let clock = 1000;
+    const r = rig({ now: () => clock, makeWorktree: async () => { clock += 61 * 1000; return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    const res = await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    assert.deepEqual(res, { ok: false, error: 'lane-request-expired' });
+    assert.equal(r.starts.length, 0, 'no pane after the adapter was told the launch failed');
+    assert.match((await answer).reason, /expired/);
+    assert.ok(r.logs.some((l) => l.includes('lane pane not started after its worktree [lane-request-expired]') && l.includes(WT)), r.logs.join('|'));
+    assert.equal(r.lanes.pending(), 0);
+  });
+
+  await test('a request still open after a slow worktree starts its pane once', async () => {
+    let clock = 1000;
+    const r = rig({ now: () => clock, makeWorktree: async () => { clock += 59 * 1000; return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    assert.equal((await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id)).ok, true);
+    assert.equal(r.starts.length, 1);
+    assert.equal((await answer).pane_id, 'pty1');
+  });
+
+  await test('makeWorktree without the launcher\'s live check is refused at creation', () => {
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: { claim() {}, started() {}, failed() {} }, makeWorktree: async () => ({}) }), /live check/);
+  });
+
+  await test('a start that throws after the worktree answers the adapter and rejects, never a silent success', async () => {
+    const r = rig({ makeWorktree: async () => ({ ok: true, dir: WT }), start: () => { throw new Error('boom'); } });
+    const answer = r.lanes.launch(req());
+    await assert.rejects(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), /boom/);
+    assert.deepEqual(await answer, { ok: false, reason: REASON.START_THREW });
+  });
+
+  // ---- S80 part 2b: the lane's authority level, from main's own setting ------------------------
+  await test('a lane runs at the stored level, or medium when none is stored, as an ordinary pane would', async () => {
+    for (const [stored, want] of [['minimum', 'minimum'], ['medium', 'medium'], ['high', 'high'], [undefined, 'medium'], [null, 'medium']]) {
+      const r = rig({ authorityLevel: () => stored });
+      r.lanes.launch(req());
+      assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).ok, true);
+      assert.equal(r.starts[0].opts.authority, want, String(stored));
+    }
+    const r = rig();
+    r.lanes.launch(req());
+    r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    assert.equal('authority' in r.starts[0].opts, false, 'without authorityLevel nothing is added');
+  });
+
+  await test('Maximum, an unknown level and an unreadable setting refuse the lane before any worktree is made', async () => {
+    const cases = [[() => 'maximum', REASON.AUTHORITY_MAXIMUM], [() => 'bypassPermissions', REASON.AUTHORITY_UNKNOWN],
+      [() => 7, REASON.AUTHORITY_UNKNOWN], [() => { throw new Error('settings'); }, REASON.AUTHORITY_UNREADABLE]];
+    for (const [authorityLevel, reason] of cases) {
+      let made = 0;
+      const r = rig({ authorityLevel, makeWorktree: async () => { made++; return { ok: true, dir: WT }; } });
+      const answer = r.lanes.launch(req());
+      assert.deepEqual(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: reason });
+      assert.equal(made, 0);
+      assert.equal(r.starts.length, 0);
+      assert.deepEqual(await answer, { ok: false, reason });
+    }
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: rig().lanes, authorityLevel: 'high' }), /authorityLevel/);
+  });
+
+  await test('the renderer cannot set the lane\'s level', async () => {
+    const r = rig({ authorityLevel: () => 'minimum' });
+    r.lanes.launch(req());
+    assert.equal(r.handler.handle(TRUSTED, { authority: 'high' }, 'pty1', r.asked[0].request_id).error, REASON.RENDERER_FIELDS);
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js sends a pty-start naming a lane request here, and every other call to its ordinary path', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
@@ -223,8 +364,21 @@ function rig(o) {
     assert.match(wiring, /fencedRoles: FENCED_ROLES/);
     assert.match(wiring, /start: startPtyPane/);
     assert.match(wiring, /log: \(line\) => tlog\(line, 'error'\)/, 'its refusals reach Logs as errors');
-    assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
+    assert.match(wiring, /onStarted: \(paneId, fields, where\) => lanePaneCalls\.noteLanePane\(paneId, fields, where\)/);
+    assert.match(main, /\n  worktreeOf: \(paneId\) => lanePaneCalls\.worktreeOf\(paneId\),\n/, "the Composer reads each lane's worktree from the lane pane calls");
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
+    // S80 part 2b: each lane's worktree is made by the New agent dialog's own path, and no lane is
+    // ever started with worktrees switched off or in the shared checkout.
+    assert.match(wiring, /makeWorktree: makeLaneWorktree/);
+    assert.match(wiring, /authorityLevel: \(\) => loadSettings\(\)\.authority,/, "the level is main's own stored setting");
+    assert.doesNotMatch(wiring, /worktrees: false/);
+    assert.match(main, /async function makeLaneWorktree\(repoDir, fields\) \{/);
+    const laneFn = main.slice(main.indexOf('async function makeLaneWorktree('), main.indexOf('\n}\n', main.indexOf('async function makeLaneWorktree(')));
+    assert.match(laneFn, /knownRepo\(repoDir\)/);
+    assert.match(laneFn, /launcherAuthorizer\.authorize\(known\.repo, \{ repoRootsOnly: true \}\)/);
+    assert.match(laneFn, /makeAgentWorktree\(/);
+    const newAgent = main.slice(main.indexOf("ipcMain.handle('new-agent',"), main.indexOf('\n});', main.indexOf("ipcMain.handle('new-agent',")));
+    assert.match(newAgent, /return makeAgentWorktree\(repo, \{ name, taskText, provider \}, refuse\);/, 'the New agent dialog and a lane share one creation path');
     // The start path takes the lane's session id only for a role pane, and refuses one already running.
     const fn = main.slice(main.indexOf('function startPtyPane(e, opts, id, lane) {'), main.indexOf("ipcMain.on('pty-write'"));
     assert.match(fn, /const laneSessionId = lane && launch\.kind === LAUNCH_KIND\.ROLE \? lane\.sessionId : null;/);
@@ -232,6 +386,53 @@ function rig(o) {
     assert.match(fn, /const claudeSessionId = resumeSessionId \|\| laneSessionId\n/);
     assert.ok(fn.indexOf('const laneSessionId') > fn.indexOf('const resumeSessionId = resumeCheck.sessionId;')
       && fn.indexOf('const laneSessionId') < fn.indexOf('prepareAdmissionPaneLaunch('), 'after the resume check, before the admission claim');
+  });
+
+  // Test review run 1 on #917 (pr-test-analyzer, MEDIUM): main.js's makeLaneWorktree itself, run
+  // from its source with its four helpers stubbed, so a reshaped answer from makeAgentWorktree, or a
+  // lost refusal, fails here and not only on Blue's PC.
+  await test('main.js makeLaneWorktree: its refusals and its answer', async () => {
+    const vm = require('node:vm');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+    const from = main.indexOf('async function makeLaneWorktree(repoDir, fields) {');
+    const until = main.indexOf('\n}\n', from) + 3;
+    assert.ok(from >= 0 && until > from, 'makeLaneWorktree is in main.js');
+    // Objects made inside the vm have its own prototypes: compare them as plain data.
+    const j = (x) => JSON.parse(JSON.stringify(x));
+    function run(o) {
+      const calls = [];
+      const ctx = {
+        knownRepo: (dir) => { calls.push(['knownRepo', dir]); return o.known || { ok: true, repo: 'REPO' }; },
+        launcherAuthorizer: { authorize: (repo, opts) => { calls.push(['authorize', repo, opts]); return o.auth || { ok: true, dir: ROOT }; } },
+        validateDisplayName: (n) => (o.nameOk === false ? { ok: false } : { ok: true, name: n }),
+        makeAgentWorktree: async (repo, meta, refuse) => { calls.push(['make', repo, meta, typeof refuse]); return typeof o.made === 'function' ? o.made(refuse) : o.made; },
+        refuseLaunch: (label, reason, detail) => ({ ok: false, error: reason, detail }),
+      };
+      vm.runInNewContext(main.slice(from, until) + '\nthis.makeLaneWorktree = makeLaneWorktree;', ctx, { filename: 'main.js' });
+      return { fn: ctx.makeLaneWorktree, calls };
+    }
+    const unknown = run({ known: { ok: false, code: 'projects-folder-unreadable' } });
+    assert.deepEqual(j(await unknown.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'projects-folder-unreadable' });
+    assert.equal(unknown.calls.length, 1, 'an unknown repository makes nothing');
+    const noCode = run({ known: { ok: false } });
+    assert.deepEqual(j(await noCode.fn(ROOT, {})), { ok: false, reason: 'unknown-repo' });
+    const denied = run({ auth: { ok: false, reason: 'not-a-repo-root' } });
+    assert.deepEqual(j(await denied.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'not-a-repo-root' });
+    assert.ok(!denied.calls.some((c) => c[0] === 'make'), 'a refused root makes nothing');
+    const good = run({ made: { ok: true, worktree: 'W', id: 'x' } });
+    assert.deepEqual(j(await good.fn(ROOT, { lane_id: 'l1' })), { ok: true, dir: 'W' });
+    const make = good.calls.find((c) => c[0] === 'make');
+    assert.deepEqual(j(good.calls.find((c) => c[0] === 'authorize')[2]), { repoRootsOnly: true });
+    assert.deepEqual(make[1], { ok: true, dir: ROOT }, 'the authorized repository is what is made from');
+    assert.deepEqual(j(make[2]), { name: 'Composer lane l1', taskText: null, provider: 'claude' });
+    assert.equal(make[3], 'function');
+    const unnamed = run({ nameOk: false, made: { ok: true, worktree: 'W' } });
+    await unnamed.fn(ROOT, { lane_id: 'l1' });
+    assert.equal(unnamed.calls.find((c) => c[0] === 'make')[2].name, null, 'a name the check refuses makes an unnamed agent');
+    const failedMake = run({ made: (refuse) => refuse('worktree-creation-failed', 'git said no') });
+    assert.deepEqual(j(await failedMake.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'worktree-creation-failed' });
+    const empty = run({ made: null });
+    assert.deepEqual(j(await empty.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'worktree-creation-failed' });
   });
 
   console.log(`lane-pty-start: ${passed} passed, ${failed} failed`);

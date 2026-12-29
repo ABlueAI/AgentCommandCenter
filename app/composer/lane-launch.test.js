@@ -98,6 +98,25 @@ function code(fn) {
     assert.deepEqual(await p, { ok: false, reason: 'the window closed' });
   });
 
+  await test('live: a claimed, open request passes; an unclaimed, expired or answered one throws by name', async () => {
+    const r = rig();
+    const p = r.lanes.launch(req());
+    const id = r.asked[0].request_id;
+    assert.equal(code(() => r.lanes.live(id)), 'not_claimed');
+    r.lanes.claim(id);
+    assert.equal(r.lanes.live(id), true);
+    r.tick(DEFAULT_TTL_MS);
+    assert.equal(code(() => r.lanes.live(id)), 'expired');
+    assert.match((await p).reason, /expired/, 'the adapter hears the expiry');
+    assert.equal(code(() => r.lanes.started(id, 'pane-1')), 'expired');
+    const r2 = rig();
+    r2.lanes.launch(req());
+    const id2 = r2.asked[0].request_id;
+    r2.lanes.claim(id2);
+    r2.lanes.started(id2, 'pane-2');
+    assert.equal(code(() => r2.lanes.live(id2)), 'answered');
+  });
+
   await test('an expired request answers the adapter and can\'t be claimed', async () => {
     const r = rig({ ttlMs: 5000 });
     const p = r.lanes.launch(req());
