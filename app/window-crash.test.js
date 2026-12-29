@@ -16,11 +16,12 @@ function check(label, ok, detail) {
 }
 
 function rig(overrides) {
-  const seen = { asked: [], did: [], log: [], answers: [] };
+  const seen = { asked: [], did: [], log: [], boxes: [], answers: [] };
   const crash = createWindowCrash({
     showMessageBox: (o) => { seen.asked.push(o); return new Promise((resolve, reject) => seen.answers.push({ give: (response) => resolve({ response }), fail: reject })); },
     windowOpen: () => true,
-    paneCount: () => 2,
+    showErrorBox: (title, text) => seen.boxes.push(text),
+    running: () => ({ panes: 2, composer: false }),
     relaunch: () => seen.did.push('relaunch'),
     quit: () => seen.did.push('quit'),
     log: (line) => seen.log.push(line),
@@ -38,18 +39,18 @@ async function run() {
   }
   {
     const { seen, crash } = rig();
-    await crash.gone({ reason: 'clean-exit', exitCode: 0 });
+    crash.gone({ reason: 'clean-exit', exitCode: 0 });
     check('a page that ended properly is not a crash', seen.asked.length === 0 && seen.log.length === 0, seen);
   }
   {
     const { seen, crash } = rig({ windowOpen: () => false });
-    await crash.gone(CRASHED);
+    crash.gone(CRASHED);
     check('nor is one whose window is already closed', seen.asked.length === 0, seen);
   }
   {
     const { seen, crash } = rig();
     crash.quitting();
-    await crash.gone(CRASHED);
+    crash.gone(CRASHED);
     check('nor one that ends while Mako is closing', seen.asked.length === 0, seen);
   }
   {
@@ -83,27 +84,47 @@ async function run() {
     const done = crash.gone(CRASHED);
     seen.answers[0].fail(new Error('no dialog'));
     await done;
-    check('a dialog that fails is logged, with what to do', seen.did.length === 0 && /no dialog.*Close Mako and open it again/.test(seen.log[1]), seen.log);
+    check('a dialog that fails is said in an error box and in the log, with what to do', seen.did.length === 0 && /no dialog.*Close Mako and open it again/.test(seen.boxes[0]) && seen.log[1].includes(seen.boxes[0]), seen);
+    crash.gone(CRASHED);
+    check('and the next crash still asks', seen.asked.length === 2);
+  }
+  {
+    const { seen, crash } = rig({ relaunch: () => { throw new Error('no restart'); }, showErrorBox: () => { throw new Error('no box'); } });
+    const done = crash.gone(CRASHED);
+    seen.answers[0].give(RESTART);
+    await done;
+    check('a restart that can\'t be arranged does not close Mako, and a failed error box is logged', seen.did.length === 0 && /no restart/.test(seen.log[2]) && /no box/.test(seen.log[3]), seen);
+  }
+  {
+    const { seen, crash } = rig();
+    crash.gone(CRASHED, Promise.resolve());
+    check('a video run the crash cut off is named', /Video Scout run was stopped/.test(seen.asked[0].detail), seen.asked);
   }
 
-  const two = crashDialog(CRASHED, 2);
+  const say = (panes, composer) => crashDialog(CRASHED, { panes, composer, scoutStopped: false });
+  const two = say(2, false);
   check('the default and the Esc answer are "Not now", so a stray key stops no agent', two.defaultId === NOT_NOW && two.cancelId === NOT_NOW && two.buttons[NOT_NOW] === 'Not now' && two.buttons[RESTART] === 'Restart Mako');
-  check('it says how many panes run and that a restart stops them', /^2 panes are still running/.test(two.detail) && /Restart Mako stops them/.test(two.detail), two.detail);
-  check('one pane reads right', /^1 pane is still running/.test(crashDialog(CRASHED, 1).detail) && /stops it and/.test(crashDialog(CRASHED, 1).detail));
-  check('no pane reads right', /^No pane was running\./.test(crashDialog(CRASHED, 0).detail));
+  check('it says how many panes run and that a restart stops them', /stop them: 2 panes\./.test(two.detail) && /Restart Mako stops them and/.test(two.detail) && !/Composer|Video Scout/.test(two.detail), two.detail);
+  check('one pane reads right', /stop it: 1 pane\./.test(say(1, false).detail) && /stops it and/.test(say(1, false).detail));
+  check('no pane reads right', /^No pane was running\./.test(say(0, false).detail) && !/under Resume/.test(say(0, false).detail));
+  check('the Composer alone is named, never "no pane"', /stop it: the Composer\./.test(say(0, true).detail) && !/No pane/.test(say(0, true).detail), say(0, true).detail);
+  check('and beside a pane', /stop them: 1 pane and the Composer\./.test(say(1, true).detail), say(1, true).detail);
   check('the reason is shown, and anything that isn\'t Electron\'s word is "?"', crashText(CRASHED) === 'crashed, code 5' && crashText({ reason: 'A\nB', exitCode: 'x' }) === '?, code ?' && crashText() === '?, code ?');
 
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const listener = main.slice(main.indexOf("win.webContents.on('render-process-gone'"), main.indexOf("win.webContents.on('destroyed'"));
-  check('main.js asks when its window\'s page is gone', /\(_event, details\) => \{/.test(listener) && /windowCrash\.gone\(details\);/.test(listener), listener);
+  check('main.js asks when its window\'s page is gone', /\(_event, details\) => \{/.test(listener) && /const scoutStopped = claudeScout\.shutdown\(\);[^\n]*\n\s*windowCrash\.gone\(details, scoutStopped\);/.test(listener), listener);
   check('main.js tells it when Mako starts to close', /app\.on\('before-quit', \(\) => \{ windowCrash\.quitting\(\); \}\);/.test(main));
+  check('main.js counts the panes and the Composer', /running: \(\) => \(\{ panes: ptys\.size, composer: composerPaneHost\.pids\(\)\.length > 0 \}\),/.test(main));
   check('main.js restarts through Electron and an ordinary quit', /relaunch: \(\) => app\.relaunch\(\),\r?\n\s*quit: \(\) => app\.quit\(\),/.test(main));
 
   const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'window-crash.yml'), 'utf8');
   check('CI crashes the real window on every pull request, on Windows', /^ {2}pull_request:/m.test(yml) && /runs-on: windows-latest/.test(yml) && /run: node e2e\/window-crash\.js --artifacts e2e-artifacts\r?$/m.test(yml) && !/continue-on-error/.test(yml));
 }
 
+// A run that stops part way (an await nothing answers) must fail, not end quietly with 0.
+process.exitCode = 1;
 run().then(() => {
   process.stdout.write(`\nwindow-crash: ${passed} passed, ${failed} failed\n`);
-  if (failed || passed !== 24) process.exit(1);
+  if (!failed && passed === 30) process.exitCode = 0;
 }, (e) => { process.stderr.write(`${(e && e.stack) || e}\n`); process.exit(1); });

@@ -788,8 +788,10 @@ const claudeScout = createClaudeVideoScoutIpc({
 // The window's page process died: Mako asks, in a native dialog, whether to restart (window-crash.js).
 const windowCrash = createWindowCrash({
   showMessageBox: (options) => dialog.showMessageBox(win, options),
+  showErrorBox: (title, text) => dialog.showErrorBox(title, text),
   windowOpen: () => !!win && !win.isDestroyed(),
-  paneCount: () => ptys.size,
+  // The Composer pane is not in `ptys` (composerPaneHost below), and a quit stops it too.
+  running: () => ({ panes: ptys.size, composer: composerPaneHost.pids().length > 0 }),
   relaunch: () => app.relaunch(),
   quit: () => app.quit(),
   log: (line) => tlog(line, 'error'),
@@ -833,8 +835,8 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_event, details) => {
     ptyRendererUnavailable = true;
     pendingPaneIds.clear();
-    claudeScout.shutdown();
-    windowCrash.gone(details);
+    const scoutStopped = claudeScout.shutdown(); // a promise only when a run was going
+    windowCrash.gone(details, scoutStopped);
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
   // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't

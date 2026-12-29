@@ -22,17 +22,27 @@ function crashText(details) {
   return `${reason}, code ${Number.isInteger(d.exitCode) ? d.exitCode : '?'}`;
 }
 
-function crashDialog(details, panes) {
-  const running = panes === 1 ? '1 pane is still running behind it, but you can\'t see or stop it from here.'
-    : `${panes} panes are still running behind it, but you can't see or stop them from here.`;
+/**
+ * What Mako asks. running: { panes, composer, scoutStopped }: the open panes, whether the Composer runs
+ * (it is a pane of its own that a quit stops too), and whether the crash cut off a Claude Video Scout run.
+ */
+function crashDialog(details, { panes, composer, scoutStopped }) {
+  const what = [panes ? `${panes} pane${panes === 1 ? '' : 's'}` : '', composer ? 'the Composer' : ''].filter(Boolean).join(' and ');
+  const them = panes + (composer ? 1 : 0) === 1 ? 'it' : 'them';
+  const lines = [what ? `Still running behind it, where you can't see or stop ${them}: ${what}.` : 'No pane was running.'];
+  if (scoutStopped) lines.push('A Claude Video Scout run was stopped by the crash.');
+  lines.push([
+    what ? `Restart Mako stops ${them} and opens Mako again.` : 'Restart Mako opens it again.',
+    panes ? 'Your Claude panes are then offered under Resume; every other pane (a shell, Codex, Gemini, connected apps, research) has to be opened again.' : '',
+    composer ? 'The Composer starts again with Mako.' : '',
+    'If Mako is still finishing a Remove or saving a video report, it restarts once that is done.',
+  ].filter(Boolean).join(' '));
+  lines.push('Not now leaves everything as it is. Closing Mako and opening it later does the same as Restart Mako.', `(${crashText(details)})`);
   return {
     type: 'error',
     title: 'Mako',
     message: 'Mako\'s window crashed and is empty now.',
-    detail: `${panes ? `${running}\n\nRestart Mako stops ${panes === 1 ? 'it' : 'them'} and opens Mako again. `
-      + 'Your Claude panes are then offered under Resume; shells and research panes have to be opened again.'
-      : 'No pane was running. Restart Mako opens it again.'}\n\n`
-      + `Not now leaves everything as it is. Closing Mako and opening it later does the same as Restart Mako.\n\n(${crashText(details)})`,
+    detail: lines.join('\n\n'),
     buttons: ['Restart Mako', 'Not now'],
     defaultId: NOT_NOW,
     cancelId: NOT_NOW,
@@ -41,29 +51,33 @@ function crashDialog(details, panes) {
 }
 
 /**
- * createWindowCrash({ showMessageBox, windowOpen, paneCount, relaunch, quit, log }) -> { gone, quitting }
+ * createWindowCrash({ showMessageBox, showErrorBox, windowOpen, running, relaunch, quit, log }) -> { gone, quitting }
  *
- * gone(details) is the window's `render-process-gone`; quitting() is told when Mako starts to close, so a
+ * gone(details, scoutStopped) is the window's `render-process-gone`; quitting() is told when Mako starts to close, so a
  * page that ends on the way out is never called a crash. One question at a time: a second crash while the
- * first is unanswered only gets its line.
+ * first is unanswered only gets its line. A question or a restart that fails is said in a plain error box
+ * too, because Logs are in the window that is gone.
  */
-function createWindowCrash({ showMessageBox, windowOpen, paneCount, relaunch, quit, log }) {
+function createWindowCrash({ showMessageBox, showErrorBox, windowOpen, running, relaunch, quit, log }) {
   let closing = false;
   let asking = false;
-  async function gone(details) {
+  async function gone(details, scoutStopped) {
     if (closing || (details && details.reason === 'clean-exit') || !windowOpen()) return;
-    log(`[window] the window crashed (${crashText(details)}); ${paneCount()} pane(s) still running`);
+    const now = { ...running(), scoutStopped: !!scoutStopped };
+    log(`[window] the window crashed (${crashText(details)}); still running: ${now.panes} pane(s)${now.composer ? ' and the Composer' : ''}`);
     if (asking) return;
     asking = true;
     try {
-      const { response } = await showMessageBox(crashDialog(details, paneCount()));
+      const { response } = await showMessageBox(crashDialog(details, now));
       if (response !== RESTART) { log('[window] left as it is: Blue chose Not now'); return; }
       if (closing) return; // Mako was closed while the question was up: that close stands
       log('[window] restarting Mako: Blue chose Restart Mako');
       relaunch();
       quit();
     } catch (e) {
-      log(`[window] the crash question or the restart failed: ${(e && e.message) || e}. Close Mako and open it again.`);
+      const text = `Mako's window crashed, and asking about it or restarting failed: ${(e && e.message) || e}. Close Mako and open it again.`;
+      log(`[window] ${text}`);
+      try { showErrorBox('Mako', text); } catch (box) { log(`[window] the error box failed too: ${(box && box.message) || box}`); }
     } finally {
       asking = false;
     }

@@ -38,8 +38,11 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
 function killTree(pid) {
-  if (process.platform === 'win32') helpers.execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 20000 });
-  else process.kill(pid, 'SIGKILL');
+  // A failure is only said: the check after it asks whether the process is still there.
+  try {
+    if (process.platform === 'win32') helpers.execFileSync(helpers.path('taskkill'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 20000 });
+    else process.kill(pid, 'SIGKILL');
+  } catch (e) { process.stdout.write(`    ! ending process ${pid}: ${oneLine(e)}\n`); }
 }
 
 // The stub `claude`, which also writes down its process ID.
@@ -103,7 +106,7 @@ const real = {
     ctx.check('1: the window\'s page process really crashed', ['crashed', 'killed', 'abnormal-exit'].includes(await crash(m)));
     const first = await until(async () => (await asked(m))[0]);
     ctx.check('2: Mako says the window crashed and that 1 pane still runs, and offers to restart',
-      !!first && /window crashed/.test(first.message) && /^1 pane is still running/.test(first.detail) && first.buttons[RESTART] === 'Restart Mako' && first.defaultId === NOT_NOW,
+      !!first && /window crashed/.test(first.message) && /can't see or stop it: 1 pane\./.test(first.detail) && first.buttons[RESTART] === 'Restart Mako' && first.defaultId === NOT_NOW,
       JSON.stringify(first));
     ctx.check('2: the agent is still running meanwhile', alive(agent));
 
@@ -117,27 +120,29 @@ const real = {
     await crash(m);
     ctx.check('4: a second crash asks again', !!(await until(async () => (await asked(m)).length === 2)));
 
+    // The new Mako writes down its process ID first of all, so it can be ended whatever happens later.
+    const pidFile = path.join(ctx.paths.root, 'restarted-pid');
+    const preload = path.join(ctx.paths.root, 'restarted.js');
+    fs.writeFileSync(preload, `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nrequire(${JSON.stringify(PRELOAD)});\n`);
+    const newPid = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0);
     const portFile = path.join(ctx.userData(), 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true });
     await m.app.evaluate(({ app }, args) => {
       const relaunch = app.relaunch.bind(app);
-      app.relaunch = (options) => { global.makoRelaunchOptions = options; relaunch({ args }); };
-    }, ['-r', PRELOAD, APP_DIR, '--dev-instance', '--remote-debugging-port=0', ...(ctx.isWindows ? [] : ['--no-sandbox'])]);
-    // Mako may end before Playwright hears back from this call, so its own error says nothing.
-    await answer(m, 1, RESTART).catch(() => {});
-    ctx.check('4: "Restart Mako" ends this Mako', !!(await until(() => proc.exitCode !== null || proc.signalCode !== null, RESTART_MS)), `exit ${proc.exitCode}, signal ${proc.signalCode}`);
-    ctx.check('4: and stops the agent first, so none is left behind', !!(await until(() => !alive(agent))));
-    // The harness asks Playwright for a process that has ended, which throws; expected only once it has.
-    await m.close().catch((e) => { if (proc.exitCode === null && proc.signalCode === null) throw e; });
-
-    const port = await until(() => (fs.existsSync(portFile) ? Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]) : 0), RESTART_MS);
-    if (!ctx.check('4: a new Mako has started by itself', !!port)) return;
-    const { chromium } = require('playwright-core');
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    let pid = 0;
+      app.relaunch = () => relaunch({ args });
+    }, ['-r', preload, APP_DIR, '--dev-instance', '--remote-debugging-port=0', ...(ctx.isWindows ? [] : ['--no-sandbox'])]);
+    let browser = null;
     try {
-      const session = await browser.newBrowserCDPSession();
-      pid = ((await session.send('SystemInfo.getProcessInfo')).processInfo.find((p) => p.type === 'browser') || {}).id;
+      // Mako may end before Playwright hears back from this call, so its own error says nothing.
+      await answer(m, 1, RESTART).catch(() => {});
+      ctx.check('4: "Restart Mako" ends this Mako', !!(await until(() => proc.exitCode !== null || proc.signalCode !== null, RESTART_MS)), `exit ${proc.exitCode}, signal ${proc.signalCode}`);
+      ctx.check('4: and stops the agent first, so none is left behind', !!(await until(() => !alive(agent))));
+      // The harness asks Playwright for a process that has ended, which throws; expected only once it has.
+      await m.close().catch((e) => { if (proc.exitCode === null && proc.signalCode === null) throw e; });
+
+      const port = await until(() => (fs.existsSync(portFile) ? Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]) : 0), RESTART_MS);
+      if (!ctx.check('4: a new Mako has started by itself', !!port && !!newPid() && newPid() !== mainPid)) return;
+      browser = await require('playwright-core').chromium.connectOverCDP(`http://127.0.0.1:${port}`);
       const page = await until(() => browser.contexts().flatMap((c) => c.pages())[0]);
       const offered = await page.waitForFunction(() => {
         const b = document.getElementById('resumeBannerBtn');
@@ -152,11 +157,12 @@ const real = {
         await page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'window-crash-restarted.png'), timeout: 10000 });
       }
     } finally {
-      // Disconnects only; the new Mako is ours to end, by the process ID it gave.
-      await browser.close().catch((e) => process.stdout.write(`    ! disconnecting: ${oneLine(e)}\n`));
+      // Disconnects only; the new Mako is ours to end.
+      if (browser) await browser.close().catch((e) => process.stdout.write(`    ! disconnecting: ${oneLine(e)}\n`));
+      const pid = newPid();
       if (pid && alive(pid)) killTree(pid);
+      if (pid) ctx.check('the new Mako has ended with the check', !!(await until(() => !alive(pid))), `process ${pid}`);
     }
-    ctx.check('the new Mako has ended with the check', !!pid && !!(await until(() => !alive(pid))), `process ${pid}`);
   },
 };
 
