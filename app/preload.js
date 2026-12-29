@@ -74,6 +74,13 @@ contextBridge.exposeInMainWorld('cc', {
   knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
   // S18: the brain tab's right panel: the brief's words and this week's merges (app/brain-right.js).
   brainRightRead: () => ipcRenderer.invoke('brain-right-read'),
+  // S98: the brain map (app/brain-map.js). The page names a file by its star's id, never a path, and
+  // a folder joins the map only through main's own folder picker.
+  brainMapData: () => ipcRenderer.invoke('brain-map-data'),
+  brainMapSave: (state) => ipcRenderer.invoke('brain-map-save', state),
+  brainMapFile: (id) => ipcRenderer.invoke('brain-map-file', id),
+  brainMapAddFolder: () => ipcRenderer.invoke('brain-map-add-folder'),
+  brainMapRelink: (id) => ipcRenderer.invoke('brain-map-relink', id),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

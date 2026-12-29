@@ -120,8 +120,9 @@ const SENSITIVE_FILES = [
   // dependencies (the pin-and-scan rule) and install scripts
   'app/package.json', 'app/package-lock.json', 'package.json', 'package-lock.json',
 ];
-const SENSITIVE_NAMES = [
-  [/^(agents|claude|claude\.local)\.md$/, ['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md']], // agent instructions, at any depth
+// Names that hold a key or a password. The brain map's reader (app/brain-map.js) refuses to open
+// these too, so a name added here is refused there as well.
+const SECRET_ENTRIES = [
   [/^\.mcp\.json$/, ['**/.mcp.json']],
   [/^\.env(\..*)?$/, ['**/.env', '**/.env.*']],
   [/\.(pem|key|pfx|p12|jks|keystore|ppk|kdbx)$/, ['**/*.pem', '**/*.key', '**/*.pfx', '**/*.p12', '**/*.jks', '**/*.keystore', '**/*.ppk', '**/*.kdbx']],
@@ -129,6 +130,11 @@ const SENSITIVE_NAMES = [
   [/^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/, ['**/credentials', '**/credentials.*', '**/secret', '**/secret.*', '**/secrets', '**/secrets.*', '**/token', '**/token.*', '**/tokens', '**/tokens.*']],
   [/^\.(npmrc|pypirc|netrc|git-credentials)$/, ['**/.npmrc', '**/.pypirc', '**/.netrc', '**/.git-credentials']],
 ];
+const SENSITIVE_NAMES = [
+  [/^(agents|claude|claude\.local)\.md$/, ['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md']], // agent instructions, at any depth
+  ...SECRET_ENTRIES,
+];
+const SECRET_NAMES = SECRET_ENTRIES.map(([re]) => re);
 // An NTFS 8.3 short name ("GITHUB~1") can name a sensitive folder under another spelling, so a
 // segment that looks like one is treated as sensitive (not verified whether 8.3 names are on for
 // Blue's volumes; refusing them costs nothing). Check-only: it has no deny rule, because Claude
@@ -270,6 +276,7 @@ module.exports = {
   injectionGuard,
   normPath,
   isSensitivePath,
+  SECRET_NAMES,
   sensitivePathTier,
   codexLane,
   CODEX_LANE_EFFORTS,
