@@ -82,5 +82,20 @@ test('stripNamed names the file in a refusal and passes the options on', () => {
   assert.equal(stripNamed(stripComments, 'a(); /* c */', 'a.js', { block: 'space' }), 'a();  ');
 });
 
+test('the four strips #1068 replaced: what each read wrong, and what the shared one reads', () => {
+  // video-scout-run-id.test.js, gemini-followup.test.js and gemini-video-sdk.test.js cut `//` to the
+  // line end, even inside a string, so code after a URL on the same line was never checked.
+  const lineCut = (src) => src.split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+  const urlThenExit = "const u = 'https://example.invalid'; process.exit(1);\n";
+  assert.doesNotMatch(lineCut(urlThenExit), /process\.exit/, 'the old line cut hid the call');
+  assert.match(stripComments(urlThenExit), /process\.exit\(1\)/, 'the shared strip keeps the code after the string');
+  // dockview-default-path.test.js's own strip ran an unclosed block comment to the end of the file, so
+  // every absence check after it passed on nothing; the shared strip refuses and names the line.
+  assert.throws(() => stripComments("ok();\n/* never closed\nrequire('dockview');\n"), /block comment is not closed \(line 2\)/);
+  // It also read a `/*` inside a regex literal's character class as a comment opener (no regex
+  // tracking), blanking everything after it: `/[/*]/` hid the require on its line and below.
+  assert.match(stripComments("const re = /[/*]/; require('dockview');\n"), /require\('dockview'\)/);
+});
+
 process.stdout.write(`\nstrip-comments.test.js: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;
