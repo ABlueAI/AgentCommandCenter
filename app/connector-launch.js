@@ -38,6 +38,18 @@ const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
 // Blue's config.toml, and `--ignore-user-config` alone leaves it on, since its default is on.
 const CODEX_APPS_OFF_ARGS = Object.freeze(['--config', 'features.apps=false']);
 
+// A Codex pane's PowerShell line. Newer Codex versions share one background server between every Codex
+// on the PC, started with apps on. A session with apps off doesn't fit it, so Codex 0.172.0 stops at
+// "Background server has incompatible feature settings" before it takes a prompt, and the choice it
+// recommends turns apps off for Blue's own Codex too. `--no-daemon` runs the pane without that server
+// (verified: 0.172.0 run with and without it, 2026-12-29; `features.daemon_auto_start=false` is not
+// enough once the server runs). An older Codex (0.142.3) exits on an option it doesn't know, so the
+// line first looks for it in `codex --help`. When Codex isn't installed that look fails quietly and
+// the launch after it shows PowerShell's own error. `codex exec` doesn't use the server and keeps the
+// plain pair. No double quotes: the line is one -Command argument.
+const CODEX_PANE_COMMAND = "$makoCodex = @(); try { if ((codex --help 2>$null | Out-String) -match '(?m)^\\s*--no-daemon\\b') { $makoCodex = @('--no-daemon') } } catch { }; "
+  + `codex ${CODEX_APPS_OFF_ARGS[0]} '${CODEX_APPS_OFF_ARGS[1]}' @makoCodex`;
+
 // The oldest Claude Code the apps pane runs on. Blue's PC, 2026-12-22: 2.1.355 honoured the switches;
 // the main chat's design named 2.1.352. It is 2.1.357 because the deny list below drops four tool
 // names on the word of Mako main's test on 2.1.357 alone (final security check on PR #750, 5f6e0658):
@@ -279,6 +291,7 @@ module.exports = {
   APPS_PANE_SETTINGS,
   APPS_PANE_TOOLS,
   CODEX_APPS_OFF_ARGS,
+  CODEX_PANE_COMMAND,
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,

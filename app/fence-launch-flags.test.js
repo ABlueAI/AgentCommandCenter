@@ -132,8 +132,12 @@ test('S96: every Claude launch the builder makes has apps off, and one without t
   }
   // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all. A Codex
   // pane starts with Codex's own connected apps off (#750 follow-up: "apps off everywhere").
-  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), "codex --config 'features.apps=false'");
-  assert.equal(build({ cli: 'codex' }, undefined, null, null), "codex --config 'features.apps=false'", 'the legacy no-classification Codex call too');
+  const codexPane = require('./connector-launch').CODEX_PANE_COMMAND;
+  assert.ok(codexPane.endsWith("; codex --config 'features.apps=false' @makoCodex"), codexPane);
+  assert.ok(codexPane.includes('codex --help') && codexPane.includes("@('--no-daemon')"), 'without the shared background server, where this Codex knows the option');
+  assert.ok(!codexPane.includes('"'), 'no double quote: the line is one -Command argument');
+  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), codexPane);
+  assert.equal(build({ cli: 'codex' }, undefined, null, null), codexPane, 'the legacy no-classification Codex call too');
   assert.equal(build({ agent: 'not-a-cli' }, undefined, null, null), undefined, 'an unknown CLI is still a plain shell');
   assert.equal(build({}, { kind: 'shell' }, null, null), undefined);
   // The legacy no-classification call (unit callers only) still adds the strict flag.
