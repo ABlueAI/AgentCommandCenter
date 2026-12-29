@@ -878,6 +878,91 @@ test('#239 Copy Output ignores cleared selection memory but preserves live point
   assert.equal(env.clipboard.at(-1), 'current buffer output', 'keyboard activation ignores an abandoned pointer snapshot');
 });
 
+test('worker D item 0 (c): a Claude Video Scout run saved to the Library shows there at once', async () => {
+  const runs = [{ runId: 'run-20261227-120000-000-1-aaaaaaaa', title: 'Old run', reportStatus: 'available' }];
+  let lists = 0;
+  let hold = null;
+  let reply = null;
+  const env = setup({
+    libraryList: async () => {
+      lists++;
+      if (hold) await hold.promise;
+      // Each scan hands out new handles, as main does (library-ipc.js).
+      const scan = lists;
+      return { ok: true, entries: runs.map((r, i) => ({ ...r, handle: 'h' + scan + '-' + i })), total: runs.length, invalidCount: 0 };
+    },
+    libraryAcceptList: () => ({ ok: true }),
+    libraryRead: async () => ({ ok: true, status: 'available', text: 'Saved report' }),
+    claudeVideoScoutRun: async () => reply,
+  });
+  const writes = [];
+  env.evaluate('terms').set('v1', { term: { write: (d) => writes.push(d) } });
+  env.evaluate('setupLibrary()');
+
+  // Library never opened: nothing is scanned now; its first open scans anyway.
+  reply = { ok: true, report: 'Report text', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 0, 'a Library never opened is not scanned behind the user');
+
+  await env.evaluate('refreshLibrary()');
+  assert.equal(lists, 1);
+  assert.equal(env.evaluate('libState.entries.length'), 1);
+
+  // A finished, saved run appears without pressing Refresh.
+  runs.push({ runId: 'run-20261227-130000-000-2-bbbbbbbb', title: 'New Claude run', reportStatus: 'available' });
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 2, 'a saved run scans the Library again');
+  assert.equal(env.evaluate('libState.entries.length'), 2, 'the new run is listed at once');
+
+  // A failed run saved as an error is listed too; a run that was not saved scans nothing.
+  reply = { ok: false, error: 'boom', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 3, 'a failed run saved to the Library is shown too');
+  reply = { ok: false, error: 'boom', saved: { ok: false, error: 'disk full' } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 3, 'a run that was not saved does not scan');
+
+  // A save that lands while a scan is going on is followed by one more scan.
+  hold = deferred();
+  const scanning = env.evaluate('refreshLibrary()');
+  assert.equal(lists, 4);
+  reply = { ok: true, report: 'Report text', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  assert.equal(lists, 4, 'no second scan starts while one is going on');
+  const lastHold = hold;
+  hold = null;
+  lastHold.resolve();
+  await scanning;
+  await nextTurn();
+  assert.equal(lists, 5, 'one more scan follows, so the run saved during the scan is listed');
+  await nextTurn();
+  assert.equal(lists, 5, 'and only one');
+  assert.ok(writes.some((d) => d.includes('Saved to the Library.')));
+  assert.ok(!writes.some((d) => d.includes('Press Refresh')), 'no Refresh note while nothing is open in the reader');
+
+  // A Library report open in the reader: every scan replaces main's handles, so a scan behind
+  // Blue's back would leave its Ask refused as stale. No scan; the pane says to press Refresh.
+  await env.evaluate('selectLibraryEntry(libState.entries[0])');
+  const handle = env.evaluate('libState.selectedHandle');
+  assert.ok(handle, 'a Library report is open');
+  assert.equal(env.document.querySelector('#libReportText').textContent, 'Saved report');
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 5, 'no scan while a Library report is open');
+  assert.equal(env.evaluate('libState.selectedHandle'), handle, 'the open report keeps its handle');
+  assert.ok(writes.some((d) => d.includes('Press Refresh in the Library to list it')), 'the pane says to press Refresh');
+
+  // The same holds for a save that lands during a scan and then finds a report open.
+  env.evaluate('libState.rescanAfter = true');
+  await env.evaluate('refreshLibrary({ preserveReader: true })');
+  await nextTurn();
+  assert.equal(lists, 6, 'only the scan asked for; the follow-up scan skips an open Library report');
+});
+
 // runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.
 runAsyncSuite('renderer-state', async () => {
   let passed = 0;

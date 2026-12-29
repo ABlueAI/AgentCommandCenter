@@ -1658,6 +1658,128 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
+  // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
+  process.stdout.write('\nActivity list\n');
+  {
+    const prev = new Map([['a', B.buildTask(pane('a', 'working'), NOW)], ['b', B.buildTask(pane('b', 'working'), NOW)], ['c', B.buildTask(pane('c', 'working'), NOW)]]);
+    const next = [B.buildTask(pane('a', 'working'), NOW + MIN), B.buildTask(pane('b', 'attention', { lines: QUESTION_LINES }), NOW + MIN), B.buildTask(pane('d', 'working'), NOW + MIN)];
+    eq(B.activityChanges(prev, next, NOW + MIN).map((x) => [x.id, x.word, x.at]), [['b', 'Needs you', NOW + MIN], ['d', 'New, Working', NOW + MIN], ['c', 'Closed', NOW + MIN]], 'a changed state, a new pane and a closed one are changes; an unchanged pane is not');
+    const closed = new Map([['c', Object.assign({}, prev.get('c'), { state: 'exited', word: 'Closed' })]]);
+    eq(B.activityChanges(closed, [], NOW), [], 'a pane already closed is not closed again');
+    eq(B.activityChanges(new Map([['s', B.buildTask(pane('s', 'working'), NOW)]]), [B.buildTask(pane('s', 'working', { lastOutputAt: NOW - 25 * MIN }), NOW)], NOW).map((x) => [x.word, x.at]), [['Stalled', NOW - 25 * MIN + B.STALL_SILENCE_MS]], 'a pane that stalls is a change, timed when its silence passed the limit, not when the stage read it');
+    eq(B.activityChanges(null, null, NOW), [], 'nothing read: no changes, no throw');
+    eq(B.activityChanges(new Map(), [B.buildTask(pane('x', 'exited'), NOW)], NOW).map((x) => x.word), ['Exited'], 'a pane first read as exited is "Exited", not "New, Exited"');
+    const wasWorking = new Map([['e', B.buildTask(pane('e', 'working'), NOW)]]);
+    const exited = B.buildTask(pane('e', 'exited'), NOW);
+    eq(B.activityChanges(wasWorking, [exited], NOW).map((x) => x.word), ['Exited'], 'a working pane that exits gives one "Exited" line');
+    eq(B.activityChanges(new Map([['e', exited]]), [], NOW), [], 'and no "Closed" line when it then disappears');
+    eq(B.activityChanges(new Map([['e', exited]]), [B.buildTask(pane('e', 'working'), NOW)], NOW).map((x) => x.word), ['New, Working'], 'a pane that comes back after it closed is new again');
+    const quiet = B.buildTask(pane('q', 'unknown', { staleFrom: 'working', lastOutputAt: NOW }), NOW);
+    eq(B.activityChanges(wasWorking.set('q', B.buildTask(pane('q', 'working'), NOW)), [B.buildTask(pane('e', 'working'), NOW), quiet], NOW), [], 'a quiet working pane aging into a stale "Status unknown" is not a change');
+    eq(B.activityChanges(new Map([['q', quiet]]), [B.buildTask(pane('q', 'working'), NOW)], NOW), [], 'nor is its return to Working');
+    eq(B.activityChanges(new Map([['q', B.buildTask(pane('q', 'working'), NOW)]]), [B.buildTask(pane('q', 'unknown'), NOW)], NOW).map((x) => x.word), ['Status unknown'], 'a status unknown for another reason is still listed');
+
+    let at = new Date(2026, 11, 25, 15, 4).getTime();
+    const pa = (id, status, extra) => pane(id, status, Object.assign({ statusSince: at - MIN, lastOutputAt: at }, extra));
+    const hostA = new Node('div');
+    const sA = B.createBrainStage({ doc, host: hostA, now: () => at, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const activity = () => byId(hostA, 'makoActivity');
+    assert(/^No changes since Mako opened/.test(activity().textContent), 'before any change, the list says so plainly');
+    sA.update([pa('p1', 'working', { title: 'Build S18' }), pa('p2', 'working', { title: 'Fix #935' })]);
+    const hostE = new Node('div');
+    const sE = B.createBrainStage({ doc, host: hostE, now: () => at, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sE.update([]);
+    sE.update([pa('n1', 'working', { title: 'Restored pane' })]);
+    eq(sE.state().activity.map((x) => x.word), ['New, Working'], 'a pane that opens after an empty first read is listed as new');
+    eq(sA.state().activity, [], 'the first read is the baseline: the panes already open are not listed');
+    at += 2 * MIN;
+    sA.update([pa('p1', 'attention', { title: 'Build S18', lines: QUESTION_LINES }), pa('p2', 'working', { title: 'Fix #935' })]);
+    at += MIN;
+    sA.update([pa('p1', 'attention', { title: 'Build S18', lines: QUESTION_LINES }), pa('p3', 'working', { title: 'New lane' })]);
+    const items = activity().all((n) => n.className === 'mk-activity-item').map((n) => n.textContent);
+    const t1 = new Date(2026, 11, 25, 15, 6).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const t2 = new Date(2026, 11, 25, 15, 7).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    eq(items, [`${t2} · Fix #935: Closed`, `${t2} · New lane: New, Working`, `${t1} · Build S18: Needs you`], 'newest first, each with its local time, title and new state');
+    const live = activity().all((n) => n.tagName === 'BUTTON' && n.attrs['data-task'] === 'p1')[0];
+    assert(live, 'a live task\'s line is a button');
+    eq(activity().all((n) => n.tagName === 'BUTTON' && n.attrs['data-task'] === 'p2').length, 0, 'a closed task\'s line is plain text, not a button');
+    live.click();
+    eq(sA.state().focusId, 'p1', 'clicking a live task\'s line opens its In-focus card');
+    byId(hostA, 'makoBrainRight').children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+    // Paused: the view stays frozen, but the changes are still recorded with their own times.
+    byId(hostA, 'makoStagePause').click();
+    at += MIN;
+    sA.update([pa('p1', 'working', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]);
+    eq(activity().all((n) => n.className === 'mk-activity-item').length, 3, 'a paused view shows no new line');
+    sA.find('no such task');
+    eq(activity().all((n) => n.className === 'mk-activity-item').length, 3, 'nor after something else redraws the paused view (Find)');
+    sA.find('');
+    byId(hostA, 'makoStagePause').click();
+    const t3 = new Date(2026, 11, 25, 15, 8).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    eq(activity().all((n) => n.className === 'mk-activity-item')[0].textContent, `${t3} · Build S18: Working`, 'after Resume, the change made while paused is there, with the time it happened');
+    // Real size: a long day keeps the last 200 and shows 8, with the rest one click away.
+    for (let i = 0; i < 210; i++) { at += MIN; sA.update([pa('p1', i % 2 ? 'working' : 'turn ended', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]); }
+    eq([B.ACTIVITY_KEPT, sA.state().activity.length], [200, 200], 'at most 200 changes are kept');
+    const lines = () => activity().all((n) => n.className === 'mk-activity-item').length;
+    eq(lines(), B.ACTIVITY_SHOWN, 'and 8 are shown');
+    eq(byId(hostA, 'makoActivityMore').textContent, 'Show all 200', 'the rest are counted on the button, never silently dropped');
+    byId(hostA, 'makoActivityMore').click();
+    eq([lines(), byId(hostA, 'makoActivityMore').textContent, byId(hostA, 'makoActivityMore').attrs['aria-expanded']], [200, 'Show fewer', 'true'], 'a click lists every kept change');
+    assert(/at most the last 200/.test(byId(hostA, 'makoActivityNote').textContent), 'and says how many are kept');
+    at += MIN;
+    sA.update([pa('p1', 'working', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]);
+    eq(lines(), 200, 'the open list stays open over a redraw');
+    byId(hostA, 'makoActivityMore').click();
+    eq(lines(), B.ACTIVITY_SHOWN, 'and a second click folds it');
+
+    // Worker B's last look on b6998ee: the brain tab was hidden, and every change took the time of
+    // Blue's return, with the ones in between missing. noteActivity records each as it happens.
+    let away = new Date(2026, 11, 25, 14, 0).getTime();
+    const hostB = new Node('div');
+    const sB = B.createBrainStage({ doc, host: hostB, now: () => away, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const pb = (status, extra) => pane('w', status, Object.assign({ title: 'Fix #935', statusSince: away, lastOutputAt: away }, extra));
+    sB.noteActivity([]); // Mako starts on the control room, with no pane
+    away += MIN; const opened = away; sB.noteActivity([pb('working')]);
+    away += 4 * MIN; const asked = away; sB.noteActivity([pb('attention')]);
+    away += 5 * MIN; const answered = away; sB.noteActivity([pb('working')]);
+    eq(sB.state().tasks, [], 'recording a change draws nothing on the stage');
+    away += 50 * MIN; sB.update([pb('working')]);
+    eq(sB.state().activity.map((x) => [x.word, x.at]), [['New, Working', opened], ['Needs you', asked], ['Working', answered]], 'tab hidden, asked and answered, tab shown: each change is there with its own time, once');
+    away += MIN; const closedAt = away; sB.noteActivity([]); away += MIN; sB.update([]); away += MIN; sB.noteActivity([]);
+    eq(sB.state().activity.slice(3).map((x) => [x.word, x.at]), [['Closed', closedAt]], 'a pane closed while the tab is hidden is one "Closed" line at its own time');
+    // A silence stall found late goes in at its own time, not after newer lines.
+    away += MIN; const silentFrom = away; sB.noteActivity([pb('working')]);
+    away += 22 * MIN; sB.noteActivity([pb('working', { lastOutputAt: silentFrom }), pane('v', 'working', { title: 'Newer', lastOutputAt: away })]);
+    away += MIN; sB.noteActivity([pb('working', { lastOutputAt: silentFrom }), pane('v', 'attention', { title: 'Newer', lastOutputAt: away })]);
+    const ats = sB.state().activity.map((x) => x.at);
+    eq(ats, ats.slice().sort((a, b) => a - b), 'the list stays in time order');
+    const tried = B.buildTask(pane('t', 'working', { failedTries: 5, lastOutputAt: NOW - 25 * MIN }), NOW);
+    eq(B.activityChanges(new Map([['t', B.buildTask(pane('t', 'working'), NOW)]]), [tried], NOW).map((x) => [x.word, x.at]), [['Stalled', NOW]], 'a stall from failed tries takes the time it was seen, not the silence rule\'s');
+    eq(B.activityChanges(new Map(), [B.buildTask(pane('s', 'unknown'), NOW)], NOW).map((x) => x.word), ['New'], 'a new pane with no status yet is just "New"');
+    // Review run 3: a pane waiting for its usage reset is not stalled, so the "Stalled" that follows
+    // the reset takes the time of the change, not 20 minutes after its last output.
+    let wait = NOW; const quietSince = NOW; const resetAt = NOW + 120 * MIN;
+    const sW = B.createBrainStage({ doc, host: new Node('div'), now: () => wait, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sW.noteActivity([]);
+    const pw = () => [pane('u', 'working', { title: 'Long job', lastOutputAt: quietSince, usageResetAt: wait < resetAt && wait > NOW ? resetAt : null })];
+    sW.noteActivity(pw());
+    for (const m of [1, 60, 119]) { wait = NOW + m * MIN; sW.noteActivity(pw()); }
+    const before = wait; wait = resetAt + 5000; sW.noteActivity(pw());
+    const last = sW.state().activity.slice(-1)[0];
+    assert(last.word === 'Stalled' && last.at >= before, `a stall after a usage wait is the newest line, at the reset (got ${JSON.stringify([last.word, last.at - NOW])})`);
+    // Yesterday's line says its day.
+    away += 24 * 60 * MIN; sB.update([pb('working')]);
+    const day = new Date(opened).toLocaleDateString([], { weekday: 'short' });
+    byId(hostB, 'makoActivityMore').click();
+    const texts = byId(hostB, 'makoActivity').all((n) => n.className === 'mk-activity-item').map((n) => n.textContent);
+    assert(texts[texts.length - 1].startsWith(`${day} `), `a change from another day names the day (got ${texts[texts.length - 1]})`);
+    assert(!texts[0].startsWith(`${new Date(away).toLocaleDateString([], { weekday: 'short' })} `), 'one from today does not');
+
+    // app.js records at every status change and on the timer, whether or not the tab is on screen.
+    const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    const noteSrc = src.slice(src.indexOf('function brainNoteStatus('), src.indexOf('// Which project and branch the brain tab names'));
+    assert(/brainActivityNote\(\);\s*brainRefreshSoon\(\);/.test(noteSrc), 'app.js records a changed status before it asks for a redraw');
+  }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {
     // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)
