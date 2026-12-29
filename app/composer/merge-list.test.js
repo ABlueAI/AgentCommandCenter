@@ -4,8 +4,9 @@
 // S80 part 3 (docs/COMPOSER-V1.md V14 item 4): the READY TO MERGE list follows AGENTS.md's rules, one
 // fixture per rule, and a failed or partial read is "merge list unavailable (<code>)", never a list.
 
-const { mergeList, compute, HOLD_LABELS } = require('./merge-list.js');
+const { mergeList: listOf, compute, HOLD_LABELS } = require('./merge-list.js');
 const { ReadError, REPO, ERRORS } = require('../commander-read.js');
+const mergeList = (reader) => listOf({ repo: REPO, ...reader });
 
 let passed = 0, failed = 0;
 function assert(cond, label, got) {
@@ -51,7 +52,7 @@ function merges(prs, { main = [], conflicts = [] } = {}) {
     clean: !conflicts.some(([x, y]) => (x === a.number && y === b.number) || (x === b.number && y === a.number)) })));
   return { main_sha: MAIN, with_main: prs.map((p) => ({ number: p.number, head_sha: p.head_sha, clean: !main.includes(p.number) })), pairs };
 }
-const input = (prs, o = {}) => ({ read_at: at(100), main_sha: MAIN, prs, codex_last_word_at: null, blue_elsewhere: [], merges: merges(prs, o), ...(o.over || {}) });
+const input = (prs, o = {}) => ({ repo: REPO, read_at: at(100), main_sha: MAIN, prs, codex_last_word_at: null, blue_elsewhere: [], merges: merges(prs, o), ...(o.over || {}) });
 const run = (...prs) => compute(input(prs));
 
 function isReady(label, p) { const r = run(p); assert(r.ok && r.ready.length === 1 && !r.not_ready.length, label, r); }
@@ -355,6 +356,7 @@ const noList = (r, code) => r.ok === false && r.code === code && r.text === `mer
   bad('a file with no word on its old path', (i) => { delete i.prs[0].files[0].previous; });
   bad('a thread that does not say whether it is resolved', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), replies: [] }]; });
   bad('a thread with no replies given', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), resolved: false }]; });
+  bad('no repository', (i) => { delete i.repo; });
   bad('Blue\'s words elsewhere not read', (i) => { delete i.blue_elsewhere; });
   bad('one of them without its place', (i) => { i.blue_elsewhere = [{ at: at(45), edited_at: null, body: 'x' }]; });
   bad('one of them without its time', (i) => { i.blue_elsewhere = [{ on: 770, at: null, edited_at: null, body: 'x' }]; });
@@ -401,6 +403,19 @@ const answers = (pages) => { const urls = []; const f = async (url) => { urls.pu
   const more = await mergeList({ fetch: list1(), details: async () => input([pr(1), pr(2)]) });
   assert(noList(more, 'bad-response'), 'a PR nobody asked for', more);
   assert(limited.detail === 'GitHub answered 429' && !JSON.stringify(thrown).includes('secret'), 'the detail for Logs', [limited, thrown]);
+  // One list per repository on the rail.
+  for (const repo of [undefined, '', 'x', 'a/b/c', 'a/..', 'ABlueAI/x?y', 'https://github.com/a/b']) assert(noList(await listOf({ repo, fetch: () => { throw new Error('asked'); }, details: async () => input([]) }), 'bad-response'), `a repository with no plain name (${repo}) is not asked about`);
+  {
+    const Other = 'Some.One/My.Repo', asked = [];
+    const there = (p) => row(p, { head: { sha: p.head_sha, repo: { full_name: Other } }, base: { repo: { full_name: Other } } });
+    const of = (repo, over) => listOf({ repo, fetch: (url, ...a) => { asked.push(url); return answers([[there(pr(1))]])(url, ...a); }, details: async () => ({ ...input([pr(1)]), repo: Other, ...over }) });
+    const r = await of(Other);
+    assert(r.ok && r.repo === Other && r.ready.join() === '1' && asked[0].startsWith('https://api.github.com/repos/Some.One/My.Repo/pulls?'), 'another repository has its own list, with its name', [r, asked]);
+    assert((await of('some.one/my.repo')).ok, 'GitHub\'s own capitals in its name are fine');
+    assert(noList(await of(Other, { repo: REPO }), 'bad-response'), 'what was read about another repository gives no list');
+    const says = (words) => compute({ ...input([pr(1)]), repo: Other, blue_elsewhere: [{ on: 9, at: at(45), edited_at: null, body: words }] }).ready.length === 0;
+    assert(says('see github.com/Some.One/My.Repo/pull/1') && says('#1') && !says(`https://github.com/${REPO}/pull/1`) && !says('github.com/SomexOne/My.Repo/pull/1'), 'a long name in his words means that repository only');
+  }
   const empty = await mergeList({ fetch: list1(), details: async () => undefined });
   assert(noList(empty, 'bad-response'), 'a reader that gives nothing', empty);
 

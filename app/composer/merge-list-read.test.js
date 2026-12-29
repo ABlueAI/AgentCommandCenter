@@ -11,7 +11,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createMergeListReader, QUERIES } = require('./merge-list-read.js');
 const { mergeList } = require('./merge-list.js');
-const { API, REPO } = require('../commander-read.js');
+const { REPO } = require('../commander-read.js');
 
 let passed = 0, failed = 0;
 function assert(cond, label, got) {
@@ -101,16 +101,18 @@ const REQUIRED = [{ type: 'deletion' }, { type: 'required_status_checks', parame
 const paged = (nodes, after, size) => { const from = after ? Number(after) : 0; return { pageInfo: { hasNextPage: from + size < nodes.length, endCursor: String(from + size) }, nodes: nodes.slice(from, from + size) }; };
 
 function github(prs, o = {}) {
+  const repo = o.repo || REPO, home = `https://api.github.com/repos/${repo}`;
   const asked = [];
   let mains = 0, lists = 0;
-  const row = (p) => ({ number: p.number, draft: p.draft, head: { sha: p.head, repo: { full_name: REPO } }, base: { repo: { full_name: REPO } } });
+  const row = (p) => ({ number: p.number, draft: p.draft, head: { sha: p.head, repo: { full_name: repo } }, base: { repo: { full_name: repo } } });
   const newest = (all, q) => {
     if (q.get('sort') !== 'updated' || q.get('direction') !== 'desc') throw new Error('not the newest first');
     return (all || []).filter((c) => c.updated_at >= q.get('since')).sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
   };
   const page = (all, q) => all.slice((q.get('page') - 1) * 100, q.get('page') * 100);
   function rest(url) {
-    const u = new URL(url), q = u.searchParams, rel = url.slice(API.length).split('?')[0];
+    const u = new URL(url), q = u.searchParams, rel = url.slice(home.length).split('?')[0];
+    if (!url.startsWith(`${home}/`)) throw new Error('another repository');
     if (rel === '/pulls') { lists++; return page([...prs.map(row), ...(o.later && lists > 1 ? o.later : [])].filter((r) => !(o.gone === r.number && lists > 1)), q); }
     if (rel === '/git/ref/heads/main') { mains++; return { object: { sha: o.mainMoves && mains > 1 ? HEAD[5] : MAIN } }; }
     if (rel === '/rules/branches/main') return page(o.rules || REQUIRED, q);
@@ -128,7 +130,7 @@ function github(prs, o = {}) {
   }
   function graph({ query, variables: v }) {
     if (query === QUERIES.blue) return o.noBlue ? null : { issueComments: paged([...(o.blue || [])].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)), v.after, 50) };
-    if (v.owner !== 'ABlueAI' || v.name !== 'AgentCommandCenter') throw new Error('another repository');
+    if (`${v.owner}/${v.name}` !== repo) throw new Error('another repository');
     if (query === QUERIES.reviewed) return { pullRequests: paged(o.reviewed || [], v.after, 50) };
     const p = prs.find((x) => x.number === v.number);
     const list = (k) => ({ [k]: paged(p[k], v.after, 50) });
@@ -149,7 +151,7 @@ function github(prs, o = {}) {
 const gitHere = async (args) => git(clone, args);
 async function read(prs, o = {}) {
   const hub = github(prs, o);
-  const reader = createMergeListReader({ fetch: hub.fetch, git: o.git || gitHere, now: () => Date.parse(at(100)) });
+  const reader = createMergeListReader({ repo: o.repo || REPO, fetch: hub.fetch, git: o.git || gitHere, now: () => Date.parse(at(100)) });
   const { details } = reader;
   const got = { asked: hub.asked };
   reader.details = async (rows) => { try { return (got.input = await details(rows)); } catch (e) { got.reason = e.reason || e.stack; throw e; } };
@@ -234,6 +236,14 @@ const only = (got, n) => got.input && got.input.prs.find((p) => p.number === n);
     const odd = await blue([his(45, 'x', { issue: null })]);
     assert(!odd.list.ok, 'a comment without its place means no list', odd.list);
     assert(!(await read([])).asked.some((a) => /graphql/.test(a)), 'with no finished PR they are not read');
+  }
+
+  // ---------- another repository ----------
+  {
+    const Other = 'Some.One/My.Repo';
+    const r = await read([pull(1)], { repo: Other, blue: [{ body: 'Hold #1', createdAt: at(45), lastEditedAt: null, updatedAt: at(45), issue: { number: 9 }, repository: { nameWithOwner: REPO } }] });
+    assert(r.list.ok && r.list.repo === Other && r.list.ready.join() === '1', 'everything is asked of that repository only, and Blue\'s words in this one say nothing about it', [r.list, r.reason]);
+    for (const repo of [undefined, 'x', 'a/..', 'a/b/c']) { let threw = false; try { createMergeListReader({ repo, fetch() {}, git() {} }); } catch (e) { threw = e instanceof TypeError; } assert(threw, `no reader for "${repo}"`); }
   }
 
   // ---------- anything not read whole: no list ----------

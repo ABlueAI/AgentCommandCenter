@@ -9,7 +9,7 @@
 //   compute(input)      the rules alone, on what was read
 //
 // Both answer one of:
-//   { ok: true, read_at, main_sha, ready: [number], last_look_no: [number], not_ready: [{ number, why: [text] }],
+//   { ok: true, repo, read_at, main_sha, ready: [number], last_look_no: [number], not_ready: [{ number, why: [text] }],
 //     order, lines, text }
 //   { ok: false, code, text: 'merge list unavailable (<code>)', detail }
 //
@@ -33,12 +33,15 @@
 
 const { isAgentLogin, sameLogin } = require('../../.github/scripts/agent-logins');
 const { isSensitivePath } = require('./dispatch-policy');
-const { getAll, lockExpiries, ReadError, ERRORS, REPO, API } = require('../commander-read');
+const { getAll, lockExpiries, ReadError, ERRORS } = require('../commander-read');
 
 const BLUE = 'ABlueAI';
 const CODEX = 'chatgpt-codex-connector[bot]';
 const DEPENDABOT = 'dependabot[bot]';
 const BASE = 'main';
+// "<owner>/<name>", in letters that need no escaping in an address.
+const isRepo = (v) => typeof v === 'string' && /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v) && !v.split('/').some((x) => x === '.' || x === '..');
+const sameRepo = (a, b) => isRepo(a) && isRepo(b) && a.toLowerCase() === b.toLowerCase();
 const SHA = /^[0-9a-f]{40}$/;
 const GREEN = new Set(['success', 'neutral', 'skipped']);
 const HOLD_LABELS = Object.freeze(['needs-blue', 'hold', 'waits-for-merge', 'builds-ahead']);
@@ -100,6 +103,7 @@ function failure(e) {
  *   reactions             on the PR itself: [{ author, content, at }]
  *
  * input:
+ *   repo                  "<owner>/<name>": the plan wants one list per repository
  *   read_at, main_sha
  *   prs                   every open, non-draft PR from this repository
  *   codex_last_word_at    when Codex last posted a review, findings, a pass or a thumbs-up on any PR in
@@ -114,6 +118,7 @@ function compute(input) {
   try {
     const i = input || {};
     const now = time(i.read_at, 'when it was read');
+    need(isRepo(i.repo), 'which repository');
     need(SHA.test(i.main_sha), 'main');
     const prs = list(i.prs, 'the PRs').map(checked).sort((a, b) => a.number - b.number);
     need(new Set(prs.map((p) => p.number)).size === prs.length, 'a PR is listed twice');
@@ -127,7 +132,7 @@ function compute(input) {
     const passing = [];
     const notReady = [];
     for (const p of prs) {
-      const why = reasons(p, { now, codexSpoke, open, elsewhere: i.blue_elsewhere });
+      const why = reasons(p, { now, codexSpoke, open, elsewhere: i.blue_elsewhere, repo: i.repo });
       if (!m.withMain.get(p.number)) why.push('it conflicts with main, which must be merged in first');
       if (why.length) notReady.push({ number: p.number, why });
       else passing.push(p);
@@ -145,7 +150,7 @@ function compute(input) {
     const lines = [...ready.map((p) => `READY TO MERGE: #${p.number}${lookNo.includes(p.number) ? ' (a last look says NO)' : ''}`),
       ...notReady.map((p) => `NOT READY: #${p.number}: ${p.why.join('; ')}`)];
     const orderLine = [`Merge order: ${order.text}`, ...order.notes, ...needsMain].join('; ');
-    return { ok: true, read_at: i.read_at, main_sha: i.main_sha, ready: ready.map((p) => p.number), last_look_no: lookNo, not_ready: notReady,
+    return { ok: true, repo: i.repo, read_at: i.read_at, main_sha: i.main_sha, ready: ready.map((p) => p.number), last_look_no: lookNo, not_ready: notReady,
       order: { chains: order.chains, any: order.any, line: orderLine }, lines,
       text: [ready.length ? null : 'Nothing is ready to merge.', ...lines, orderLine].filter(Boolean).join('\n') };
   } catch (e) {
@@ -154,21 +159,24 @@ function compute(input) {
 }
 
 /**
- * mergeList({ fetch, details }) -> the list
+ * mergeList({ repo, fetch, details }) -> the list of that repository
  *   fetch            a fetch the caller made (it adds the agent token); used for the list of open PRs only
  *   details(pulls)   gets GitHub's own rows of the open, non-draft PRs from this repository, and resolves the
  *                    `input` compute() takes; it throws commander-read.js's ReadError when a read fails
  */
 async function mergeList(reader) {
   try {
-    const open = await getAll(reader.fetch, `${API}/pulls?state=open`);
+    const { repo } = reader;
+    need(isRepo(repo), 'which repository');
+    const open = await getAll(reader.fetch, `https://api.github.com/repos/${repo}/pulls?state=open`);
     need(open.every((p) => p && isNum(p.number) && typeof p.draft === 'boolean' && p.head && SHA.test(p.head.sha)
       && (p.head.repo === null || (p.head.repo && isStr(p.head.repo.full_name)))
       // A renamed repository would otherwise make every PR look like a fork's, and the list look empty.
-      && p.base && p.base.repo && p.base.repo.full_name === REPO), 'the list of PRs');
+      && p.base && p.base.repo && sameRepo(p.base.repo.full_name, repo)), 'the list of PRs');
     // A fork whose repository was deleted has no head.repo, and is no PR from this repository.
-    const mine = open.filter((p) => !p.draft && p.head.repo && p.head.repo.full_name === REPO);
+    const mine = open.filter((p) => !p.draft && p.head.repo && sameRepo(p.head.repo.full_name, repo));
     const input = await reader.details(mine);
+    need(input && sameRepo(input.repo, repo), 'the PRs of another repository were read');
     // What was read must be about exactly these PRs, on the heads the list named.
     const got = new Map(list(input && input.prs, 'the PRs').map((p) => [p && p.number, p && p.head_sha]));
     need(got.size === mine.length && mine.every((p) => got.get(p.number) === p.head.sha), 'the PRs changed while they were read');
@@ -264,7 +272,7 @@ function reasons(p, ctx) {
   else no(sensitive ? verdictProblem(p, newestBy(p, SECURITY), 'conflict', 'the final security check') : openIn(p, SECURITY, 'the final security check'));
   // A Dependabot PR has no builder and no TLDR; its reviews and Codex's pass decide.
   if (!dependabot) no(tldrProblem(p, ctx.open));
-  no(blueProblem(p, ctx.elsewhere));
+  no(blueProblem(p, ctx));
   return why;
 }
 
@@ -468,7 +476,10 @@ function tldrProblem(p, open) {
 }
 
 // Whether a text names this PR of this repository: "#12", its long form, its address, or "PR 12".
-const names = (text, n) => new RegExp(`(?:(?<![\\w/#-])(?:${REPO})?#|github\\.com/${REPO}/(?:pull|issues)/|\\bPRs?\\s+)${n}(?!\\w)`, 'i').test(text);
+function names(text, n, repo) {
+  const long = repo.replace(/\./g, '\\.');
+  return new RegExp(`(?:(?<![\\w/#-])(?:${long})?#|github\\.com/${long}/(?:pull|issues)/|\\bPRs?\\s+)${n}(?!\\w)`, 'i').test(text);
+}
 
 // A worker's last look at this change that says NO. Another worker's YES doesn't undo it: the two disagree, and
 // Blue should know. A new change does, and so does its own author's correction.
@@ -477,7 +488,7 @@ function lastLookNo(p) {
   return p.comments.some((c) => { const m = isAgentLogin(c.author) && LOOK_NO.exec(opening(c.body)); return m && heads.includes(m[1].toLowerCase()); });
 }
 
-function blueProblem(p, elsewhere) {
+function blueProblem(p, { elsewhere, repo }) {
   const blues = p.comments.filter((c) => sameLogin(c.author, BLUE));
   // "Only a comment by ABlueAI that no one else has edited counts as his answer."
   const answered = max(blues.filter(untouched).map((c) => time(c.at, 'a comment\'s time')));
@@ -498,7 +509,7 @@ function blueProblem(p, elsewhere) {
   const inThread = (t, who) => [t, ...t.replies].filter((x) => who(x.author)).map((x) => Date.parse(x.at));
   if (unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))) return 'Blue wrote on it after its latest change, and no agent has answered him';
   // The same for "Hold #12" written on another PR: an agent answers it on this one.
-  const other = elsewhere.find((c) => c.on !== p.number && names(c.body, p.number) && unanswered([touched(c)], comments));
+  const other = elsewhere.find((c) => c.on !== p.number && names(c.body, p.number, repo) && unanswered([touched(c)], comments));
   return other ? `Blue named it in a comment on #${other.on} after its latest change, and no agent has answered him on it` : null;
 }
 
@@ -549,4 +560,4 @@ function mergeOrder(counted, passing, m) {
   return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }
 
-module.exports = { mergeList, compute, codexSays, HOLD_LABELS };
+module.exports = { mergeList, compute, codexSays, isRepo, sameRepo, HOLD_LABELS };

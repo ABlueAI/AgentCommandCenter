@@ -3,7 +3,8 @@
 // S80 part 3 (docs/COMPOSER-V1.md V14 item 4): reads from GitHub what the READY TO MERGE list is worked
 // out from. Nothing calls this yet. It only reads, and it judges nothing: the rules are merge-list.js's.
 //
-//   const reader = createMergeListReader({ fetch, git, now? })
+//   const reader = createMergeListReader({ repo, fetch, git, now? })
+//     repo                 "<owner>/<name>"; one reader, and one list, per repository
 //     fetch(url, options)  a fetch that adds the agent token, with a time limit of its own. It is asked for
 //                          api.github.com only; the one POST is GitHub's GraphQL address with the fixed
 //                          queries below, none of them a mutation
@@ -21,13 +22,12 @@
 // other's folders, can't conflict; git isn't asked about those, because every pair of 70 PRs is 2,415 merges.
 
 const { isSensitivePath } = require('./dispatch-policy');
-const { codexSays } = require('./merge-list');
+const { codexSays, isRepo, sameRepo } = require('./merge-list');
 const { sameLogin } = require('../../.github/scripts/agent-logins');
-const { getJson, getAll, ReadError, REPO, API, rateLimitReset } = require('../commander-read');
+const { getJson, getAll, ReadError, rateLimitReset } = require('../commander-read');
 
 const CODEX = 'chatgpt-codex-connector[bot]';
 const GRAPHQL = 'https://api.github.com/graphql';
-const [OWNER, NAME] = REPO.split('/');
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_PAGES = 20;
 const MAX_MERGES = 20; // merges of `main` looked through, back from a head; an older head just doesn't count
@@ -114,6 +114,10 @@ async function pool(items, size, work) {
 function createMergeListReader(deps) {
   const d = deps || {};
   for (const n of ['fetch', 'git']) if (typeof d[n] !== 'function') throw new TypeError(`the merge list's reader needs ${n}`);
+  if (!isRepo(d.repo)) throw new TypeError('the merge list\'s reader needs a repository, as "<owner>/<name>"');
+  const { repo } = d;
+  const [owner, name] = repo.split('/');
+  const API = `https://api.github.com/repos/${repo}`;
   const clock = d.now || Date.now;
 
   // One answer that is no list, through commander-read.js's own reading of GitHub's errors and limits.
@@ -128,7 +132,7 @@ function createMergeListReader(deps) {
     return { data, headers };
   }
   async function graphql(query, variables, root = 'repository') {
-    const { data, headers } = await ask(GRAPHQL, { query, variables: { owner: OWNER, name: NAME, ...variables } });
+    const { data, headers } = await ask(GRAPHQL, { query, variables: { owner, name, ...variables } });
     const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
     // GraphQL names a limit with a 200. Its words for it aren't certain, so its type and its message both count.
     if (errors.some((e) => [e.type, e.message].some((w) => /rate[ _-]?limit|abuse/i.test(String(w))))) throw new ReadError('rate-limited', 200, rateLimitReset({ headers }, clock()));
@@ -338,7 +342,7 @@ function createMergeListReader(deps) {
       for (const c of nodesOf(page)) {
         need(isStr(c.updatedAt) && isStr(c.createdAt) && c.lastEditedAt !== undefined && c.repository && isStr(c.repository.nameWithOwner), SHAPE);
         if (Date.parse(c.updatedAt) < from) return all;
-        if (c.repository.nameWithOwner !== REPO) continue;
+        if (!sameRepo(c.repository.nameWithOwner, repo)) continue;
         need(typeof c.body === 'string' && c.issue && Number.isInteger(c.issue.number), SHAPE);
         all.push({ on: c.issue.number, at: c.createdAt, edited_at: c.lastEditedAt, body: c.body });
       }
@@ -350,6 +354,7 @@ function createMergeListReader(deps) {
   }
 
   return {
+    repo,
     fetch: d.fetch,
     async details(rows) {
       const read_at = new Date(clock()).toISOString();
@@ -365,7 +370,7 @@ function createMergeListReader(deps) {
       need(await mainNow() === main_sha, '`main` moved while it was read');
       const now = new Map((await getAll(d.fetch, `${API}/pulls?state=open`)).map((p) => [p && p.number, p]));
       for (const r of rows) { const p = now.get(r.number); need(p && p.draft === false && p.head && p.head.sha === r.head.sha, `#${r.number} changed while it was read`); }
-      return { read_at, main_sha, prs, codex_last_word_at, blue_elsewhere, merges };
+      return { repo, read_at, main_sha, prs, codex_last_word_at, blue_elsewhere, merges };
     },
   };
 }
