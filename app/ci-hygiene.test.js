@@ -119,7 +119,9 @@ assert(/^  pester:\r?\n    name: [^\r\n]+\r?\n    runs-on: [^\r\n]+\r?\n    time
   'the PowerShell job keeps its 30-minute limit');
 
 // Each download CI executes is pinned to an exact source and checked against a SHA-256 before use
-// (docs/decisions/OSS-ci-tools.md), so a later edit can't drop the check and stay green.
+// (docs/decisions/OSS-ci-tools.md), so a later edit can't drop the check and stay green. The one exception
+// is Playwright's Chromium in the page-reader job: Playwright picks and downloads the build its
+// lockfile-pinned version names, with no hash to check (the same record says why that is accepted).
 process.stdout.write('\nCI downloads are pinned and hash-checked\n');
 function downloadStep(job, name) {
   const m = job.match(new RegExp(`^      - name: ${name}\\r?\\n[\\s\\S]*?(?=^      - |(?![\\s\\S]))`, 'm'));
