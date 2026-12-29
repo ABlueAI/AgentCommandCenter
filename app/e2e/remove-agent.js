@@ -30,6 +30,9 @@
 //   12. oldlock   locked: refused, folder kept;
 //   13. oldenv    holds a .env Git ignores: refused, naming .env, the file kept;
 //   14. oldout    holds an ignored out/ with a report in it: refused, naming out/, the file kept.
+// Last, asideagt (#817, item 1): Mako closed in the moment its folder was renamed aside for the "does a
+// program hold it" check, so Mako starts with the folder missing. Its Remove names the folder back and
+// removes it, with no alert that sends Blue to "git worktree prune". Needs Windows (only there it is renamed).
 // "Git no longer lists it" compares the path text Git prints, so it fails if the folder is still
 // listed after it is gone. Every check fails the run visibly. Case 2 needs Windows (a pane starts Windows PowerShell); off
 // Windows it says "skipped" and CI (Windows) runs it. CI runs this file in the e2e job.
@@ -38,6 +41,8 @@ const fs = require('fs');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 const agentStorage = require('../agent-storage.js');
+const { ASIDE_SUFFIX } = require('../agent-remove-aside.js');
+const ASIDE_ID = 'asideagt';
 
 const STEP_MS = 30000;
 // `old`: an agent made before S73, in the sibling folder alpha-<id> (its id is its task name).
@@ -114,6 +119,12 @@ const SCENARIO = {
       folders[c.id] = dir;
       records.push({ id: c.id, repo, worktree: dir, branch: target.branch, name: null, taskText: null, provider: null, createdAt: new Date().toISOString(), automatic: false });
     }
+    // The last agent, left as a Mako that closed between the two renames leaves it.
+    const asideDir = agentStorage.worktreePathFor(rootRes.root, repo, ASIDE_ID).dir;
+    git(['worktree', 'add', '-q', '-b', `agent/${ASIDE_ID}`, asideDir, 'origin/main'], repo);
+    const asideReal = real(asideDir);
+    records.push({ id: ASIDE_ID, repo, worktree: asideReal, branch: `agent/${ASIDE_ID}`, name: null, taskText: null, provider: null, createdAt: new Date().toISOString(), automatic: false });
+    fs.renameSync(asideReal, asideReal + ASIDE_SUFFIX);
     // Case 1, a merged agent: its own commit, merged into the default branch (as its PR's merge
     // would put it there), and app/node_modules a junction to the dummy packages folder.
     fs.writeFileSync(path.join(folders.cleanagt, 'work.txt'), 'merged work\n');
@@ -160,13 +171,14 @@ const SCENARIO = {
     ctx.check(`the Agents view shows all ${CASES.length} agents with a working Remove`, cardsUp,
       JSON.stringify(await m.page.$$eval('#agentGrid .card .meta', (ns) => ns.map((n) => n.textContent))));
     if (!cardsUp) { await m.close(); return; }
-    const clickIn = (id, act) => m.page.evaluate(({ name: want, act: a }) => {
+    const clickCard = (name, act) => m.page.evaluate(({ name: want, act: a }) => {
       const card = [...document.querySelectorAll('#agentGrid .card')].find((c) => {
         const text = (c.querySelector('.meta') || {}).textContent || '';
         return text.endsWith(want) && /[\\/]$/.test(text.slice(0, -want.length));
       });
       card.querySelector(`[data-act="${a}"]`).click();
-    }, { name: path.basename(folders[id]), act });
+    }, { name, act });
+    const clickIn = (id, act) => clickCard(path.basename(folders[id]), act);
 
     // Cases 2 and 11's panes: a Claude pane (the stub) in the agent's folder.
     const paneOpen = {};
@@ -214,6 +226,18 @@ const SCENARIO = {
           !!said && c.says.test(said) && !gone && stillListed, results[results.length - 1]);
       }
     }
+    if (ctx.isWindows) {
+      const before = m.dialogs.length;
+      await clickCard(ASIDE_ID, 'rm');
+      const left = () => [asideReal, asideReal + ASIDE_SUFFIX].filter((d) => fs.existsSync(d));
+      const end = Date.now() + STEP_MS;
+      while (m.dialogs.length === before && (left().length || listed(asideReal)) && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, 500));   // a late alert, and main clearing its note
+      const said = m.dialogs.length > before ? m.takeDialog().message : null;
+      results.push(`${ASIDE_ID}: ${left().length ? `still there: ${left().map((d) => path.basename(d)).join(', ')}` : 'folder gone'}${said ? `, Mako said "${said.replace(/\s+/g, ' ').slice(0, 220)}"` : ', no alert'}`);
+      ctx.check('an agent whose folder Mako had left under its other name is named back and removed in one click', !said && !left().length && !listed(asideReal), results[results.length - 1]);
+    } else process.stdout.write(`    - ${ASIDE_ID}: skipped off Windows (only there Remove renames the folder); CI runs it on Windows\n`);
+
     const survivors = DUMMY_FILES.filter((f) => fs.existsSync(path.join(dummy, f)) && fs.readFileSync(path.join(dummy, f), 'utf8') === f);
     ctx.check('1 and 10: every file in the dummy packages folder the junctions pointed at survives', survivors.length === DUMMY_FILES.length,
       `${survivors.length} of ${DUMMY_FILES.length}`);

@@ -28,6 +28,12 @@ const src = fs.readFileSync(path.join(__dirname, 'e2e', 'remove-agent.js'), 'utf
 assert(/symlinkSync\(dummy, path\.join\(folders\.cleanagt, 'app', 'node_modules'\), 'junction'\)/.test(src), 'case 1 plants an app/node_modules junction to a dummy folder');
 assert(/git\(\['merge', '-q', '--no-ff'[^\n]*'agent\/cleanagt'\]/.test(src) && /git\(\['commit', '-q', '-m', 'cleanagt work'\]/.test(src), 'case 1 is a merged agent: a commit of its own, merged into the default branch');
 assert(/sameText\(l\.slice\(9\), dir\)/.test(src) && !/real\(l\.slice\(9\)\)/.test(src), '"Git no longer lists it" compares the path text, never a realpath that throws once the folder is gone');
+{
+  const left = src.indexOf('fs.renameSync(asideReal, asideReal + ASIDE_SUFFIX);');
+  const click = src.indexOf("await clickCard(ASIDE_ID, 'rm');");
+  assert(left > 0 && left < src.indexOf('ctx.launch(') && /if \(ctx\.isWindows\) \{\r?\n      const before = m\.dialogs\.length;\r?\n      await clickCard\(ASIDE_ID, 'rm'\);/.test(src) && click > left,
+    'the last agent is left under its other name before Mako starts, and its Remove is pressed on Windows');
+}
 assert(/folders\.outagent, 'out', '\.env'/.test(src) && /\\nout\/\\n'/.test(src), 'case 6 holds an .env in an ignored out/ folder');
 // Main's side of PR #764 items c and d, which only the Windows e2e run presses for real.
 // CRLF on a Windows checkout: compared with plain newlines.

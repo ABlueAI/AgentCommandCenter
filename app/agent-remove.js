@@ -19,7 +19,8 @@
 //   6. no Mako pane is open in the folder (main says so), no link sits at a path Git tracks (on
 //      Windows), and on Windows no other program holds the folder: it is renamed and named back,
 //      which Windows refuses while a program has it or a file in it open (tried again for about two
-//      seconds, so a Git call Mako itself started a moment before has time to end).
+//      seconds, so a Git call Mako itself started a moment before has time to end). If it can't be
+//      named back, or Mako closes in between, the next Remove names it back first (agent-remove-aside.js).
 //
 // Then the link walk and the status check run once more (a file saved during the first walk over
 // node_modules is caught), main notes the remove as in progress (in its own store, never in a file
@@ -44,6 +45,7 @@
 // worktree's config names emptied, so no program an agent named runs as Mako's main process. Dependencies are injected so every rule is tested in plain node (agent-remove.test.js).
 
 const nodePath = require('path');
+const { ASIDE_SUFFIX, nameBack, takeBackAside } = require('./agent-remove-aside');
 // Electron's patched fs opens .asar files as folders and holds them open (see above); original-fs
 // is the plain one. Off Electron (plain node, the tests) there is only `fs`.
 const nodeFs = (process.versions && process.versions.electron) ? require('original-fs') : require('fs');
@@ -146,7 +148,7 @@ async function checkNotHeld(dir, {
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
   if (platform !== 'win32') return;
-  const aside = `${dir}.mako-remove-check`;
+  const aside = dir + ASIDE_SUFFIX;
   let present = true;
   try { fsImpl.lstatSync(aside); } catch (e) { if (e && e.code === 'ENOENT') present = false; else refuse(`Not removed: ${aside} could not be read (${(e && e.code) || 'error'}).`); }
   if (present) refuse(`Not removed: ${aside} is in the way of Mako's check that no program holds the folder. Remove or rename it, then remove the agent again.`);
@@ -165,10 +167,13 @@ async function checkNotHeld(dir, {
     }
     refuse(`Not removed: Mako could not check that no program holds ${dir} (${code}).`);
   }
-  try { fsImpl.renameSync(aside, dir); }
-  catch (e) {
-    refuse(`Not removed: Mako renamed the folder to ${aside} to check that no program holds it, and could not name it back (${(e && e.code) || 'error'}). Rename it back to ${dir} by hand.`);
-  }
+  const notBack = await nameBack(dir, { fsImpl, retryMs, stepMs, sleep });
+  if (notBack !== null) refuse(notBack);
+}
+
+/** A folder an earlier Remove left under its other name is named back first (#817, item 1). */
+async function nameBackFirst(dir, options) {
+  try { await takeBackAside(dir, options); } catch (e) { refuse(e.message); }
 }
 
 /** Git's locked worktrees, as real-path keys (`git worktree list --porcelain -z`). */
@@ -425,6 +430,8 @@ async function run({
   // can't see one.)
   const recorded = pathImpl.resolve(record.worktree);
   if (!isStrictlyInside(realRoot, recorded, pathImpl)) refuse(`Not removed: ${recorded} is not inside Mako's worktrees folder ${realRoot}.`);
+  // First, a folder an earlier Remove left aside, under real folders only.
+  await nameBackFirst(recorded, { fsImpl, platform, ...heldOptions, before: () => checkNoLinkBetween(realRoot, pathImpl.dirname(recorded), { fsImpl, pathImpl }) });
   // A remove of this folder that never ended (Mako closed, the PC restarted), from main's own store:
   // nothing an agent writes can make Remove skip a check or call a folder half deleted.
   if (!inProgress || typeof inProgress.has !== 'function' || typeof inProgress.mark !== 'function' || typeof inProgress.clear !== 'function') {
@@ -644,6 +651,7 @@ async function checkOld({
   if (typeof task !== 'string' || !task || /[\\/]/.test(task) || task.startsWith('.')) refuse('Not removed: the agent\'s task name is not one Mako removes.');
   // Built the way remove-agent.ps1 builds it: beside the repository, named <repo>-<task>.
   const worktree = pathImpl.join(pathImpl.dirname(repoDir), `${pathImpl.basename(repoDir)}-${task}`);
+  await nameBackFirst(worktree, { fsImpl, platform, ...heldOptions });
   let st;
   try { st = fsImpl.lstatSync(worktree); }
   catch (e) {
