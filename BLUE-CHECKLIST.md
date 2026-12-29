@@ -1244,7 +1244,7 @@ you upgrade (step 8).
   - In a PowerShell window in that worktree, run `claude --resume <the record's sessionId>`: the
     conversation from that pane opens. Exit it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date.
-  - *Covered in CI by S74 (PR #423): `claude-panes-stub` opens and closes Claude panes with a stub `claude` and checks that `session-memory.json` records each one open and then closed, in its worktree. Not covered: `claude --resume` on a real transcript (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+  - *Covered in CI by S74 (PR #423): `claude-panes-stub` opens and closes Claude panes with a stub `claude` and checks that `session-memory.json` records each one open and then closed, in its worktree. `claude --resume` on a real transcript: `app/e2e/real-claude-resume.js` (S74) checks it on GitHub's Windows machine, with a real Claude Code that is not signed in and a made-up service. Not covered: a signed-in one. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - [x] **43. S15: research capture, your verdict and a page-reader check.** About **15 minutes**.
   *Done 2026-11-03 on Blue's word: his verdict comment on PR #130 (posted as `ABlueAI`, unedited)
@@ -1326,7 +1326,7 @@ you upgrade (step 8).
     more. Click **Not now**: the offer goes away and doesn't come back on the next start.
   - *Done when:* you tell an agent what you saw (or what differed), in particular whether the
     resumed builder kept its role. It ticks this with the date, and the status PR marks S09 done.
-  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` checks that Not now holds after a restart, and `claude-panes-stub` (a stub `claude` that records its arguments) checks that two panes open when Mako closes are offered, that Resume reopens one with `claude --resume <its ID>` in the same folder and that Start fresh opens the other with a new session ID. Not covered: the real conversation coming back (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` checks that Not now holds after a restart, and `claude-panes-stub` (a stub `claude` that records its arguments) checks that two panes open when Mako closes are offered, that Resume reopens one with `claude --resume <its ID>` in the same folder and that Start fresh opens the other with a new session ID. The real conversation coming back: `app/e2e/real-claude-resume.js` (S74) checks it on GitHub's Windows machine, with a real Claude Code that is not signed in and a made-up service. Not covered: a signed-in one. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **45. ~~S21 on your PC: the B2 shark icon on the taskbar.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge
   the S21 PR (B2 shark, the PR that replaces #127).
