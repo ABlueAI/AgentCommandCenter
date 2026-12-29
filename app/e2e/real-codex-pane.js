@@ -6,17 +6,21 @@
 // Codex CLI in a pane of the real Mako, in one run of the app:
 //   1. this Codex reads Mako's apps-off option as "apps off" (its own `features list`; that the pane's
 //      line holds the option is pinned in app/fence-launch-flags.test.js);
-//   2. the planted break: the same Codex in a + Shell pane, with a folder of its own and no service in it, stops at its
-//      sign-in screen, and must not be taken for ready;
+//   2. in a + Shell pane, Codex started with that option alone, as Mako did before this check, stops at
+//      a question about its shared background server. This is the planted break: were the question
+//      gone, the fix below would no longer be needed, and the run fails to say so. It also leaves the
+//      server running, as Blue's own Codex would;
 //   3. Agents > Codex on an agent's card: the pane asks nothing and waits for a prompt;
-//   4. one prompt reaches the service once, from the agent's own folder, and its answer shows.
-// Last, on GitHub's machine, it prints whether Codex's shared background server can be started there. On Linux,
-// Codex 0.172.0 starts it by itself with apps on, and a pane with apps off then stops at QUESTION; on
-// Windows it started none (2026-12-29). docs/decisions/OSS-ci-codex-cli.md has the rest.
+//   4. one prompt reaches the service once, from the agent's own folder, and its answer shows;
+//   5. the background server was left running: opening the pane didn't restart or stop it.
 //
 // The service is a stand-in on this machine (startService below): Codex is given its address and a
 // made-up login, so nothing is signed in, paid for or sent to OpenAI. It listens on 127.0.0.1 only,
 // on a free port, answers only requests that carry this run's made-up login, and ends with it.
+//
+// The background server refuses to start for an administrator, and GitHub's Windows machine works as one,
+// so CI starts this whole run without those rights (.github/workflows/real-codex-pane.yml), as Mako runs
+// on Blue's PC. Run as an administrator, step 2 fails, and says so.
 //
 // On Windows the pane starts exactly as Blue's does. Elsewhere PowerShell 7 (`pwsh`, on PATH) stands in
 // for powershell.exe, and the run then FAILS, saying why. Not covered: a signed-in Codex and its apps, a
@@ -112,21 +116,15 @@ function codexEnv(base, service, binDir, codexHome) {
   return Object.assign(env, { PATH: [binDir, pathNow ? pathNow[1] : ''].filter(Boolean).join(path.delimiter), [LOGIN_KEY]: service.login, CODEX_HOME: codexHome });
 }
 
-/** The settings every Codex of this run gets: no update check, no usage reports. Pure. */
-function quietConfig(windows) {
-  return { top: ['check_for_update_on_startup = false'], tables: ['[analytics]', 'enabled = false', ...(windows ? [] : ['[features]', 'daemon_auto_start = false'])] };
-}
-
 /** Codex's config: the stand-in as its service, and its first-run questions already answered. Pure. */
-function codexConfig(url, folders, windows) {
+function codexConfig(url, folders) {
   const names = [...new Set(folders.flatMap((f) => [f, f.toLowerCase()]))];
   if (names.some((f) => /['\r\n]/.test(f))) throw new Error('a folder name does not fit a TOML literal');
-  const quiet = quietConfig(windows);
   return [
-    'model = "gpt-5.5"', 'model_provider = "standin"', ...quiet.top,
+    'model = "gpt-5.5"', 'model_provider = "standin"', 'check_for_update_on_startup = false',
     '[notice.model_migrations]', '"gpt-5.5" = "gpt-6-sol"',
     '[model_providers.standin]', 'name = "standin"', `base_url = "${url}"`, `env_key = "${LOGIN_KEY}"`, 'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0',
-    ...quiet.tables, '[windows]', 'sandbox = "unelevated"',
+    '[analytics]', 'enabled = false', '[windows]', 'sandbox = "unelevated"',
     ...names.flatMap((f) => [`[projects.'${f}']`, 'trust_level = "trusted"']), '',
   ].join('\n');
 }
@@ -142,8 +140,9 @@ function appsFeature(text) {
  */
 function stopServer(ctx, codex, codexHome) {
   const dir = path.join(codexHome, 'app-server-daemon');
+  if (!fs.existsSync(dir)) return; // none was started
   const step = (label, fn) => { try { fn(); } catch (e) { ctx.check(label, false, oneLine(e)); } };
-  if (fs.existsSync(path.join(dir, 'daemon.pid'))) step('the background server this run started was stopped', () => codex(['app-server', 'daemon', 'stop']));
+  step('the background server this run started was stopped', () => codex(['app-server', 'daemon', 'stop']));
   step('and so was its updater', () => {
     const file = path.join(dir, 'daemon-updater.pid');
     if (!fs.existsSync(file)) return;
@@ -201,14 +200,14 @@ async function drive(ctx, service, codex, codexHome) {
   const main = ctx.repo('alpha');
   ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' });
   const work = ctx.agentWorktree(main, 'real-task');
-  fs.writeFileSync(path.join(codexHome, 'config.toml'), codexConfig(service.url, [main, work].flatMap((f) => [f, fs.realpathSync.native(f)]), ctx.isWindows));
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), codexConfig(service.url, [main, work].flatMap((f) => [f, fs.realpathSync.native(f)])));
 
   // ---- 1. what this Codex makes of Mako's option ----
   const pinned = ctx.readJson(path.join(INSTALL, 'package.json')).dependencies['@openai/codex'];
   const version = codex(['--version']).trim();
   ctx.check(`1: this is the pinned Codex, ${pinned}`, version === `codex-cli ${pinned}`, version);
   const plain = appsFeature(codex(['features', 'list']));
-  const off = appsFeature(codex([...CODEX_APPS_OFF_ARGS, 'features', 'list']));
+  const off = appsFeature(codex([...CODEX_APPS_OFF_ARGS, '--no-daemon', 'features', 'list']));
   ctx.check('1: its apps are on by default, and Mako\'s option turns them off', plain === true && off === false, `default ${plain}, with the option ${off}`);
 
   const m = await ctx.launch();
@@ -223,23 +222,22 @@ async function drive(ctx, service, codex, codexHome) {
   const shows = (text, ms) => m.waitFor((t) => { const r = [...document.querySelectorAll('.term-pane .xterm-rows')].pop(); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`, ms || STEP_MS).then(() => true, () => false);
   const type = async (text) => { await m.page.locator('.term-pane .xterm-screen').last().click(); await m.page.keyboard.type(text); await sleep(700); await m.page.keyboard.press('Enter'); };
 
-  // ---- 2. the planted break ----
-  const empty = path.join(ctx.paths.root, 'empty-codex');
-  fs.mkdirSync(empty);
-  const quiet = quietConfig(ctx.isWindows); // and no service, so it asks for a sign-in
-  fs.writeFileSync(path.join(empty, 'config.toml'), [...quiet.top, ...quiet.tables, ''].join('\n'));
+  // ---- 2. the planted break, and a server left running ----
   await m.page.click('.tab[data-tab="terminals"]');
   await m.page.click('#newTermShell');
   ctx.check('2: a + Shell pane opened', await shows('PS '), await screen());
-  await type(`cd '${work}'; $env:CODEX_HOME = '${empty}'; codex ${CODEX_APPS_OFF_ARGS[0]} '${CODEX_APPS_OFF_ARGS[1]}'`);
-  const signIn = await shows('Sign in with ChatGPT');
-  ctx.check('2: with no service named, the same Codex stops at its sign-in screen, and that is not taken for ready', signIn && !ready(await screen()), await screen());
+  await type(`cd '${work}'; codex ${CODEX_APPS_OFF_ARGS[0]} '${CODEX_APPS_OFF_ARGS[1]}'`);
+  ctx.check('2: with the apps-off option alone, Codex stops at its question about the background server', await shows(QUESTION), await screen());
+  const pidFile = path.join(codexHome, 'app-server-daemon', 'daemon.pid');
+  const pid = () => { try { return fs.readFileSync(pidFile, 'utf8'); } catch (e) { return `unreadable: ${oneLine(e)}`; } };
+  const serverBefore = pid();
 
   // ---- 3 and 4. Mako's own Codex pane ----
   await m.page.click('.tab[data-tab="agents"]');
   await m.page.click('#agentGrid [data-act="codex"]');
-  const up = await shows(READY);
-  await sleep(4000); // a question can come a moment after the first drawing of the input box
+  // The shell's pane, with the question on it, goes behind the new one.
+  const up = await m.waitFor(([box, q]) => { const r = [...document.querySelectorAll('.term-pane .xterm-rows')].pop(); const t = r ? r.textContent.replace(/\s+/g, ' ') : ''; return t.includes(box) && !t.includes(q); }, [READY, QUESTION], 'Codex\'s input box in a new pane', STEP_MS).then(() => true, () => false);
+  await sleep(4000); // the question comes a moment after the first drawing of the input box
   const now = await screen();
   if (!ctx.check('3: Codex waits for a prompt there and asks nothing', up && ready(now), now)) return; // never type a prompt into a question
   await type(TURN.prompt);
@@ -247,13 +245,8 @@ async function drive(ctx, service, codex, codexHome) {
   ctx.check('4: it reached the service once, from the agent\'s own folder', service.turns.length === 1 && same(service.turns[0] || '', work), JSON.stringify(service.turns));
   ctx.check('4: and the stand-in refused nothing', service.problems.length === 0, service.problems.join(' | '));
 
-  // Information, not a check, and only on GitHub's throwaway machine: starting the server starts Codex's updater too.
-  if (process.env.GITHUB_ACTIONS === 'true') {
-    let server;
-    try { server = `can be started: ${oneLine(codex(['app-server', 'daemon', 'start']))}`; } catch (e) { server = `could not be started: ${oneLine(String((e && e.stderr) || (e && e.message)).trim().split(/\r?\n/).pop())}`; }
-    process.stdout.write(`    Codex's shared background server on this machine: ${server}\n`);
-  }
-
+  // ---- 5. the server is as it was ----
+  ctx.check('5: the background server was left as it was', !serverBefore.startsWith('unreadable') && pid() === serverBefore, `${serverBefore} | ${pid()}`);
   ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
   if (!ctx.isWindows) ctx.check('the pane was started as Blue\'s is (Windows only: Windows PowerShell)', false, `this is ${process.platform}; everything above it ran`);
 }
@@ -279,4 +272,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readRequest, streamEvents, startService, codexEnv, codexConfig, quietConfig, appsFeature, ready, TURN, INSTALL, LOGIN_KEY };
+module.exports = { readRequest, streamEvents, startService, codexEnv, codexConfig, appsFeature, ready, TURN, INSTALL, LOGIN_KEY };

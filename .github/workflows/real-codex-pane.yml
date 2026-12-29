@@ -39,10 +39,35 @@ jobs:
         working-directory: app/e2e/real-codex
         timeout-minutes: 5
         run: npm ci --ignore-scripts --no-audit --no-fund
+      # GitHub's machine works as administrator, and Codex's shared background server refuses to start for
+      # one. Mako doesn't run as administrator on Blue's PC, so neither does this: runas drops the rights.
+      # It can't pass on the program's output or its exit code, so both go through files.
       - name: Open a Codex pane, with a real Codex CLI
         working-directory: app
-        timeout-minutes: 10
-        run: node e2e/real-codex-pane.js --artifacts e2e-artifacts
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:TEMP 'real-codex-pane'
+          New-Item -ItemType Directory $out | Out-Null
+          Set-Content "$out\run.cmd" -Encoding ascii -Value @(
+            '@echo off'
+            "cd /d `"$PWD`""
+            "whoami /groups > `"$out\groups.txt`" 2>&1"
+            "node e2e/real-codex-pane.js --artifacts `"$out\pictures`" > `"$out\log.txt`" 2>&1"
+            "echo %errorlevel%> `"$out\code.tmp`""
+            "move /y `"$out\code.tmp`" `"$out\code.txt`" > nul"
+          )
+          runas /trustlevel:0x20000 /machine:amd64 "cmd /c $out\run.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "runas could not start the check (exit code $LASTEXITCODE)" }
+          $until = (Get-Date).AddMinutes(10)
+          while (-not (Test-Path "$out\code.txt") -and (Get-Date) -lt $until) { Start-Sleep 2 }
+          if (Test-Path "$out\log.txt") { Get-Content "$out\log.txt" -Encoding utf8 } else { Write-Host 'the check wrote nothing' }
+          if (Test-Path "$out\pictures") { Copy-Item "$out\pictures" e2e-artifacts -Recurse }
+          if (-not (Test-Path "$out\code.txt")) { throw 'the check did not end within 10 minutes' }
+          $admin = Select-String 'S-1-5-32-544' "$out\groups.txt"
+          if (-not $admin -or $admin.Line -notmatch 'deny only') { throw "the check still ran as administrator, or that could not be read: $($admin.Line)" }
+          $code = (Get-Content "$out\code.txt" -Raw).Trim()
+          if ($code -ne '0') { throw "the check failed (exit code $code)" }
       # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
       - name: Keep the pictures
         if: ${{ failure() }}
