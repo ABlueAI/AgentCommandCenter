@@ -3091,15 +3091,6 @@ function focusPaneFromStrip(paneId) {
   try { t.term.focus(); } catch { return false; }
   return true;
 }
-// S18 (COMPOSER-V1 V7): on the brain tab the jump key goes to the oldest red node, not away to the
-// control room. False (a frozen view, no red node, or another tab) leaves the key to the strip.
-function jumpToRedNode() {
-  if (!brainStage || !brainTabShowing()) return false;
-  brainRefresh(); // a pane that turned red a moment ago is on the stage before the key looks
-  if (!brainStage.jumpToRed()) return false;
-  if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
-  return true;
-}
 const needsYouHost = document.getElementById('needsYouStrip');
 needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
   ? window.ccNeedsYouStrip.createNeedsYouStrip({
@@ -3170,6 +3161,15 @@ try {
 } catch {
   cheatSheet = null;
   appendLog('[cheat-sheet] REFUSED: the cheat sheet did not start (start-failed); the keys are on the Settings page\n');
+}
+// S18 (COMPOSER-V1 V7): on the brain tab the jump key goes to the oldest red node, not away to the
+// control room. False (a frozen view, no red node, or another tab) leaves the key to the strip.
+function jumpToRedNode() {
+  if (!brainStage || !brainTabShowing()) return false;
+  brainRefresh(); // a pane that turned red a moment ago is on the stage before the key looks
+  if (!brainStage.jumpToRed()) return false;
+  if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
+  return true;
 }
 if (!needsYouStrip) appendLog('[needs-you] the strip is missing (needs-you-strip.js or #needsYouStrip); panes that need you show only on their badges\n');
 if (needsYouStrip) {
