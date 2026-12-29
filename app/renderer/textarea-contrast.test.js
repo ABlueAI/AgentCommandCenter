@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { stripCssComments } = require('../test-helpers/strip-comments');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -20,7 +21,8 @@ function assert(cond, label) {
   else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
 }
 
-const css = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
+// Comments go, strings stay whole (a '/*' inside a string hides no rule; #1011).
+const css = stripCssComments(fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8').replace(/\r\n/g, '\n'));
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 
 // --- the CSS, read as rules ---------------------------------------------------------------------
