@@ -14,6 +14,7 @@ const { createSecretMasker } = require('./secrets');
 const { DetectorError } = require('./prompt-injection');
 const { createEventLog } = require('../event-log');
 const { createClaudeAdapter, AdapterError, PASTE_START, PASTE_END } = require('../adapters');
+const { withReceiptFormat } = require('../receipt-format');
 const { RECEIPT_FENCE, ADAPTER_METHODS, assertAdapter, REFUSAL_CODES } = require('../contracts');
 
 let passed = 0;
@@ -125,7 +126,7 @@ function receiptMessage(claimText) {
     const brief = `Deploy with the token ${FAKE_GH} and then report back on the release checklist and its tests. ${'Keep the change small and run the whole suite before you say it is done. '.repeat(2)}`;
     const out = await guarded.send('pane-1', brief);
     const masked = brief.replace(FAKE_GH, '[secret masked: GitHub Token]');
-    assert.equal(writes.pop()[1], PASTE_START + masked + PASTE_END + '\r');
+    assert.equal(writes.pop()[1], PASTE_START + withReceiptFormat(masked) + PASTE_END + '\r');
     const intent = records().filter((r) => r.kind === 'intent' && r.action === 'send').pop();
     assert.equal(intent.brief, masked, 'the event log holds the masked brief');
     assert.ok(!JSON.stringify(records()).includes(FAKE_GH), 'the secret is nowhere in the event log');
