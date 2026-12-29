@@ -5,7 +5,9 @@
 // and copies the .exe under each name into the scenario's own profile folders.
 //
 // What each name does, from its own file name:
-//   claude   `auth status --json` prints a Claude.ai subscription sign-in; anything else exits 1.
+//   claude   `--version` prints a made-up version, which must stay at or above MIN_PANE_VERSION
+//            (app/claude-switch-check.js); `auth status --json` prints a Claude.ai subscription
+//            sign-in; anything else exits 1.
 //   yt-dlp   `--simulate` (the video lookup) prints a 20-second, not-live video; the download
 //            writes a partial file in its folder and then waits until it is killed.
 //   others   exit 1 (the run never gets past the download).
@@ -28,6 +30,11 @@ public static class MakoE2eVideoToolsStub
         File.AppendAllText(log, line + Environment.NewLine);
         if (name == "claude")
         {
+            if (args.Length == 1 && args[0] == "--version")
+            {
+                Console.Out.Write("2.1.358 (Claude Code)");
+                return 0;
+            }
             if (Array.IndexOf(args, "auth") < 0) return 1;
             Console.Out.Write("{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\"}");
             return 0;
