@@ -32,7 +32,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count), `codex_findings` on a Codex review lane (its card's state, `running`, `passed` or `failed`, where a review with findings Mako can't read is `failed`; counts by severity from the card's list; and `more`, the findings beyond it), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's card with its findings and reason, and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` (checked whichever path reads the receipt, so a queued brief is dropped before it could go in) and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
+| `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count, and `brain`, what the worker read at its start: `slim`, `fallback` or `not_said`), `codex_findings` on a Codex review lane (its card's state, `running`, `passed` or `failed`, where a review with findings Mako can't read is `failed`; counts by severity from the card's list; and `more`, the findings beyond it), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's card with its findings and reason, and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` (checked whichever path reads the receipt, so a queued brief is dropped before it could go in) and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
@@ -113,8 +113,11 @@ A worker ends its turn with its receipt as the last fenced block of its final me
 
 `outcome` is `done` or `failed`; a test `result` is `pass`, `fail` or `not_run`; each claim carries
 one of AGENTS.md's three certainty labels as `verified`, `builders_reading` or `not_verified`, and
-is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
-`last_assistant_message`:
+is passed on as given (V4b). One more field, `brain`, is optional (docs/COMPOSER-V1.md V14 item 2):
+`"slim"` when the worker read the brief and the pack, `"fallback"` when `scripts/brain.js` failed and
+it read the full files (Mako also sets it itself when it saw a brief or pack call fail, even if a
+later call worked); any other value is refused, and a receipt without it is never counted as
+slim. `parseReceiptMessage()` reads the Stop hook's `last_assistant_message`:
 
 - missing or empty: `none` ("no receipt"); anything that isn't text: `unreadable` (a wiring bug,
   not a worker that sent nothing);
@@ -436,8 +439,8 @@ all works as before.
 Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
 
 - `receipt-hook.js`: the `Stop` hook a **worker** pane runs (its own `--settings` carry it;
-  `receiptHookSettings(command)` builds the entry). It takes exactly two fields out of the hook
-  payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
+  `receiptHookSettings(command)` builds the entry). At the turn's end it takes exactly two fields out of the
+  hook payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
   file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
   `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
   with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
@@ -445,9 +448,19 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   rename Windows refuses for a moment, `EPERM`, `EACCES` or `EBUSY`, is tried up to 5 times, 50 ms
   apart). It always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
   `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
+  **A failed `scripts/brain.js`** (V14 item 2): the same settings also run it as a
+  `PostToolUseFailure` hook for `Bash` and `PowerShell`, with `--brain-failed` as its argument. When
+  every command in the failed line was `node scripts/brain.js brief` or `pack` (after at most one
+  `cd`), it writes `<pane>.brain.json` next to the record: a version and a time, nothing from the
+  command. `main.js` removes an old note when it starts the pane. Checked against Claude Code 2.1.358
+  on Linux (2026-12-28). Not seen, so only the worker's own word in its receipt says it: a failure the
+  shell hides (`node scripts/brain.js brief | head`, or `...; echo x`, which Claude Code reports as a
+  success), a line with any other command in it, and a note that can't be written.
 - `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
   the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
-  and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
+  and checks the receipt with `parseReceiptMessage()`. While the pane has a note of a failed
+  `scripts/brain.js`, every receipt of that run says `brain: fallback`, whatever the worker wrote (the
+  note is looked at, never read; an `unreadable` or `none` answer doesn't carry it). It answers `ok` (certainty labels as given),
   `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
   file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
   worker's; a receipts folder Mako can't look at is one too), or `none` with `why`: `no_receipt` (a
@@ -512,9 +525,10 @@ Wired in `app/main.js` by S80 part 2a (PR #839), not started (as above): each la
 `MAKO_RECEIPT_FILE` and receipt Stop hook in its `--settings`, `readReceipt` for the Claude adapter
 (through `composer/lane-pane-calls.js`, reading from the last write that went in, not through
 `receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2b): the
-workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
-`PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
-both against the installed Claude Code before wiring them.
+workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Claude Code's
+`PostToolUseFailure` hook reports a failed tool call (checked on 2.1.358 on Linux, 2026-12-28; a
+failed PowerShell command on Windows is not verified). Not verified: where a usage stop's reset time
+can be read; S80 checks it against the installed Claude Code before wiring that feed.
 
 ## The safe phrase (S79)
 

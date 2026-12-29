@@ -243,7 +243,7 @@ process.stdout.write('\nthe Composer\'s read_receipt: planted worker text reache
   const onlyHidden = resultStructured('read_receipt', { ...ok, receipt: { ...ok.receipt, claims: [{ text: '\u200B\u200B', certainty: 'verified' }] } });
   assert(onlyHidden.receipt.claims[0].text === '[only hidden characters]', 'a field of only hidden characters says so');
   const s97 = { pane_id: 'pane-1', receipt_state: 'ok',
-    facts: { receipt_state: 'ok', outcome: 'done', files_changed: 1, tests_pass: 1, tests_fail: 0, tests_not_run: 0, open_questions: 1, claims: 1, claim_check: 'not_wired', claim_mismatches: 0 },
+    facts: { receipt_state: 'ok', outcome: 'done', files_changed: 1, tests_pass: 1, tests_fail: 0, tests_not_run: 0, open_questions: 1, claims: 1, claim_check: 'not_wired', claim_mismatches: 0, brain: 'slim' },
     words: { type: 'variable_reference', variable_id: 'var_0123456789abcdef', security_label: { integrity: 'untrusted', confidentiality: 'public', metadata: { source: 'receipt' } }, source: 'receipt' } };
   const s97Text = resultText('read_receipt', s97);
   assert(contracts.TOOLS.read_receipt.output.safeParse(resultStructured('read_receipt', s97)).success

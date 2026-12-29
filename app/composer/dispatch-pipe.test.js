@@ -45,7 +45,7 @@ function fakeCore() {
         // S97: read_receipt answers only Mako's facts and a reference to the held words (the
         // core-level test that planted words never reach this answer is trust-dispatch.test.js).
         return { ok: { pane_id: args.pane_id, receipt_state: 'ok',
-          facts: { receipt_state: 'ok', outcome: 'done', files_changed: 1, tests_pass: 1, tests_fail: 0, tests_not_run: 0, open_questions: 1, claims: 1, claim_check: 'not_wired', claim_mismatches: 0 },
+          facts: { receipt_state: 'ok', outcome: 'done', files_changed: 1, tests_pass: 1, tests_fail: 0, tests_not_run: 0, open_questions: 1, claims: 1, claim_check: 'not_wired', claim_mismatches: 0, brain: 'slim' },
           words: { type: 'variable_reference', variable_id: 'var_0123456789abcdef', security_label: { integrity: 'untrusted', confidentiality: 'public', metadata: { source: 'receipt' } }, source: 'receipt' } } };
       }
       if (name !== 'read_status') return { refusal: { code: 'not_built', message: contracts.REFUSAL_CODES.not_built } };
