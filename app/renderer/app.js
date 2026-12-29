@@ -2214,8 +2214,8 @@ function brainMarksShow(conv, records, since) {
 // read; a refused read drops it, so a stale Thinking never stays.
 let sharkListening = false;
 let sharkSpeaking = false;
-// The glow's level while Mako speaks. tts.js plays through Audio elements and reports no loudness,
-// so the level is steady (the shark brightens, the glow doesn't follow each word yet).
+// The glow's steady level while Mako speaks, for when the voice's own loudness can't be read. The
+// clock otherwise asks tts.js for it on each frame (sharkVoiceLevelNow; voice-level.js).
 const SHARK_VOICE_LEVEL = 0.6;
 let sharkLogRecords = [];
 let sharkStateFailed = false;
@@ -2550,6 +2550,7 @@ function startShark(shape, opts) {
       now: () => performance.now(),
       isHidden: () => document.hidden || windowAway || !brainTabShowing(),
       prefersReducedMotion: () => !!(reduced && reduced.matches),
+      voiceLevel: sharkVoiceLevelNow, // S81 (S2): the glow swells with Mako's voice
       log: (line) => appendLog(line),
       onError: sharkFailed,
     });
@@ -3471,6 +3472,10 @@ function setupSTTControls() {
     return true;
   });
 }
+
+// How loud Mako's voice is now, 0 to 1, asked by the shark's clock on each frame while it speaks;
+// null (the voice module hasn't loaded) keeps the steady level.
+function sharkVoiceLevelNow() { return window.ccTTS ? window.ccTTS.level() : null; }
 
 // Populate + wire the Kokoro TTS controls (voice, speed, stop, status) once the module is up.
 function setupTTSControls() {
