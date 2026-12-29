@@ -302,8 +302,10 @@
       state: mapped,
       word: STATE_INFO[mapped] ? STATE_INFO[mapped].word : '',
       stalled: false,
+      silent: false, // stalled by the silence rule (not by failed tries), for the Activity list's time
       prompt: null,
       latest: '',
+      lastOutputAt: num(p.lastOutputAt),
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
     if (status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, status)) task.word = 'Status unknown';
@@ -327,9 +329,45 @@
       // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
-      if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
+      if (silent) { task.state = 'needs'; task.stalled = true; task.silent = true; task.word = 'Stalled'; }
     }
     return task;
+  }
+
+  // S18 (docs/DESIGN-BRIEF-1.1.md 4.1, item 7): the right panel's Activity list, "an Activity list
+  // with times". Kept in memory only (a restart starts it again), at most ACTIVITY_KEPT entries.
+  const ACTIVITY_KEPT = 200;
+  const ACTIVITY_SHOWN = 8;
+
+  // A silence stall is worked out only when the panes are read, so its line takes the time the silence
+  // passed the limit (last output + STALL_SILENCE_MS), not the read's; every other change, the read's.
+  // Never before the last note (notedAt), which still saw the pane not stalled (a usage wait, say).
+  function changedAt(task, t, notedAt) {
+    const silentAt = task.silent === true && typeof task.lastOutputAt === 'number' ? task.lastOutputAt + STALL_SILENCE_MS : null;
+    return silentAt !== null && silentAt <= t ? Math.max(silentAt, num(notedAt) || 0) : t;
+  }
+  /**
+   * The changes between the last note of each task and this one, for the Activity list: a
+   * task that appears, or comes back after it closed ("New"), whose state word changes (Working,
+   * Needs you, Stalled, Turn ended, Failed, ...), or that is gone ("Closed"). A task still exited,
+   * or still closed, adds nothing, and neither does a quiet working pane's stale aging.
+   * prev: Map(id -> task), what was last noted; built: the tasks now (from buildTask); t: the time in
+   * ms. A new pane whose status isn't known yet is just "New". Returns [{ at, id, title, word }]. Pure.
+   */
+  function activityChanges(prev, built, t) {
+    const out = [];
+    const seen = new Set();
+    const before = prev instanceof Map ? prev : new Map();
+    for (const b of Array.isArray(built) ? built : []) {
+      if (!b || typeof b.id !== 'string') continue;
+      seen.add(b.id);
+      const old = before.get(b.id);
+      // A pane that comes back after it was closed is new again.
+      if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : b.word === 'Status unknown' ? 'New' : `New, ${b.word}` });
+      else if (old.word !== b.word) out.push({ at: changedAt(b, t, old.at), id: b.id, title: b.title, word: b.word });
+    }
+    for (const [id, old] of before) if (!seen.has(id) && old.state !== 'exited') out.push({ at: t, id, title: old.title, word: 'Closed' });
+    return out;
   }
 
   /**
@@ -854,6 +892,9 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
+      // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
+      activity: [], noted: null, activityOpen: false,
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -1243,6 +1284,7 @@
         }
       }
       renderReady();
+      renderActivity();
       // S84: the morning brief's and evening summary's states (done, late, failed, missed).
       right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
       const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
@@ -1252,6 +1294,41 @@
       renderBrief();
       renderMerges();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+    }
+
+    // S18: the latest changes, newest first, each with its local time; a live task's line opens its
+    // In-focus card, as the "Waiting on you" list does.
+    function renderActivity() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Activity'));
+      const list = h(doc, 'ul', 'mk-props', null, { id: 'makoActivity' });
+      right.appendChild(list);
+      const entries = st.paused && st.frozenActivity ? st.frozenActivity : st.activity;
+      if (!entries.length) {
+        list.appendChild(h(doc, 'li', 'mk-meta', 'No changes since Mako opened. A pane that starts, waits on you, finishes or closes is listed here with its time.'));
+        return;
+      }
+      const shown = (st.activityOpen ? entries.slice() : entries.slice(-ACTIVITY_SHOWN)).reverse();
+      const today = new Date(now()).toDateString();
+      // A line from another day names it, so an overnight list doesn't read as today's.
+      const dayClock = (ms) => (new Date(ms).toDateString() === today ? clock(ms) : `${new Date(ms).toLocaleDateString([], { weekday: 'short' })} ${clock(ms)}`);
+      for (const a of shown) {
+        const line = `${dayClock(a.at)} · ${a.title}: ${a.word}`;
+        const li = h(doc, 'li', 'mk-activity-item');
+        if (st.tasks.some((t) => t.id === a.id)) {
+          const b = h(doc, 'button', 'mk-side-item', line, { type: 'button', 'data-task': a.id });
+          b.addEventListener('click', () => { st.focusId = a.id; render(); });
+          li.appendChild(b);
+        } else {
+          li.appendChild(h(doc, 'span', 'mk-meta', line, { 'data-task': a.id }));
+        }
+        list.appendChild(li);
+      }
+      if (entries.length > ACTIVITY_SHOWN) {
+        const more = h(doc, 'button', 'mk-btn mk-right-more', st.activityOpen ? 'Show fewer' : `Show all ${entries.length}`, { type: 'button', id: 'makoActivityMore', 'data-action': 'activityMore', 'aria-expanded': st.activityOpen ? 'true' : 'false', 'aria-controls': 'makoActivity' });
+        more.addEventListener('click', () => { st.activityOpen = !st.activityOpen; render(); });
+        right.appendChild(more);
+        if (st.activityOpen) right.appendChild(h(doc, 'p', 'mk-meta', `Kept until Mako restarts, at most the last ${ACTIVITY_KEPT}.`, { id: 'makoActivityNote' }));
+      }
     }
 
     /**
@@ -1611,9 +1688,36 @@
       renderRight();
     }
 
+    /**
+     * S18: note every pane's state for the Activity list, without drawing anything: the app calls it
+     * at each status change and on its timer, whether or not the brain tab is on screen, so a change
+     * keeps the time it happened and none in between is lost. inputs: every open pane, as for
+     * update(); their lines are not needed. The first note only sets the starting point.
+     */
+    function noteActivity(inputs) {
+      const t = now();
+      recordActivity((Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean), t);
+    }
+    function recordActivity(built, t) {
+      if (st.noted) {
+        const changes = activityChanges(st.noted, built, t);
+        if (changes.length) {
+          st.activity.push(...changes);
+          // A silence stall takes the time its silence passed the limit, which can be before other lines.
+          st.activity.sort((a, b) => a.at - b.at);
+          if (st.activity.length > ACTIVITY_KEPT) st.activity.splice(0, st.activity.length - ACTIVITY_KEPT);
+        }
+      } else st.noted = new Map();
+      const open = new Set();
+      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, at: t }); }
+      // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
+      for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
+    }
+
     function update(inputs) {
       const t = now();
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
+      recordActivity(built, t);
       for (const b of built) st.history.set(b.id, b);
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
@@ -1722,6 +1826,7 @@
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
       if (st.paused) st.frozenAt = st.updatedAt; else st.frozenAt = null;
+      st.frozenActivity = st.paused ? st.activity.slice() : null; // a paused view's list stays as it was
       // Pause freezes this view's motion too (the shark), never the agents.
       if (typeof d.onViewPaused === 'function') { try { d.onViewPaused(st.paused); } catch { log('[brain] the shark did not take the view\'s pause\n'); } }
       render();
@@ -1778,7 +1883,8 @@
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
+      noteActivity,
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, activity: st.activity.map((a) => Object.assign({}, a)) }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
@@ -1794,7 +1900,7 @@
     mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN, planModel, inboxWords,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
     READY_SHOWN,
   };
 });

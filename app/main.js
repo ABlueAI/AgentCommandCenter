@@ -477,6 +477,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
+  // #750 follow-up: a Codex pane starts with Codex's own connected apps off too. Each pair from
+  // connector-launch is `--config '<key>=<value>'`, the value single-quoted for the PowerShell line.
+  if (bare === AGENT_CMD.codex) return bare + connectorLaunch.CODEX_APPS_OFF_ARGS.map((arg, i) => (i % 2 ? " '" + arg + "'" : ' ' + arg)).join('');
   return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + appsOffArgs(null) + sessionArg : bare;
 }
 
