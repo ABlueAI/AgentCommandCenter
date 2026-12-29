@@ -37,7 +37,7 @@
 // (.github/scripts/plan-sync.js parsePlan), so the panel and the GitHub board read the table the
 // same way. The rows whose status is READY are listed by ID and title. A plan that can't be read
 // or parsed is named with its reason, never shown as an empty inbox; the last good list is not kept
-// past a failed read. Nothing here fetches, so the answer says when the plan it read was committed
+// past a failed read. Nothing here fetches, so the answer says when that copy's newest change was made
 // (`asOf`, main.js planDate) and the page shows it: an old checkout's count is never shown as today's.
 //
 // Dependencies are passed in (fs, openVault, runGit, readPlan, planDate, fetch, store, clock), so brain-right.test.js
@@ -378,7 +378,7 @@ function createBrainRight(deps) {
       // The parser's own words name the row or line it refused (plan-sync.js throws plain Errors).
       return setPlan({ ok: false, reason: `plan-unreadable (${oneLine(e && e.message ? e.message.replace(/^plan sync: /, '') : errCode(e), 140)})` });
     }
-    // When that plan's checkout last moved. Unread, it is null and the page says the age isn't known.
+    // The newest change on that origin/main. Unread, it is null and the page says the age isn't known.
     let asOf = null;
     try {
       const said = typeof d.planDate === 'function' ? Date.parse(String(await withLimit(GIT_TIMEOUT_MS, d.planDate())).trim()) : NaN;

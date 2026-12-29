@@ -404,6 +404,8 @@ function make(over) {
     const planLine = main.split(/\r?\n/).find((l) => /^\s*readPlan: async \(path\) => runHelper\('git', \['show', `origin\/main:\$\{path\}`\]/.test(l)) || '';
     assert(planLine !== '', 'main.js reads the plan with git show from origin/main (no fetch)');
     assert(/timeout: 30000/.test(planLine) && /windowsHide: true/.test(planLine) && /cwd: __dirname/.test(planLine) && /maxBuffer: 8 \* 1024 \* 1024/.test(planLine), 'with a time limit, no window, in this checkout, with an 8 MiB buffer');
+    const dateLine = main.split(/\r?\n/).find((l) => /^\s*planDate: async \(\) => runHelper\('git', \['log', '-1', '--format=%cI', 'origin\/main'\]/.test(l)) || '';
+    assert(/timeout: 30000/.test(dateLine) && /windowsHide: true/.test(dateLine) && /cwd: __dirname/.test(dateLine), 'and the date of that origin/main\'s newest change the same way');
   }
   {
     // The page's bridge sends no arguments.

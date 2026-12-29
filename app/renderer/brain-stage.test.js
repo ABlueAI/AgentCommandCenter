@@ -764,13 +764,13 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 3600000).toISOString(), total: 9, items: six })), true, 'the plan\'s ready rows are taken');
     eq(inboxCount(), '9', 'Inbox counts the ready rows, not idle panes');
     eq(inboxNote().textContent, 'Ready to start: S24, S89, S90, S98, S101, S102 and 3 more', 'the first six are named, the rest counted');
-    const agePart = /^The plan as this PC last fetched it: 3 hours ago \([^\n]+\)\.\n/;
+    const agePart = /^Read from this PC's copy of main, whose newest change is from 3 hours ago \([^\n]+\)\.\n/;
     assert(agePart.test(inboxItem().getAttribute('title')), `the hover says how old the plan is (got ${JSON.stringify(inboxItem().getAttribute('title').split('\n')[0])})`);
     eq(inboxItem().getAttribute('title').replace(agePart, ''), six.map((it) => `${it.id}: Row ${it.id}`).join('\n') + '\nand 2 more', 'every listed row\'s title is one hover away, and the unlisted ones are counted');
     eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 0, items: [] })), true, 'an empty inbox is a valid answer');
     eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', 'When this copy of the plan is from could not be read.'], 'and says so, with no stale hover; an unread age is said, not guessed');
     stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 86400000).toISOString(), total: 1, items: [{ id: 'S24', title: 'Watcher' }] }));
-    eq(inboxNote().textContent, 'Ready to start: S24 (plan from 3 days ago)', 'a plan more than a day old says so under the count');
+    eq(inboxNote().textContent, 'Ready to start: S24 (this PC\'s newest change on main: 3 days ago)', 'a copy of main more than a day old says so under the count');
     eq(stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: 'plan-unreadable (unknown status "MAYBE")' })), true, 'a failed plan read is a valid answer');
     assert(inboxCount() === '–' && inboxNote().textContent === 'Plan not read (plan-unreadable (unknown status "MAYBE"))' && inboxNote().className.includes('mk-shark-error'), 'and is named as a failure, with its reason');
     stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] }));
@@ -2110,6 +2110,7 @@ function await_(...fns) { steps.push(...fns); }
     sW.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} }, plan: { ok: true, at: new Date(NOW).toISOString(), total: 3, items: [{ id: 'S24', title: 'Watcher' }, { id: 'S98', title: 'Star map' }] } });
     sW.update([pane('q1', 'idle', { title: 'Queued one' }), pane('q2', 'unknown', { title: 'Status not read' }), pane('e1', 'turn ended', { title: 'Finished one' })]);
     eq([box('inbox').textContent, byId(hostW, 'makoFlowPlan').children.map((n) => n.textContent)], ['Inbox3Ready to start: S24, S98 and 1 more', ['S24: Watcher', 'S98: Star map', 'and 1 more']], 'the box and its list count the same plan rows, and the list says how many it can\'t name');
+    eq(byId(hostW, 'makoPlanAge').textContent, 'When this copy of the plan is from could not be read.', 'the list says how old its copy is, or that it isn\'t known');
     eq(listed(), ['q1', 'q2'], 'with the queued panes still under them');
     eq([box('inbox').getAttribute('aria-pressed'), box('running').getAttribute('aria-pressed')], ['true', 'false'], 'one box open at a time');
     box('output').click();

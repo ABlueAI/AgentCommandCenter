@@ -947,12 +947,13 @@
     return { ok: true, total: p.total, items, at: p.at, asOf: p.asOf || null };
   }
 
-  // How old the plan is: Mako reads the copy this checkout last fetched. -> { words, old }.
+  // How old the plan may be: Mako reads it from this PC's copy of main, whose newest change is dated
+  // here (when it was fetched isn't known). -> { words, old }.
   const PLAN_OLD_MS = 24 * 60 * 60 * 1000;
   function planAge(plan, nowMs) {
     if (!plan.asOf) return { words: 'When this copy of the plan is from could not be read.', old: false };
     const age = nowMs - Date.parse(plan.asOf);
-    return { words: `The plan as this PC last fetched it: ${agoWords(age)} (${shortDay(plan.asOf)} ${shortTime(plan.asOf)}).`, old: age > PLAN_OLD_MS };
+    return { words: `Read from this PC's copy of main, whose newest change is from ${agoWords(age)} (${shortDay(plan.asOf)} ${shortTime(plan.asOf)}).`, old: age > PLAN_OLD_MS };
   }
 
   // The words under the Inbox count. -> { count, note, error, title }.
@@ -961,7 +962,7 @@
       return { count: '–', note: `Plan not read${plan && plan.reason && plan.reason !== 'plan-not-read' ? ` (${plan.reason})` : ''}`, error: !!(plan && plan.reason !== 'plan-not-read'), title: '' };
     }
     const age = planAge(plan, nowMs);
-    const from = age.old ? ` (plan from ${agoWords(nowMs - Date.parse(plan.asOf))})` : '';
+    const from = age.old ? ` (this PC's newest change on main: ${agoWords(nowMs - Date.parse(plan.asOf))})` : '';
     if (plan.total === 0) return { count: '0', note: `No plan row is ready to start${from}`, error: false, title: age.words };
     const ids = plan.items.slice(0, PLAN_SHOWN).map((it) => it.id);
     const more = plan.total - ids.length;
