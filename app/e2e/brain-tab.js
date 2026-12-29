@@ -16,12 +16,14 @@
 // needs a pane that asks; both are named in the PR.
 //
 // Then it runs a second scenario, brain-tab-buttons.js: Peek, Open PR and the "Marked ready on GitHub"
-// rows, clicked for real. One script, so CI's step covers both.
+// rows, clicked for real; and a third, brain-tab-zoom.js: nine panes folded by repo, fanned out and
+// found (S81). One script, so CI's step covers all three.
 
 const fs = require('fs');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 const buttons = require('./brain-tab-buttons.js');
+const zoom = require('./brain-tab-zoom.js');
 
 // Written out here, never read from the code under test.
 const FIND_WORD = 'makofindword42';
@@ -146,7 +148,7 @@ async function main() {
     else { process.stderr.write(`brain-tab: unknown argument: ${argv[i]}\n`); return 2; }
   }
   const results = [];
-  for (const s of [SCENARIO, buttons.SCENARIO]) results.push(await runScenario(s, opts));
+  for (const s of [SCENARIO, buttons.SCENARIO, zoom.SCENARIO]) results.push(await runScenario(s, opts));
   const v = verdict(results, { ci: process.env.GITHUB_ACTIONS === 'true' });
   process.stdout.write(`\nbrain tab: ${v.ok ? 'PASS' : 'FAIL'}\n`);
   for (const f of v.failures) process.stdout.write(`  - ${f}\n`);
