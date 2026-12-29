@@ -355,8 +355,8 @@ function receiptMessage(claimText) {
   });
 
   await test('receiptText covers every free-text field of a receipt', () => {
-    const t = receiptText({ files_changed: ['a.js'], tests: [{ command: 'npm test', summary: 'sum' }], open_questions: ['q?'], claims: [{ text: 'claim' }] });
-    assert.equal(t, 'a.js\nnpm test\nsum\nq?\nclaim');
+    const t = receiptText({ files_changed: ['a.js'], tests: [{ command: 'npm test', summary: 'sum' }], open_questions: ['q?'], claims: [{ text: 'claim' }], pr_comment: { text: 'the comment', findings: [{ title: 'the title', severity: 'low', security: true, detail: 'the detail' }] } });
+    assert.equal(t, 'a.js\nnpm test\nsum\nq?\nclaim\nthe comment\nthe title\nthe detail');
   });
 
   await test('a notify that throws doesn\'t break the call: the result still carries the warning', async () => {

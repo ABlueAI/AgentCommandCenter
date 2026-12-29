@@ -257,6 +257,21 @@ const PauseAllOutput = z.strictObject({ paused: z.literal(true), since: IsoTime 
 const RECEIPT_MAX_BYTES = 16 * 1024;
 const MAX_RECEIPT_ITEMS = 50;
 
+// S80 part 3 (lane-pr-comment.js): what the app posts on the lane's own PR. A finding marked `security`
+// goes out as its title and severity only; no field names a PR. One that doesn't fit costs only itself:
+// parseReceiptMessage() keeps the rest of the receipt and puts a CommentUnread in its place.
+const PrComment = z.strictObject({
+  text: Text(6000).optional(),
+  findings: z.array(z.strictObject({
+    title: Text(200).refine((t) => !/[\r\n]/.test(t), 'a title is one line'),
+    severity: z.enum(['critical', 'high', 'medium', 'low']),
+    security: z.boolean(),
+    detail: Text(2000).optional(),
+  })).max(30).optional(),
+}).refine((c) => c.text !== undefined || (c.findings !== undefined && c.findings.length > 0), 'a comment has text or findings');
+// Where a comment didn't fit and what kind of fault it was, in the schema's own words, never the worker's.
+const CommentUnread = z.strictObject({ unread: z.string().max(80).regex(/^[a-z_]+(?:\.(?:[a-z_]+|\d+))*: [a-z_]+$/) });
+
 const Receipt = z.strictObject({
   v: z.literal(CONTRACT_VERSION),
   outcome: z.enum(['done', 'failed']),
@@ -271,6 +286,7 @@ const Receipt = z.strictObject({
     text: Text(500),
     certainty: Certainty,
   })).max(MAX_RECEIPT_ITEMS),
+  pr_comment: z.union([PrComment, CommentUnread]).optional(),
 });
 
 const ReadReceiptInput = z.strictObject({ pane_id: Id });
@@ -361,6 +377,14 @@ function parseReceiptMessage(message) {
     data = JSON.parse(last[1]);
   } catch (err) {
     return { state: 'unreadable', reason: `receipt is not JSON (${sliceWhole(err.message, 200)})` };
+  }
+  if (data && typeof data === 'object' && data.pr_comment !== undefined) {
+    // Checked by the worker's own schema, so a worker can't write a CommentUnread itself.
+    const comment = PrComment.safeParse(data.pr_comment);
+    if (!comment.success) {
+      const [i] = comment.error.issues;
+      data = { ...data, pr_comment: { unread: `${i.path.join('.') || 'pr_comment'}: ${i.code}` } };
+    }
   }
   const parsed = Receipt.safeParse(data);
   if (!parsed.success) {
