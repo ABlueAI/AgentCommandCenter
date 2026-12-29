@@ -70,17 +70,85 @@ function setStatus(state, detail) {
 // --- text cleaning and sentence chunks: tts-text.js (pure, tested on its own) ---
 
 // --- model load (lazy; webgpu with wasm fallback) -----------------------------
+// After a graphics driver reset (or any other failure inside the model) the loaded model can keep
+// failing until Mako restarts, so a synthesis failure drops it: the next read loads it again.
+// Only the model that failed is dropped, never a newer one another read already loaded.
+// A dropped model's ONNX sessions hold native memory that garbage collection never frees (the
+// vendored bundle keeps them in a module-level map), so it is disposed through its own
+// `model.dispose()`, but only once every read still using it has ended (Codex's P2 on 0c005e9):
+// a stopped read's generation can still be in flight when a newer read drops it, and a live read
+// keeps its model between chunks, so a read holds its model from the moment it takes it
+// (takeModel) until it ends (letGo), not only while one generation runs (review run 2).
+// Issue #1079: dropping the model is not enough after a driver reset on the graphics card. The
+// vendored ONNX Runtime sets up its WebGPU backend once per window and keeps it
+// (`if(t.initialized)return t.backend` in vendor/kokoro.web.js, with no handler for a lost device), so
+// a fresh load would most likely reuse the lost device and fail the same way. Once a model that ran
+// on WebGPU fails, every later load in this window uses WASM only (slower, on the processor), says
+// so, and the graphics card is tried again only after Mako restarts.
+let gpuFailed = false;
+const runsInFlight = new Map(); // model -> reads still using it
+const droppedModels = new WeakSet();
+
+function releaseModel(model) {
+  droppedModels.delete(model);
+  if (model === tts) return; // loaded again meanwhile: it is the live model, never disposed
+  const inner = model && model.model;
+  if (!inner || typeof inner.dispose !== 'function') {
+    console.error('[tts] the dropped voice model has no dispose(); its memory is left to garbage collection');
+    return;
+  }
+  Promise.resolve().then(() => inner.dispose()).catch((e) => {
+    console.error(`[tts] releasing the dropped voice model failed: ${String((e && e.message) || e).slice(0, 200)}`);
+  });
+}
+
+function letGo(model) {
+  const left = runsInFlight.get(model) - 1;
+  if (left > 0) runsInFlight.set(model, left);
+  else {
+    runsInFlight.delete(model);
+    if (droppedModels.has(model)) releaseModel(model);
+  }
+}
+
+// The live model, held for this read. The hold is taken in the same step that checks the model is
+// still the live one, so a model dropped (and perhaps disposed) while ensureModel's answer was on
+// its way is never used: the read loads the next one instead.
+async function takeModel() {
+  for (let tries = 0; tries < 3; tries++) {
+    const model = await ensureModel();
+    if (model && model === tts) {
+      runsInFlight.set(model, (runsInFlight.get(model) || 0) + 1);
+      return model;
+    }
+  }
+  throw new Error('the voice model was dropped again while it loaded');
+}
+
+function dropModel(failed) {
+  if (!failed || tts !== failed) return false;
+  if (activeDevice === 'webgpu') gpuFailed = true; // #1079: later loads in this window use WASM only
+  tts = null;
+  activeDevice = '';
+  droppedModels.add(failed);
+  if (!runsInFlight.has(failed)) releaseModel(failed);
+  return true;
+}
+
 async function ensureModel() {
   if (tts) return tts;
   if (loading) return loading;
   loading = (async () => {
-    setStatus('loading', 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
+    const wasmOnly = gpuFailed;
+    setStatus('loading', wasmOnly
+      ? 'the graphics card failed on an earlier read, so the voice model loads on WASM (slower) until Mako restarts; first run downloads ~92MB…'
+      : 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
     tts = await bootstrapModel(
       (device) => {
         configureTtsRuntime(kokoroEnv);
         return KokoroTTS.from_pretrained(MODEL_ID, getKokoroModelLoadOptions(device));
       },
-      { onStatus: setStatus, onSelected: (device) => { activeDevice = device; } },
+      { onStatus: setStatus, onSelected: (device) => { activeDevice = device; }, ...(wasmOnly ? { devices: ['wasm'] } : {}) },
     );
     const options = getKokoroLoadOptions(activeDevice);
     setStatus('ready', `English · ${activeDevice}/${options.dtype}`);
@@ -138,13 +206,18 @@ async function speak(rawText) {
 async function speakText(text, mine) {
   disposeActiveQueue(); // latest request wins: silence and settle the old queue now
   speaking = false;
+  let model;
   try {
-    await ensureModel();
+    model = await takeModel();
   } catch (e) {
     if (mine === requestId) setStatus('error', 'could not load the voice model: ' + (e && e.message));
     return;
   }
+  try { await speakOn(model, text, mine); }
+  finally { letGo(model); }
+}
 
+async function speakOn(model, text, mine) {
   if (mine !== requestId) return;
   const options = getKokoroLoadOptions(activeDevice);
   setStatus('synthesizing', `English · ${voice} · ${activeDevice}/${options.dtype}`);
@@ -152,15 +225,26 @@ async function speakText(text, mine) {
   activeQueue = queue;
 
   // Synthesize sentence-by-sentence so audio starts quickly and stays ahead of playback.
+  // `model` is this read's own model: a failure drops it (dropModel), and a later read may load a
+  // new one, so this loop never reaches for the shared `tts` again.
   try {
     let firstAudio = true;
     for (const chunk of chunksOf(text)) {
       if (mine !== requestId) return;
       // ALWAYS natural synthesis speed: fully articulated speech; the user's speed is
       // playback-rate only (the Fast Clear invariant).
-      const a = await tts.generate(chunk, { voice, speed: 1.0 });
-      if (mine !== requestId) return; // stale generation can never enqueue
-      const audio = validateKokoroAudio(a);
+      let audio;
+      try {
+        const a = await model.generate(chunk, { voice, speed: 1.0 });
+        if (mine !== requestId) return; // stale generation can never enqueue
+        audio = validateKokoroAudio(a);
+      } catch (e) {
+        // The model failed (it threw, or gave audio that isn't audio): drop it, even if this read
+        // is stale, so the next read loads it again instead of failing the same way.
+        if (dropModel(model)) console.error(`[tts] the voice model failed and was dropped; the next read loads it again: ${String((e && e.message) || e).slice(0, 200)}`);
+        if (e && typeof e === 'object') e.modelDropped = true;
+        throw e;
+      }
       queue.enqueue(encodeWavBytes(audio.samples, audio.sampleRate));
       if (firstAudio) {
         firstAudio = false;
@@ -172,7 +256,7 @@ async function speakText(text, mine) {
     if (mine !== requestId) return;
     disposeActiveQueue();
     speaking = false;
-    setStatus('error', 'speech failed: ' + (e && e.message));
+    setStatus('error', 'speech failed: ' + (e && e.message) + (e && e.modelDropped ? (gpuFailed ? ' (the voice model loads again on the next read, on WASM until Mako restarts, because the graphics card failed)' : ' (the voice model loads again on the next read)') : ''));
     return;
   }
   queue.end();
