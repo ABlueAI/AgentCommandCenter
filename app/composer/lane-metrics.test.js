@@ -191,6 +191,34 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(metrics([[0, up({ tier: 2 })], [0, state('one', 'p1', 'gone')], [1, refused('paused', 'Pause all is on')], [2, up({ tier: 2 })]]).steps.approvals === 1, 'a start that failed and is tried again is still the one yes');
 }
 
+{
+  // Restarting a lane that needs his "start" or his safe phrase takes it again each time.
+  const run = (tier) => [[0, intent('start', 'one', { tier })], [0, state('one', 'p1', 'starting')], [5, state('one', 'p1', 'gone')]];
+  const again = (tier, o) => intent('resume', 'one', { tier, pane_id: 'p1', ...o });
+  for (const tier of [2, 3]) {
+    const m = metrics([...run(tier), [9, again(tier)], [9, state('one', 'p2', 'starting')]]);
+    assert(m.steps.approvals === 2 && m.tasks[0].steps === 2, `a Tier ${tier} restart is a step of its own, on its task`, m.steps);
+  }
+  assert(metrics([...run(1), [9, again(1)]]).steps.approvals === 0, 'a Tier 1 restart needs no word of his, so it is none');
+  assert(metrics([...run(2), [9, again(2)], [10, again(2)]]).steps.approvals === 2, 'a restart tried again before the lane had a pane is one step');
+  assert(metrics([...run(2), [9, again(2)], [9, state('one', 'p2', 'starting')], [10, state('one', 'p2', 'gone')], [20, again(2, { pane_id: 'p2' })]]).steps.approvals === 3, 'a second restart after the lane ran is a second step');
+}
+{
+  // A lane Blue dropped, or whose pane closed, is not "still out".
+  const two = [[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [0, intent('start', 'two')], [0, state('two', 'p2', 'starting')], [30, receipt('p1')]];
+  const drop = { kind: 'drop', task_id: 'task-a', lane_id: 'two', by: 'blue' };
+  for (const [end, what] of [[drop, 'dropped'], [state('two', 'p2', 'gone'), 'with a closed pane']]) {
+    const m = metrics([...two, [40, end]]);
+    assert(m.tasks[0].waiting_lanes === 0 && m.tasks[0].ended_lanes === 1 && has(m, 'Task task-a: 30 min (1 lane ended without a report);'), `a lane ${what} is no longer out, and is said`, m.lines);
+  }
+  const back = metrics([...two, [40, drop], [50, intent('resume', 'two', { pane_id: 'p2' })], [50, state('two', 'p3', 'starting')], [51, state('two', 'p2', 'gone')]]);
+  assert(back.tasks[0].waiting_lanes === 1 && back.tasks[0].ended_lanes === 0, 'started again it is out again, whatever its old pane says after', back.tasks);
+  const late = metrics([...two, [40, state('two', 'p2', 'gone')], [41, receipt('p2')]]);
+  assert(late.tasks[0].ms === 41 * 60000 && late.tasks[0].ended_lanes === 0, 'a report read just after its pane closed still counts', late.tasks);
+  const only = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [5, { ...drop, lane_id: 'one' }]]);
+  assert(only.tasks[0].ms === null && has(only, 'time unknown (it ended without a report)'), 'a task whose only lane was dropped does not say "yet"', only.lines);
+}
+
 process.stdout.write('\nLanes that fell back to the full files\n');
 {
   assert(has(metrics(plain), 'fell back to the full files: unknown'), 'no lane said: unknown, not 0');

@@ -9,7 +9,8 @@
 //
 //   tasks     [{ task_id, started_at, last_receipt_at, ms, waiting_lanes, unreadable_lanes, steps }]: `ms` runs from the task's
 //             first start to its last readable receipt, waiting and pauses included; null, with `why`, when it
-//             has none. waiting_lanes: lanes with no readable receipt since their last brief, start or resume; unreadable_lanes: those of them whose report could not be read
+//             has none. waiting_lanes: lanes with no readable receipt since their last brief, start or resume; unreadable_lanes: lanes that owe one and whose report could not be read;
+//             ended_lanes: lanes that owe one but are out no more: Blue dropped them, or their pane closed
 //   lanes     [{ task_id, lane_id, tokens, brain }]: tokens null when unknown (never 0); brain 'slim',
 //             'fallback' or null when no receipt said
 //   fallback  { count, known, lanes }
@@ -50,12 +51,12 @@ function laneMetrics(readBack) {
   const taskRows = [...tasks.values()].map((t) => {
     const mine = byTask.get(t.task_id) || [];
     const ends = mine.map((l) => l.receiptAt).filter((x) => x !== null);
-    const waiting = mine.filter((l) => l.owes).length;
+    const waiting = mine.filter((l) => l.owes && !l.ended).length;
     const last = ends.length ? Math.max(...ends) : null;
     const row = { task_id: t.task_id, started_at: iso(t.startedAt), last_receipt_at: iso(last), ms: null, waiting_lanes: waiting, steps: t.steps,
-      unreadable_lanes: mine.filter((l) => l.owes && l.unreadable).length };
+      unreadable_lanes: mine.filter((l) => l.owes && l.unreadable).length, ended_lanes: mine.filter((l) => l.owes && l.ended).length };
     if (t.startedAt === null) row.why = 'its start is not in this log';
-    else if (last === null) row.why = mine.some((l) => l.unreadable) ? 'its report could not be read' : 'no receipt yet';
+    else if (last === null) row.why = mine.some((l) => l.unreadable) ? 'its report could not be read' : waiting ? 'no receipt yet' : 'it ended without a report';
     else if (last < t.startedAt) row.why = 'the PC\'s clock went back';
     else row.ms = last - t.startedAt;
     return row;
@@ -90,7 +91,7 @@ function fold(records, gaps) {
   };
   const laneOf = (taskId, laneId) => {
     const key = laneKey(taskId, laneId);
-    if (!lanes.has(key)) lanes.set(key, { task_id: taskId, lane_id: laneId, pane: null, oldPane: null, receiptAt: null, owes: true, unreadable: false, lastReceipt: null, tokens: null, brain: null, lastStep: null });
+    if (!lanes.has(key)) lanes.set(key, { task_id: taskId, lane_id: laneId, pane: null, oldPane: null, receiptAt: null, owes: true, ended: false, restarted: false, unreadable: false, lastReceipt: null, tokens: null, brain: null, lastStep: null });
     return lanes.get(key);
   };
   const step = (kind, taskId) => {
@@ -106,18 +107,20 @@ function fold(records, gaps) {
     if (r.kind === 'intent') {
       const lane = laneOf(r.task_id, r.lane_id);
       const task = taskOf(r.task_id);
+      let answered = false; // a question tied to this lane
       if (r.action !== 'interrupt') { // new work: its next report and its next question are new ones
         lane.lastReceipt = null;
         lane.lastStep = null;
         lane.owes = true;
         lane.unreadable = false;
+        lane.ended = false;
         const before = asked.length;
         // A refused start names no task. So that another task's start doesn't use up its answer, a start answers
         // one such refusal at most, and only as its own task's first yes.
         let used = task.allowed;
         asked = asked.filter((a) => {
           if (!answers(r, lane, a)) return true;
-          if (a.lane) return false;
+          if (a.lane) { answered = true; return false; }
           const keep = used;
           used = true;
           return keep;
@@ -127,6 +130,13 @@ function fold(records, gaps) {
           if (!task.allowed && before === 0) step('approvals', r.task_id);
           task.allowed = true;
         }
+      }
+      // Restarting a Tier 2 or 3 lane always takes his "start" or his safe phrase again, for that lane alone
+      // (recovery.js). Not counted when it answered a question already counted, or when the same restart is
+      // tried again before the lane had a pane.
+      if (r.action === 'resume') {
+        if ((r.tier === 2 || r.tier === 3) && !lane.restarted && !answered) step('approvals', r.task_id);
+        lane.restarted = true;
       }
       if (r.action === 'start' && task.startedAt === null) task.startedAt = at;
       if (r.action === 'start' || r.action === 'resume') {
@@ -139,11 +149,15 @@ function fold(records, gaps) {
       if (named) taskOf(r.task_id); // a lane whose start was archived still has a task to show it under
       if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); }
       const lane = named || byPane.get(r.pane_id) || null;
+      if (lane && lane.pane === r.pane_id) { lane.restarted = false; lane.ended = r.to === 'gone'; }
       const kind = r.to === 'needs_you' ? 'needs_you' : r.to === 'stalled' ? 'stalled' : null;
       // The same card written twice in a row is one step.
       const card = kind && `${kind} ${r.reason || ''}`;
       if (kind && !(lane && lane.lastStep === card)) step(kind, lane ? lane.task_id : r.task_id);
       if (lane) lane.lastStep = card;
+    } else if (r.kind === 'drop') {
+      const lane = lanes.get(laneKey(r.task_id, r.lane_id));
+      if (lane) lane.ended = true;
     } else if (r.kind === 'refusal' && ASKS_BLUE.has(r.code)) {
       const lane = byPane.get(r.pane_id) || null;
       if (asked.some((a) => a.code === r.code && a.message === r.message && a.lane === lane)) continue;
@@ -201,7 +215,10 @@ function toLines(m) {
   if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : 'No lane has run yet.');
   const byTask = byTaskId(m.lanes);
   for (const t of m.tasks) {
-    const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ` so far (${count(t.waiting_lanes, 'lane', 'lanes')} still out${t.unreadable_lanes ? `, ${t.unreadable_lanes} with a report that could not be read` : ''})` : ''}`;
+    const out = [t.waiting_lanes ? `${count(t.waiting_lanes, 'lane', 'lanes')} still out` : '',
+      t.ended_lanes ? `${count(t.ended_lanes, 'lane', 'lanes')} ended without a report` : '',
+      t.unreadable_lanes ? `${t.unreadable_lanes} with a report that could not be read` : ''].filter(Boolean).join(', ');
+    const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ' so far' : ''}${out ? ` (${out})` : ''}`;
     lines.push(`Task ${t.task_id}: ${time}; you stepped in at least ${count(t.steps, 'time', 'times')}.`);
     for (const l of byTask.get(t.task_id) || []) lines.push(`Lane ${l.lane_id} of task ${l.task_id}: ${l.tokens === null ? 'tokens unknown' : `${l.tokens.toLocaleString('en-US')} tokens at its last report`}.`);
   }
