@@ -581,7 +581,7 @@
         && typeof q.question === 'string' && !!q.question.trim() && typeof q.waiting === 'boolean'
         && (opts === null || opts === undefined || (Array.isArray(opts) && opts.length > 0 && opts.every((o) => typeof o === 'string' && o.trim())));
       if (!good) { unreadable++; continue; }
-      questions.push({ question_id: q.question_id, question: q.question, options: opts || null, waiting: q.waiting, who: isId(q.lane_id) ? q.lane_id : (isId(q.pane_id) ? q.pane_id : 'A worker') });
+      questions.push({ question_id: q.question_id, question: q.question, options: opts || null, waiting: q.waiting, pane: isId(q.pane_id) ? q.pane_id : null, at: Number.isFinite(q.asked_at) ? q.asked_at : null, who: isId(q.lane_id) ? q.lane_id : (isId(q.pane_id) ? q.pane_id : 'A worker') });
     }
     // Only a listener that failed is said: before the Composer starts there is no worker to ask.
     const down = res.state === 'failed' ? (str(res.reason, 200) || 'no reason given') : null;

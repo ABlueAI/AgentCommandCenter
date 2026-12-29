@@ -110,6 +110,21 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq([B.buildTask(pane('pty6', 'failed'), NOW).state, B.buildTask(pane('pty6', 'failed'), NOW).word], ['needs', 'Failed'], 'failed needs you');
   eq(B.buildTask(pane('pty7', 'working', { held: true }), NOW).state, 'held', 'held by Blue');
   eq(B.buildTask({ title: 'no id' }, NOW), null, 'no id: no task');
+  // S80 part 2c (d): a worker that waits for Blue's answer to its own question.
+  {
+    const ask = (st, o) => B.buildTask(pane('ptyq', st, { asks: true, askedAt: NOW - 3 * MIN, ...o }), NOW);
+    const a = ask('working');
+    eq([a.state, a.word, a.waitingMin, a.prompt], ['needs', 'Asks you', 3, null], 'a worker that asks waits on Blue, from when it asked');
+    eq(B.counts([a, B.buildTask(pane('ptyr', 'working'), NOW)]), { waiting: 1, onAgents: 1, ready: 0, queued: 0 }, 'it counts once, under Waiting on you, not On agents');
+    eq([ask('unknown', { staleFrom: 'working', lastOutputAt: NOW - 30 * MIN }).word, ask('working', { failedTries: 5 }).word, ask('working', { usageResetAt: NOW + MIN }).word], ['Asks you', 'Asks you', 'Asks you'], 'a long wait is not a stall, nor a usage stop');
+    eq([ask('attention', { lines: PERMISSION_LINES }).word, !!ask('attention', { lines: PERMISSION_LINES }).prompt, ask('failed').word, ask('working', { held: true }).word], ['Needs you', true, 'Failed', 'Held by Blue'], 'a pane that already needs him, or that he holds, keeps its own word');
+    eq(ask('exited').word, 'Exited', 'a closed pane asks nothing');
+    eq([ask('working', { askedAt: null }).word, ask('working', { asks: 'yes' }).word], ['Asks you', 'Working'], 'no time still asks; only true counts');
+    eq([B.keysForAction('interrupt', a, ''), B.keysForAction('interrupt', ask('turn ended'), '').reason], [{ ok: true, keys: '\u001b' }, 'not-working'], 'Interrupt still reaches a worker that asks while its turn runs, and no other');
+    const f = B.focusTask(a, NOW);
+    eq([f.state, f.queued, f.word, f.elapsed], ['working', true, 'Asks you', '3 min'], 'its In-focus card says Asks you, never Working');
+    assert(/Its card is above your conversation/.test(f.latest), 'and where to answer');
+  }
   const stalled = B.buildTask(pane('pty8', 'working', { lastOutputAt: NOW - 20 * MIN }), NOW);
   eq([stalled.state, stalled.stalled, stalled.word], ['needs', true, 'Stalled'], '20 minutes of silence: stalled, red');
   eq(B.buildTask(pane('pty9', 'working', { lastOutputAt: NOW - 19 * MIN }), NOW).stalled, false, '19 minutes: not stalled');
@@ -462,6 +477,30 @@ class Node {
 const doc = { createElement: (tag) => new Node(tag), createElementNS: (_ns, tag) => new Node(tag) };
 const byId = (root, id) => root.all((n) => n.attrs.id === id)[0] || null;
 const byAttr = (root, k, v) => root.all((n) => n.attrs[k] === v);
+
+process.stdout.write('\nDOM: a worker that waits for his answer (S80 part 2c (d))\n');
+{
+  const host = new Node('div');
+  const shown = [];
+  let there = true;
+  const live = { q1: pane('q1', 'working', { title: 'Login page', asks: true, askedAt: NOW - 2 * MIN }), q2: pane('q2', 'working', { title: 'Other' }) };
+  const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id], onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, onShowQuestion: (id) => { shown.push(id); return there; } });
+  stage.update(Object.values(live));
+  eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 1 · On agents 1 · Ready 0', 'it counts as waiting on you');
+  const node = host.all((n) => n.attrs['data-task'] === 'q1' && / mk-node-needs/.test(n.className))[0];
+  assert(node && /Asks you · waiting 2 min/.test(node.textContent), 'its node is red and says Asks you');
+  eq(host.all((n) => n.tagName === 'ARTICLE').length, 0, 'no second card: the question has its own above the conversation');
+  node.click();
+  const go = byAttr(host, 'data-action', 'showQuestion')[0];
+  assert(go && byAttr(host, 'data-action', 'interrupt').length === 1, 'its In-focus card leads to the question, and Interrupt stays');
+  go.click();
+  eq([shown, stage.state().notice || ''], [['q1'], ''], 'one click goes there');
+  there = false;
+  go.click();
+  assert(host.textContent.includes('That question is no longer open.'), 'a question that is gone is said');
+  stage.focusTask('q2');
+  eq(byAttr(host, 'data-action', 'showQuestion').length, 0, 'a worker that asks nothing has no such button');
+}
 
 process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\n');
 {

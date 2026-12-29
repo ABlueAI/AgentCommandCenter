@@ -293,6 +293,24 @@ async function scenarioQuestions() {
   await clickUntil('[data-question] [data-action="answer"]', () => second.got, 'the typed answer');
   out.second = second.got;
   out.xss = await run(`window.__askXss === 1`);
+  // The stage counts it, and his click there leads to the card, whatever the window's size.
+  const paneId = (await openPanes(1))[0];
+  await run(`document.getElementById('makoTab-brain').click(); true`);
+  const third = track(askBroker.ask(paneId, { question: 'Keep the old page?', options: ['Keep', 'Drop'] }));
+  const counts = () => run(`document.getElementById('makoStageCounts').textContent`);
+  await run(`window.__t.waitFor(() => /Asks you/.test(document.getElementById('makoStageField').textContent), 8000)`);
+  out.asksCounts = await counts();
+  const node = `#makoStageField [data-task="${paneId}"]`;
+  const goTo = '[data-action="showQuestion"]';
+  await clickUntil(node, () => run(`!!document.querySelector('${goTo}')`), 'the node');
+  await shot('worker-question-stage');
+  await clickUntil(goTo, () => run(`document.activeElement === document.querySelector('[data-question]')`), 'Go to the question');
+  out.asksInView = await run(`(() => { const r = document.querySelector('[data-question]').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`);
+  await sleep(700);
+  await clickUntil('[data-question] [data-action="answer"]', () => third.got, 'the third answer');
+  out.third = third.got;
+  await run(`window.__t.waitFor(() => /Waiting on you 0/.test(document.getElementById('makoStageCounts').textContent), 1500)`);
+  out.asksAfter = await counts();
   return out;
 }
 

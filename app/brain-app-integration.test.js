@@ -69,6 +69,9 @@ eq([Q.first && Q.first.answered, Q.first && Q.first.answer], [true, 'Port'], 'hi
 eq(Q.gone, true, 'and the card leaves');
 eq([Q.typed, Q.focused], ['Save now', true], 'a refresh keeps his typing and the cursor');
 eq([Q.second && Q.second.answered, Q.second && Q.second.answer], [true, 'Save now'], 'a typed answer reaches the worker');
+assert(/^Waiting on you 1 · On agents 0/.test(Q.asksCounts || ''), `a worker that asks counts under Waiting on you (${Q.asksCounts})`);
+eq(Q.asksInView, true, 'his click on the node, then Go to the question, brings the card into view');
+eq([Q.third && Q.third.answer, /^Waiting on you 0/.test(Q.asksAfter || '')], ['Keep', true], 'once answered, it stops counting at once, before the next read');
 const convo = S.convo || [];
 eq(convo.map((c) => c.entry), ['message', 'message', 'receipt', 'unreadable'], 'the log draws as two messages, a receipt mark and the unreadable count');
 assert(convo[0] && convo[0].from === 'blue' && /Fix the login page/.test(convo[0].text), "Blue's message is drawn as his");

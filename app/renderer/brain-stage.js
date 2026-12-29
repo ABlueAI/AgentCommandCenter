@@ -45,6 +45,7 @@
   // 0 on `turn ended` or `idle`) stall a pane too, as the control room's header says.
   const STALL_FAILED_TRIES = 5;
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
+  const ASKS_LINE = 'It asked you a question. Its card is above your conversation with Mako.';
   const MAX_PROMPT_LINES = 40;
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
 
@@ -237,7 +238,7 @@
     if (!task) return { ok: false, reason: 'task-gone' };
     if (action === 'interrupt') {
       // A pane stalled on failed tries while its status is `failed` has no turn running: no Esc (#772).
-      return task.state === 'working' || (task.stalled && task.status !== 'failed') ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
+      return task.state === 'working' || (task.stalled && task.status !== 'failed') || (task.asks && task.status === 'working') ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
     }
     if (task.state !== 'needs' || !task.prompt) return { ok: false, reason: 'no-prompt' };
     if (promptSignature(task.prompt) !== clickedSignature) return { ok: false, reason: 'prompt-changed' };
@@ -273,6 +274,9 @@
    *   ended with a `failed` receipt shows "Failed", never "Turn ended"; any other value, or a pane
    *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
    *   can't mark a pane that is working again.
+   * asks, askedAt: S80 part 2c (d): true while the worker waits for Blue's answer to its own question
+   *   (composer-questions-read), and when it asked. It counts as waiting on Blue, though its pane
+   *   still says working; a pane that already needs him, or that he holds, keeps its own word.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -315,6 +319,12 @@
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
     if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
+    if (p.asks === true && task.state !== 'needs' && task.state !== 'held') {
+      const asked = num(p.askedAt);
+      task.state = 'needs'; task.asks = true; task.word = 'Asks you'; task.latest = ASKS_LINE;
+      if (asked !== null) { task.since = asked; task.waitingMin = minutes(t - asked); }
+      return task; // it waits for him, so it is neither stalled nor out of usage
+    }
     // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
@@ -567,6 +577,7 @@
     // A stalled task that is still running keeps Interrupt (Esc), the thing Blue wants then; one
     // stalled on failed tries whose turn ended on an error (status `failed`) needs him instead.
     if (task.stalled && task.status !== 'failed') return 'working';
+    if (task.asks) return 'working'; // its question has a card of its own; Interrupt still works
     if (task.state === 'needs') return task.prompt && task.prompt.kind === 'permission' ? 'permission' : 'question';
     if (task.state === 'ended' || task.state === 'exited') return 'finished';
     return 'working';
@@ -578,7 +589,8 @@
     const state = focusState(task);
     // #872: a queued or status-unknown pane (node state idle) is not working: its chip carries the
     // node's own word (Queued, Status unknown, Waiting for reset at ...), never "Working".
-    const queued = state === 'working' && task.state === 'idle';
+    // So does one that asks him something: "Asks you", never "Working".
+    const queued = state === 'working' && (task.state === 'idle' || task.asks === true);
     return {
       state,
       queued,
@@ -1218,6 +1230,11 @@
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
           log('[brain] REFUSED: the In-focus card could not be drawn (card-refused)\n');
+        }
+        if (task.asks && typeof d.onShowQuestion === 'function') {
+          const go = h(doc, 'button', 'mk-btn mk-btn-primary', 'Go to the question', { type: 'button', 'data-action': 'showQuestion' });
+          go.addEventListener('click', () => { if (d.onShowQuestion(task.id) !== true) notice('That question is no longer open.'); });
+          right.appendChild(go);
         }
         right.appendChild(card);
         if (st.peekId === task.id) right.appendChild(drawPeek(task));

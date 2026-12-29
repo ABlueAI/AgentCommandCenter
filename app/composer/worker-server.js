@@ -69,7 +69,7 @@ function createAskBroker(deps) {
     // The question text is the worker's: it goes to Blue's card and the log's reason as data only.
     const res = d.log.append({ kind: 'state', pane_id: paneId, to: 'needs_you', reason: `asked Blue a question (${questionId})` });
     const problems = res && res.ok === true ? [] : [`question not recorded: ${(res && res.reason) || 'no answer from the event log'}`];
-    const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, resolve: null, timer: null, expired: false };
+    const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, at: Date.now(), resolve: null, timer: null, expired: false };
     const answered = new Promise((resolve) => { q.resolve = resolve; });
     // The worker stops waiting (the wait ran out, or its request was cancelled): the card stays up
     // for Blue; the worker is told it isn't answered yet, never given a guess.
@@ -129,7 +129,7 @@ function createAskBroker(deps) {
     }
   }
 
-  const pending = () => [...open.entries()].map(([id, q]) => ({ question_id: id, pane_id: q.pane_id, question: q.question, options: q.options, waiting: !q.expired }));
+  const pending = () => [...open.entries()].map(([id, q]) => ({ question_id: id, pane_id: q.pane_id, question: q.question, options: q.options, waiting: !q.expired, asked_at: q.at }));
 
   return { ask, answer, dropPane, pending };
 }

@@ -458,6 +458,10 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   above the conversation, as text. Only Blue's own click answers. A card leaves by itself only once
   its answer reached the worker; an answer that came too late, a worker that stopped waiting or one
   that ended is said on the card, which stays until Blue closes it.
+  A worker that still waits (`waiting`, with `asked_at`, ms) also counts under "Waiting on you": its
+  node turns red and says "Asks you" (`brain-stage.js` `buildTask`, `asks`), unless the pane already
+  needs Blue or he holds it, and its In-focus card has "Go to the question". A failed read keeps the
+  last one, as the cards do.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only

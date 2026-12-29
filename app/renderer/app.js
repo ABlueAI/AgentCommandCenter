@@ -2098,6 +2098,9 @@ function brainResolveProject(t) {
   t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
+// S80 part 2c (d): the panes whose worker waits for Blue's answer, pane id -> { id, at } (the question
+// and when it was asked), from the last good read of the questions (brainAskingNote).
+let brainAsking = new Map();
 // opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
 function brainInput(id, opts) {
   const t = terms.get(id);
@@ -2114,6 +2117,7 @@ function brainInput(id, opts) {
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
+    asks: brainAsking.has(id), askedAt: brainAsking.has(id) ? brainAsking.get(id).at : null,
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
@@ -2164,6 +2168,39 @@ document.addEventListener('visibilitychange', () => { if (brainStageStale && bra
 let brainQuestions = null;
 let brainQuestionsBusy = false;
 let brainQuestionsLogged = '';
+// A worker that waits for his answer counts as "Waiting on you" on the stage (brain-stage.js `asks`).
+// A read that failed keeps the last one, as the cards do; the line above the conversation says so.
+function brainAskingNote(res) {
+  if (!res.ok) return;
+  const next = new Map();
+  for (const q of res.questions) if (q.waiting && q.pane) next.set(q.pane, { id: q.question_id, at: q.at });
+  const key = (m) => JSON.stringify([...m]);
+  if (key(next) === key(brainAsking)) return;
+  brainAsking = next;
+  brainActivityNote();
+  brainRefreshSoon();
+}
+// "Go to the question" on the In-focus card. False when its card is gone.
+function brainQuestionShow(paneId) {
+  const q = brainAsking.get(paneId);
+  const card = q && document.querySelector(`#makoWorkerQuestions [data-question="${q.id}"]`);
+  if (!card) return false;
+  card.scrollIntoView({ block: 'center' });
+  card.tabIndex = -1; // the card, never an answer button: a stray Enter must not answer
+  (card.querySelector('textarea') || card).focus({ preventScroll: true });
+  return true;
+}
+function brainQuestionAnswer(id, text) {
+  return cc.composerQuestionAnswer({ question_id: id, answer: text }).then((r) => {
+    // The worker has its answer: the stage says so now, not at the next read. A fault here must not
+    // make a sent answer look unsent.
+    if (r && r.ok === true) {
+      try { brainAskingNote({ ok: true, questions: [...brainAsking].filter(([, q]) => q.id !== id).map(([pane, q]) => ({ pane, question_id: q.id, at: q.at, waiting: true })) }); }
+      catch (e) { brainQuestionsLog('stage-not-updated', e); }
+    }
+    return r;
+  });
+}
 function brainQuestionsLog(reason, e) { appendLog(`[brain] REFUSED: a worker's question (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`); }
 function brainQuestionsRefresh() {
   const conv = window.ccBrainConversation;
@@ -2174,13 +2211,14 @@ function brainQuestionsRefresh() {
     host.id = 'makoWorkerQuestions';
     host.className = 'mk-convo-cards';
     log.parentNode.insertBefore(host, log);
-    brainQuestions = conv.createQuestionCards(document, host, { answer: (id, text) => cc.composerQuestionAnswer({ question_id: id, answer: text }), log: brainQuestionsLog });
+    brainQuestions = conv.createQuestionCards(document, host, { answer: brainQuestionAnswer, log: brainQuestionsLog });
   }
   brainQuestionsBusy = true;
   Promise.resolve()
     .then(() => cc.composerQuestionsRead())
     .then((res) => conv.readQuestions(res), (e) => ({ ok: false, reason: 'read-failed', error: e }))
     .then((res) => {
+      brainAskingNote(res);
       brainQuestions.show(res);
       const bad = res.ok ? (res.unreadable ? 'question-unreadable' : '') : res.reason;
       if (bad && bad !== brainQuestionsLogged) brainQuestionsLog(bad, res.error);
@@ -2673,6 +2711,7 @@ function startBrainStage() {
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+      onShowQuestion: (id) => brainQuestionShow(id),
       // S18: a "Ready to merge" row opens its PR on GitHub, through open-external's URL check.
       onOpenReadyPr: (n) => (Number.isInteger(n) && n > 0
         ? cc.openExternal(`https://github.com/ABlueAI/AgentCommandCenter/pull/${n}`)
