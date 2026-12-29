@@ -5,33 +5,38 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged since the last status (verified: GitHub's REST API, read 2026-12-29 about 13:00 UTC,
-  PR sweeper):** 9 PRs, merged 2026-12-28 between 22:43 and 22:45 UTC by ABlueAI: #899 (S74, type
-  to a pane by real key presses), #1084 (the shark's restart after a graphics reset), #1085 (Remove
-  test, submodules), #1078 (three small fixes; adds checklist step 127), #1072 (Codex panes start
-  with connected apps off, sensitive), #1004 (S18, the Activity list), #1059 (S82, a topic survives
-  a Composer restart), #1067 (Fix #1011, one shared comment strip) and #1036 (the lost-account
-  guide). This PR also carries #1086 (the status PR of 2026-12-28, marked ready, not merged) and
-  replaces it. S18, S74 and S82 stay as they are on `main`: this fire didn't check their "Done
-  when" (not verified).
-- **Open PRs (verified: REST, this fire):** 144 open, 69 of them marked ready (READY TO MERGE not
-  re-checked this fire), 44 with `waits-for-merge`, 18 with `builds-ahead`, 7 with `needs-blue`.
-- **Moved by this fire (verified: its pushes and edits):** `main` 88c7a45 merged into #849, #910,
-  #1118, #984, #1023, #1022 and #1054 (each conflicted with `main`: the S74 plan row in the first
-  four, plus a test assertion in #910; one export or state line in `app/renderer/brain-stage.js` in
-  the last three; both sides kept). The waits of #849 and #910 on #899 are over and their
-  `waits-for-merge` labels are removed; #1023, #1022 and #1054 now wait for ready #1050 instead of
-  #1004. Each needs CI on its new head, then its builder's remaining steps.
-- **Left for the next fire (verified: `git merge-tree` on every open head, this fire):** drafts
-  #1151, #1097, #1070, #1047, #1024, #1014, #995, #971 and #826 still conflict with `main` in app
-  code (most in `app/renderer/brain-stage.js`, after #1004); #676 and #134 conflict but are older.
-  No ready PR conflicts with `main`. Job E took no PR this fire (the 8-PR limit).
-- **Asks for Blue (not re-read this fire):** `needs-blue` is on #1109, #1106, #979, #838, #826,
-  #676 (R6, parked, D-158) and #134 (S24); #1012 and #804 both fix #768 (worker F recommends
+- **Merged since the last status (verified: GitHub's REST API, read 2026-12-29 about 16:20 UTC,
+  PR sweeper):** 8 more PRs, merged 2026-12-29 by ABlueAI, between 15:33 and 15:34 UTC: #999 (S80
+  part 2c (d), the workers' ask listener, off by default), #1031 (Resume keeps "Hard task"), #1064
+  (three follow-ups) and #902 (S99, Google Calendar read only); between 16:10 and 16:11 UTC: #982
+  (the second review survives a `main` merge that only resolves a conflict; S62), #986 (Page Reader
+  report and Video Scout leftovers), #842 (plan change: S98 starts with a trial part, D-181) and
+  #978 (Resume waits for Claude status). All but #842 are sensitive. The 9 PRs of 2026-12-28 and
+  #1086's entries are below in the Log. No plan row is marked DONE: this fire checked no row's
+  "Done when" (not verified).
+- **Open PRs (verified: REST, this fire):** 155 open, 78 of them marked ready (READY TO MERGE not
+  re-checked this fire), 40 with `waits-for-merge`, 23 with `builds-ahead`, 8 with `needs-blue`.
+- **Moved by this fire (verified: its pushes and edits):** `main` 010f72a merged into #1035, #901,
+  #545 and #1057, each of whose blockers merged today. #1035 and #1057 no longer wait (labels
+  removed; #1057's code merge passed a security-reviewer check); #901 now waits for ready #1012
+  and #545 for ready #1161. Each needs CI on its new head, then its builder's remaining steps.
+- **Left for the next fire (verified: `git merge-tree` on every open head, this fire):** waits
+  over but conflicting with `main` in code: #989 (the pane-start pin) and #981 (`app/main.js`,
+  `app/session-memory.js`), both PTY or start-up code; #1047, #1024 and #1014
+  (`app/renderer/brain-stage.js`); #1030 (rule files, its builder's). #1071's wait on #902 is over
+  and it is clean, but it was pushed minutes before this fire, so it was left to its builder.
+  Other drafts conflicting with `main`: #1118, #1097, #1096, #1094, #1093, #1080, #1070, #1025,
+  #987, #984, #971, #944, #917, #826, #804, #757, #676 and #134. No ready PR conflicts with `main`.
+  Job E took no PR this fire (the 8-PR limit and the pacing budget).
+- **Asks for Blue (not re-read this fire):** `needs-blue` is on #1182, #1180, #1042, #979, #838,
+  #826, #676 (R6, parked, D-158) and #134 (S24); #1012 and #804 both fix #768 (worker F recommends
   keeping #1012; Blue picks).
 - **Build mode:** full tilt for the scheduled workers until 2026-12-30 1 PM Eastern (D-174,
   D-175), ended by hand at that time.
-- **PR sweeper schedule:** this fire started at 07:37 Eastern, a default hour (verified: its clock).
+- **PR sweeper schedule:** this fire started at 11:11 Eastern, outside the 6-hour default; full
+  tilt runs until 2026-12-30 1 PM Eastern (D-174, D-175), but no full-tilt read-back is recorded
+  under docs/SWEEPER.md "Build modes" (verified: its clock and `main`), so its report carries the
+  schedule NOT READY line.
 - **Blue's newest open steps:** BLUE-CHECKLIST.md steps 127, 122 and 120 (builder's reading of
   the checklist).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack
@@ -41,6 +46,24 @@ history below stays the record. The Log below is the coverage record Job D reads
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
+
+Updated 2026-12-29 by the PR sweeper's second status update of the day (covers main up to 010f72a:
+PR #999: S80: part 2c (d), first piece: the workers' ask listener starts with the Composer (off by
+default) (sensitive); PR #1031: Resume and Start fresh keep "Hard task": the model and effort are
+stored and passed again (worker F item 0 (3)) (sensitive); PR #1064: Follow-ups: a Claude report's
+follow-up never goes to Gemini; Try again names the Terminals tab; a minimized window stops the brain
+tab's redraws (sensitive); PR #902: S99: Google Calendar joins the connected apps, read only
+(sensitive); PR #982: Leftovers: the second review survives a main merge that only resolves a
+conflict; S62 drops a fixed gap (worker E item 11) (sensitive); PR #986: Reports and leftovers: a
+Page Reader report survives a restart; Claude Video Scout's leftover folders (worker B item 8)
+(sensitive); PR #842: Plan change: S98, the star map, starts with a trial part (D-181); PR #978:
+Resume waits for Claude status at start-up; past 20 s it says "reopen this pane" (worker F item 4b)
+(sensitive). No plan row becomes `DONE` (summaries: each PR's title; verified: GitHub's REST API,
+read 2026-12-29 about 16:20 UTC, shows them merged on 2026-12-29 between 15:33 and 16:11 UTC by
+ABlueAI).) The sweeper merged `main` 010f72a into #1035, #901, #545 and #1057 on 2026-12-29 about
+16:20 to 16:30 UTC, keeping both sides of each conflict; #1035 and #1057 no longer wait, #901 now
+waits for #1012 and #545 for #1161 (verified: `git merge-tree` against `main` 010f72a and the 77
+ready PRs, PR sweeper).
 
 Updated 2026-12-29 by the PR sweeper's first status PR of the day (covers main up to 88c7a45: PR
 #899: S74: type to a pane by real key presses in the running app, then close it; PR #1084: Issue
