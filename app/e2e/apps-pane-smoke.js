@@ -156,6 +156,8 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   if (after('--tools') !== 'ToolSearch') fail(`--tools is ${after('--tools')}`);
   if (after('--effort') !== 'medium') fail(`--effort is ${after('--effort')}`);
   if (!argv.includes('--no-chrome')) fail('no --no-chrome');
+  // An empty argument, so it must survive the Windows launch line.
+  if (after('--setting-sources') !== '') fail(`--setting-sources is ${JSON.stringify(after('--setting-sources'))}`);
   // The opening check arrives as one argument, after --settings, through the Windows launch line.
   if (argv.indexOf('--settings') !== argv.length - 3 || !String(argv.at(-1)).startsWith("Mako's check before anything else.")
     || !String(argv.at(-1)).includes('Google Drive (tools named mcp__claude_ai_Google_Drive__')) fail(`the opening check is not the last argument (${JSON.stringify(argv.at(-1)).slice(0, 120)})`);

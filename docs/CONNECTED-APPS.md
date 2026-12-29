@@ -264,7 +264,10 @@ one each time the apps pane opens and deletes it when the pane closes. It also d
 ends the pane's process, when Blue unticks an app that open pane has: off means off at once, not at
 the next opening (Mako main's test, 2026-12-23). The apps pane's `--settings` also carries
 `crossSessionInbound: "refuse"` (no message from another Claude session reaches it) and
-`syncClaudeAiPlugins: false` (no plugin synced from the Claude account).
+`syncClaudeAiPlugins: false` (no plugin synced from the Claude account). Its launch line has
+`--setting-sources ""`, so no user, project or local settings file is read: only Mako's own
+`--settings` (and managed settings, if the PC has any) decides its apps, tools and hooks. Things
+Blue sets in his own Claude Code settings, such as a default model, don't reach this pane.
 
 The apps pane's launch line ends with one opening prompt, after `--settings`
 (`connector-launch.appsPaneOpeningPrompt`): it names each ticked app and its tool prefix, asks the
