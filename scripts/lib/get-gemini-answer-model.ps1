@@ -45,12 +45,17 @@ function Get-GeminiAnswerModel {
         $chats = Join-Path (Join-Path $GeminiHome '.gemini') 'tmp'
         if (Test-Path -LiteralPath $chats -PathType Container) {
             foreach ($file in @(Get-ChildItem -LiteralPath $chats -Recurse -File -Filter 'session-*.jsonl' -ErrorAction Stop)) {
-                foreach ($line in [IO.File]::ReadLines($file.FullName)) {
-                    if ($line.IndexOf('"type":"gemini"', [StringComparison]::Ordinal) -lt 0) { continue }
-                    $name = [string]($line | ConvertFrom-Json).model
-                    if (-not $name) { $whole = $false }
-                    elseif (-not $models.Contains($name)) { $models.Add($name) }
+                # Closed in every case: Windows PowerShell leaves a ReadLines loop's file open after a fault.
+                $reader = New-Object System.IO.StreamReader($file.FullName)
+                try {
+                    while ($null -ne ($line = $reader.ReadLine())) {
+                        if ($line.IndexOf('"type":"gemini"', [StringComparison]::Ordinal) -lt 0) { continue }
+                        $name = [string]($line | ConvertFrom-Json).model
+                        if (-not $name) { $whole = $false }
+                        elseif (-not $models.Contains($name)) { $models.Add($name) }
+                    }
                 }
+                finally { $reader.Dispose() }
             }
         }
     }
