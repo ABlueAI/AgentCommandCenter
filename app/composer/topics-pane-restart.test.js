@@ -79,7 +79,7 @@ function mako() {
     log: (l) => logs.push(l),
   });
   pane = createComposerPane({
-    readSettings: () => settings, composerApp, platform: process.platform === 'win32' ? 'win32' : 'linux',
+    readSettings: () => settings, isPaused: () => false, composerApp, platform: process.platform === 'win32' ? 'win32' : 'linux',
     reservePaneId: () => host.reservePaneId(),
     mintSessionId: () => `0f8fad5b-d9cb-469f-a165-${String(++sid).padStart(12, '0')}`,
     prepare: () => host.prepare(), startPane: (r) => host.startPane(r), endPane: (id) => host.endPane(id),
