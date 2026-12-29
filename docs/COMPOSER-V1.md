@@ -313,7 +313,11 @@ S18 builds the stage, the shark and the task nodes; S81 adds what S18 leaves out
   (Esc); a finished one shows its READY TO MERGE or NOT READY line, Open PR, What next? and Archive.
   Hover shows one line.
 
-## V9. "What Mako knows" (click the shark)
+## V9. "What Mako knows" (the Mako button)
+
+It opens from the Mako button on the brain tab's stage. A click on the shark's body opens the star
+map's nebula instead, once row S98's part 2 moves it (D-181; Blue, 2026-12-25: "yes clicking should
+open the nebula").
 
 A panel over the right side: today's brief, recent decisions with dates, recent session notes, a vault
 search box (plain text search), and **"What Mako is unsure of"**: things it can't confirm, so a guess
@@ -438,7 +442,8 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
    AGENTS.md says the builder marks its PR ready; S80's PR updates that wording to name the app.
 4. **One READY TO MERGE list, computed by the app.** The app computes the list once, by AGENTS.md's
    rules (CI green on the head, the review loop's verdict line as in item 3, Codex's pass under
-   hard rule 9 or D-091's Claude-alone path, the TLDR's line, a clean merge-order test-merge), in
+   hard rule 9 or, while Codex's quota is exhausted, Claude's two reviews (D-091 with D-182's
+   second review), the TLDR's line, a clean merge-order test-merge), in
    the order "Merge order" gives. It reuses `app/commander-read.js` (S67's reader) for its paging,
    fork filter, runner-lock parsing and fixed error codes, but reads with the agent token (item 3)
    and per repository on the rail, and adds what that reader doesn't read: checks, reviews,

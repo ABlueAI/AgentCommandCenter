@@ -313,6 +313,24 @@ const LEDGER = 'admission-ledger.json';
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
+  // Worker F queue item 8: a Git failure is a refused invoke, never an empty list that the window
+  // would show as "No active agents".
+  {
+    const r = await bootMain({}, { execFile(command, args, options, callback) {
+      const error = Object.assign(new Error('git failed'), { code: 128, stderr: 'fatal: not a git repository' });
+      callback(error, '', 'fatal: not a git repository');
+    } });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    let refusal = null;
+    let answer;
+    try { answer = await handled.get('list-worktrees')(trusted, r.userDataDir); } catch (err) { refusal = err; }
+    assert(answer === undefined && refusal && /^list-worktrees refused: exit-128/.test(refusal.message),
+      `a failed git worktree list rejects the invoke with its reason, not [] (got ${refusal ? refusal.message : JSON.stringify(answer)})`);
+    assert(r.record.sent.some((line) => /^list-worktrees refused: exit-128/.test(line)), 'and the reason reaches the window and Logs');
+    assert(/exit-128: fatal: not a git repository/.test(refusal.message), `the refusal carries Git's own words (got ${refusal.message})`);
+  }
+
   // Issue #520: an unreadable projects folder still gives an empty list (the window opens), but the
   // reason reaches the window and Logs instead of being swallowed.
   {
@@ -814,9 +832,11 @@ const LEDGER = 'admission-ledger.json';
           if (filePath === file && unreadable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
           return fs.readFileSync(filePath, ...args);
         },
-        writeFileSync(filePath, ...args) {
-          if (filePath === file && raceFirstSave) fs.writeFileSync(file, '{just appeared', { flag: 'wx' });
-          return fs.writeFileSync(filePath, ...args);
+        // A first save writes a temporary file whole, then links it into place (app/settings-file.js):
+        // the other file appears in that gap, just before the link.
+        linkSync(from, to) {
+          if (to === file && raceFirstSave) fs.writeFileSync(file, '{just appeared', { flag: 'wx' });
+          return fs.linkSync(from, to);
         },
       };
       const { record } = await bootMain({}, { userDataDir, mainFs });
@@ -1439,6 +1459,19 @@ const LEDGER = 'admission-ledger.json';
         assert(readBack && readBack.uiSharkGlow && readBack.uiSharkGlow.hot === '#FFB04A', 'a stored bad uiSharkGlow does not stop settings.json being read (the renderer falls back to Dusk\'s glow)');
         const otherSave = await saveSettings(trusted, { theme: 'obsidian' });
         assert(otherSave.theme === 'obsidian', 'and saving another key still works');
+        fs.writeFileSync(settingsPath, savedText);
+      }
+      {
+        // S81: the shark's look, one of the colour family's ids, checked on save.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [['blend', 'a renderer look outside the colour family'], ['Orion', 'a name instead of an id'], ['', 'an empty string'], [3, 'a number'], [null, 'null'], [['dusk'], 'a list']]) {
+          let err;
+          try { await saveSettings(trusted, { uiSharkLook: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `uiSharkLook: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okLook = await saveSettings(trusted, { uiSharkLook: 'orion', uiSharkGlow: { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 } });
+        assert(okLook.uiSharkLook === 'orion' && okLook.uiSharkGlow.hot === '#ffd1e8', 'a look on the list saves, with its glow in the same save');
         fs.writeFileSync(settingsPath, savedText);
       }
 

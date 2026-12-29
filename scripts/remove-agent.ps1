@@ -8,10 +8,11 @@
   Files Git ignores (build output, node_modules, a local .env) are not checked here and are deleted
   with the folder, as Git's own `worktree remove` does. When Mako runs it, Mako refuses first
   (app/agent-remove.js, checkOldAgentFolder): any ignored file other than packages, caches and logs,
-  a lock, and an open Mako pane; and it passes -IgnoredDigest, so this script refuses (code 3) when
+  a lock, an open Mako pane, and another program holding the folder; and it passes -IgnoredDigest, so this script refuses (code 3) when
   Git's list of ignored paths changed after that check. A link or junction inside the folder that Git
   doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
-  never followed, so the files it points at stay (issue #810). A worktree that Git itself won't
+  never followed, so the files it points at stay (issue #810); if Git's remove then fails, each cut
+  link is put back with its own kind and target, and one that can't be is named. A worktree that Git itself won't
   remove because of submodules (a checked-out submodule, or a `modules` folder that
   `git submodule deinit` left in its Git folder) and a folder inside it that holds its own .git
   (another repository) are refused with code 3 before any link is cut, and a folder that is itself
@@ -214,6 +215,22 @@ if ($IgnoredDigest) {
         exit 3
     }
 }
+# Each link's kind and target, read before any cut, so a failed Git remove can put it back as it
+# was (worker E's queue, 2026-12-24: "put the packages link back when Git fails after cutting it").
+# Get-Item's LinkType and Target work in Windows PowerShell 5.1 and PowerShell 7 (Target is a list in
+# 5.1, one string in 7). A link whose kind or target can't be read is cut all the same, and is named
+# as still cut if Git's remove fails.
+$linkKinds = @{}
+foreach ($link in $links) {
+    $kind = $null
+    $target = $null
+    try {
+        $item = Get-Item -LiteralPath $link.FullName -Force -ErrorAction Stop
+        $kind = [string]$item.LinkType
+        $target = [string](@($item.Target) | Where-Object { $_ } | Select-Object -First 1)
+    } catch { }
+    $linkKinds[$link.FullName] = @{ Kind = $kind; Target = $target; IsDirectory = ($link -is [System.IO.DirectoryInfo]) }
+}
 $cut = New-Object 'System.Collections.Generic.List[string]'
 foreach ($link in $links) {
     try {
@@ -232,7 +249,51 @@ foreach ($link in $links) {
 
 & $GitExe -c core.fsmonitor=false worktree remove $worktreePath
 if ($LASTEXITCODE -ne 0) {
-    $done = if ($cut.Count -gt 0) { " Its links were already cut, so recreate any you still need: $($cut -join ', ')." } else { '' }
+    # Git drops its record of a worktree even when deleting its files fails part way, so links are put
+    # back only while Git still lists the folder and the folder is there, as the new path does
+    # (app/agent-remove.js, cutAndRemove). Otherwise nothing is made inside a half-deleted folder.
+    $listed = $null
+    $listing = @(& $GitExe -C $repoRoot worktree list --porcelain)
+    if ($LASTEXITCODE -eq 0) {
+        $listed = @($listing | Where-Object { "$_".StartsWith('worktree ') } | ForEach-Object {
+            try { [System.IO.Path]::GetFullPath("$_".Substring(9)).TrimEnd('\', '/') } catch { "$_".Substring(9) }
+        }) -contains $rootFull
+    }
+    if ($listed -ne $true -or -not [System.IO.Directory]::Exists($rootFull)) {
+        $record = if ($null -eq $listed) { 'Git''s list of worktrees could not be read' } elseif ($listed) { 'Git still lists it' } else { 'Git no longer lists it' }
+        $files = if ([System.IO.Directory]::Exists($rootFull)) { 'the folder is still there' } else { 'the folder is gone' }
+        $cutText = if ($cut.Count -gt 0) { " No link was put back; these links are cut: $($cut -join ', ')." } else { '' }
+        throw "Could not remove the worktree, and Git may have removed part of it: $record, and $files. Close what holds it, then check the folder and ""git worktree list"" by hand.$cutText Worktree: $worktreePath"
+    }
+    # Git refused and the folder stays, so each link cut above is put back as it was: same kind
+    # (junction or symbolic link), same target, read again after it is made. One that can't be made,
+    # or reads back different, is named as still cut; a wrong one is cut again first, and one that
+    # can't be cut again is named for a check by hand. Nothing is ever made where something already is.
+    $putBack = New-Object 'System.Collections.Generic.List[string]'
+    $stillCut = New-Object 'System.Collections.Generic.List[string]'
+    $checkByHand = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($path in $cut) {
+        $was = $linkKinds[$path]
+        if (-not $was -or -not $was.Target -or ($was.Kind -ne 'Junction' -and $was.Kind -ne 'SymbolicLink')) { $stillCut.Add($path); continue }
+        if (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) { $stillCut.Add($path); continue }
+        $made = $false
+        try {
+            [void](New-Item -ItemType $was.Kind -Path $path -Target $was.Target -ErrorAction Stop)
+            $made = $true
+            $now = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            $nowTarget = [string](@($now.Target) | Where-Object { $_ } | Select-Object -First 1)
+            if (([string]$now.LinkType -eq $was.Kind) -and ($nowTarget -eq $was.Target)) { $putBack.Add($path); continue }
+        } catch { }
+        if (-not $made) { $stillCut.Add($path); continue }
+        try {
+            if ($was.IsDirectory) { [System.IO.Directory]::Delete($path, $false) } else { [System.IO.File]::Delete($path) }
+            $stillCut.Add($path)
+        } catch { $checkByHand.Add($path) }
+    }
+    $done = ''
+    if ($putBack.Count -gt 0) { $done += " Its links were put back as they were: $($putBack -join ', ')." }
+    if ($stillCut.Count -gt 0) { $done += " These links are still cut, so recreate any you still need: $($stillCut -join ', ')." }
+    if ($checkByHand.Count -gt 0) { $done += " These links came back different and could not be cut again, so check them by hand: $($checkByHand -join ', ')." }
     throw "Could not remove the worktree.$done"
 }
 foreach ($path in $cut) { Write-Host "Cut the link $path (its target was left alone)" }

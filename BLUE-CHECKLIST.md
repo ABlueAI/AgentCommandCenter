@@ -1382,7 +1382,10 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
     S20's PR.
 - [ ] **56. Memory setup.** **About an hour over 2 days**, after step 54, once S48's PR (#411)
-  is merged (S48 builds the nightly tidy this step turns on). How it works:
+  is merged (S48 builds the nightly tidy this step turns on), and once #938 (vault pull: Blue's
+  edits are committed first, and an edit left in Git's stash stops the sync) is merged too: before
+  it, a pull during a save could take an unsynced edit out of its note and still report success
+  (worker E's queue, 2026-12-24). How it works:
   [docs/VAULT-MEMORY.md](docs/VAULT-MEMORY.md). Every line below is PowerShell and starts with
   the `cd` it needs, so each one can be pasted on its own. It assumes your Mako checkout is
   `D:\Workspace\agent-command-center` and your vault is `D:\Workspace\Mako-Vault` (step 31's
@@ -1510,15 +1513,20 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     Tell an agent whether it tidied what it should.
   - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/System/Nightly/`
     and the log above say why. Two failures need you in the vault folder. **"Refused to pull"**:
-    a change to the vault's `AGENTS.md`, `CLAUDE.md` or a `.gitignore` arrived from GitHub. Look
-    at it on github.com (`mako-vault` > Commits); only if it is yours, run
-    `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. If the message
-    says the change is outside `Mako/` (`.obsidian/` included) or adds a link, never pull it by
-    hand: delete that file or link in `mako-vault` on github.com (or ask an agent to), and the
-    next sync goes on by itself. **A conflict**
+    a change to the vault's top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore` arrived from GitHub. Look at it on github.com
+    (`mako-vault` > Commits); only if it is yours, run
+    `cd D:\Workspace\Mako-Vault; git rebase --autostash <commit>` once on that PC, with the
+    commit the message names (never a plain `git pull`, which would skip the other checks). If the message
+    says the change is outside `Mako/` (`.obsidian/` included), is a file the sync never carries
+    (a Git file under `Mako/`, such as `.gitignore`, `.gitattributes` or `.gitmodules`, included)
+    or adds a link, never pull it by hand: delete that file or link in `mako-vault` on github.com (or ask an agent to), and the
+    next sync goes on by itself. A message that a change "goes through a link" (already in the
+    vault folder on this PC) means removing that link from the vault folder on that PC; every
+    sync refuses again until it is gone. **A conflict**
     (you and the tidy changed the same file, such as a project's `Handoff.md`): ask an agent to resolve
-    it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
-    finish with `git rebase --continue`. **"Refused to sync: it would remove"**: more than half of
+    it, or run `cd D:\Workspace\Mako-Vault; git rebase --autostash <commit>` with the commit the
+    message names (never a plain `git pull`), keep the right side and finish with
+    `git rebase --continue`. **"Refused to sync: it would remove"**: more than half of
     the notes were deleted or moved at once (a renamed `Mako` folder, say); put them back, or, if
     you meant it, run `cd D:\Workspace\Mako-Vault; git add -A Mako; git commit -m "Remove notes"`
     once. To turn it all off on a PC (the config and the vault stay):
@@ -2381,6 +2389,20 @@ refusal until it is done.
     as a follow-up on the PR (D-095, both conditions).
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
+
+## From the three small fixes PR (#1078, the Page Reader's cut-page line)
+
+- [ ] **127. Re-run `scripts\sync-roles.ps1` once after PR #1078 merges.** **About 2 minutes** (builder's
+  estimate), on every PC Mako runs on (H1 and the laptop). If step 113 or 118 is still open, one run
+  after all of those PRs have merged covers this step too.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The PR changes the Page Reader's instructions, and Mako reads them from your Windows
+    profile, where only this script puts them.
+  - Until you do, the Page Reader works as before: it doesn't say when a very long page was cut, and
+    Mako shows no warning about it. The PR's other two fixes don't need this step.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 127 done", or an agent finds the new instructions in your
+    profile. It ticks this with the date.
 
 ## From your Duet decision (2026-12-17, D-151)
 

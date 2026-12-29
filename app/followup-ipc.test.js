@@ -105,8 +105,27 @@ runAsyncSuite('followup-ipc', async () => {
     assert(result.ok && result.attempts === 1 &&
       Object.values(result.usage).every((value) => value === null),
     'missing provider metadata yields an explicit attempt count and unknown token counts');
-    assert(counters.logs.length === 1 && counters.logs[0].endsWith('attempts=1 prompt=? output=? total=?'),
+    assert(counters.logs.length === 1 && counters.logs[0].endsWith('attempts=1 prompt=? output=? total=? finish=UNKNOWN'),
       'absent token counts are logged as unknown');
+    assert(result.finishReason === 'UNKNOWN', 'a child that names no finish reason is UNKNOWN, never assumed STOP');
+  }
+
+  // ── why the answer ended (worker D 3c): a bounded word, never the provider's raw string ───────
+  {
+    for (const [given, expected] of [
+      ['STOP', 'STOP'], ['MAX_TOKENS', 'MAX_TOKENS'], ['SAFETY', 'SAFETY'], ['RECITATION', 'RECITATION'],
+      ['OTHER', 'OTHER'], ['<b>made up</b>', 'UNRECOGNIZED'], [42, 'UNKNOWN'], [null, 'UNKNOWN'],
+    ]) {
+      const { ipc, counters, ev } = makeIpc({
+        runFollowupChild: async () => ({ ...GOOD_CHILD, finishReason: given }),
+      });
+      const r = await ipc.handleAsk(ev, LIB_REQ());
+      assert(r.ok === true && r.finishReason === expected,
+        `a child finish reason ${JSON.stringify(given)} reaches the renderer as ${expected}`);
+      assert(counters.logs.some((l) => l.endsWith(` finish=${expected}`)) &&
+        !counters.logs.some((l) => l.includes('made up')),
+        `the log line names ${expected} and never the raw provider text`);
+    }
   }
 
   // ── sender gate ────────────────────────────────────────────────────────────────────────────
@@ -127,7 +146,8 @@ runAsyncSuite('followup-ipc', async () => {
     assert(counters.children.length === 1 && counters.children[0].report === GOOD_READ.text,
       'the child received the re-read text (never renderer-held text — the request cannot even carry it)');
     assert(r.model === FOLLOWUP_MODEL && r.attempts === 1 && r.usage.totalTokens === 15, 'the result carries fixed model + bounded usage');
-    assert(Object.keys(r).sort().join(',') === 'answer,attempts,model,ok,usage', 'the success payload has exactly the bounded fields');
+    assert(Object.keys(r).sort().join(',') === 'answer,attempts,finishReason,model,ok,usage', 'the success payload has exactly the bounded fields');
+    assert(r.finishReason === 'STOP', 'a normal answer carries finishReason STOP');
   }
   {
     const { ipc, counters, ev } = makeIpc();
@@ -184,6 +204,26 @@ runAsyncSuite('followup-ipc', async () => {
     const r2 = await over.ipc.handleAsk(over.ev, LIB_REQ());
     assert(r2.ok === false && r2.error === 'report-too-large-for-follow-up' && over.counters.children.length === 0,
       'a report over 200,000 units refuses BEFORE the child spawns (fail closed, never truncated)');
+  }
+  // Last-look follow-up from PR #957: a report Claude made (route 'claude') is never sent to
+  // Gemini. The follow-up box answers with Gemini, and Blue never asked for that on a Claude report.
+  for (const req of [LIB_REQ(), PANE_REQ()]) {
+    const claude = makeIpc({ readReport: async () => ({ ...GOOD_READ, route: 'claude' }) });
+    const r = await claude.ipc.handleAsk(claude.ev, req);
+    assert(r.ok === false && r.error === 'claude-report-not-sent-to-gemini' && claude.counters.children.length === 0,
+      `a Claude report (${req.source}) is refused with zero Gemini calls`);
+    assert(claude.counters.logs.some((l) => l.indexOf('claude-report-not-sent-to-gemini') !== -1),
+      `that refusal is logged, not silent (${req.source})`);
+  }
+  for (const route of ['sdk', 'cli', null, undefined]) {
+    const gem = makeIpc({ readReport: async () => ({ ...GOOD_READ, route }) });
+    const r = await gem.ipc.handleAsk(gem.ev, LIB_REQ());
+    assert(r.ok === true && gem.counters.children.length === 1, `a Gemini report (route ${route}) still gets its follow-up`);
+  }
+  {
+    const odd = makeIpc({ readReport: async () => ({ ...GOOD_READ, route: 'Claude' }) });
+    const r = await odd.ipc.handleAsk(odd.ev, LIB_REQ());
+    assert(r.ok === false && odd.counters.children.length === 0, 'an unknown route (any spelling but sdk or cli) is refused too: fail closed');
   }
 
   // ── question policy through the handler (main is authoritative) ────────────────────────────

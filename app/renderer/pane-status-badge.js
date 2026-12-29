@@ -138,16 +138,31 @@
   const UNVERIFIED_READY_TITLE = 'Pane status is active on a Claude Code version newer than the last one '
     + 'tested with Mako. Status is shown; if badges look wrong, report it. Choose Remove to uninstall the Claude Code hooks.';
 
+  // Worker F item 4b. The 20 is session-resume-view.js's WAIT_LIMIT_MS; resume-before-ready.test.js
+  // keeps them equal.
+  const STARTING_TITLE = 'Mako is checking Claude status at start-up. A pane you resume now waits for it, at most 20 seconds.';
+  // The start-up check itself failed (a step threw), which is not an unreadable settings file.
+  const START_FAILED_TITLE = 'Mako could not finish checking Claude status at start-up, so every pane shows unknown. '
+    + 'Close Mako and start it again; the Logs tab says which step failed.';
+
   /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
   function describeSetup(setup) {
     const s = setup || {};
     const key = Object.prototype.hasOwnProperty.call(SETUP_TEXT, s.state) ? s.state : 'disabled';
     const base = SETUP_TEXT[key];
-    const baseTitle = key === 'ready' && s.detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
+    const detail = typeof s.detail === 'string' ? s.detail : null;
+    // Worker F item 4b: main's start-up check (in-flight, "starting") is not a setup Blue started.
+    if (key === 'in-flight' && detail === 'starting') {
+      return { state: key, detail, label: base.label, title: STARTING_TITLE, className: SETUP_CLASS[key], action: null };
+    }
+    if (key === 'malformed' && detail === 'start-failed') {
+      return { state: key, detail, label: base.label, title: START_FAILED_TITLE, className: SETUP_CLASS[key], action: null };
+    }
+    const baseTitle = key === 'ready' && detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
     // A detail is a bounded constant from main; it is appended so a person can quote it into the
     // recovery document without hunting through logs.
-    const title = s.detail ? `${baseTitle} (${s.detail})` : baseTitle;
-    return { state: key, label: base.label, title, className: SETUP_CLASS[key], action: base.action };
+    const title = detail ? `${baseTitle} (${detail})` : baseTitle;
+    return { state: key, detail, label: base.label, title, className: SETUP_CLASS[key], action: base.action };
   }
 
   /**
@@ -196,12 +211,24 @@
 
     /** Apply a view from main. Ignores anything without a pane id — there is no "current pane" here. */
     function update(view) {
+      const r = updateAndDiff(view);
+      return r ? r.shown : null;
+    }
+
+    /**
+     * Apply a view and say whether it CHANGED what the pane shows: its state or its reason. Main's
+     * heartbeat republishes every pane's view every few seconds, so a caller that logs each status
+     * logs only a change, and a real error isn't pushed out of the Logs tab by repeats.
+     */
+    function updateAndDiff(view) {
       if (!view || typeof view.paneId !== 'string' || !view.paneId) return null;
       const shown = describeView(view);
+      const prev = views.get(view.paneId);
+      const changed = !prev || prev.state !== shown.state || prev.reason !== shown.reason;
       views.set(view.paneId, shown);
       // A pane not in the DOM (yet, or any more) still has its state remembered.
       paint(view.paneId, shown);
-      return shown;
+      return { shown, changed };
     }
 
     /**
@@ -229,7 +256,7 @@
     function stateOf(paneId) { const v = views.get(paneId); return v ? v.state : null; }
     function trackedPanes() { return [...views.keys()]; }
 
-    return { update, reattach, reattachAll, forget, stateOf, trackedPanes, describeView };
+    return { update, updateAndDiff, reattach, reattachAll, forget, stateOf, trackedPanes, describeView };
   }
 
   /**

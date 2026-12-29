@@ -156,8 +156,11 @@ test('S96: every Claude launch the builder makes has apps off, and one without t
       assert.throws(() => build({}, launch, null, missing), /apps-off settings missing/, `${launch.role || launch.cli}: no apps-off definition refuses`);
     }
   }
-  // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all.
-  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), 'codex');
+  // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all. A Codex
+  // pane starts with Codex's own connected apps off (#750 follow-up: "apps off everywhere").
+  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), "codex --config 'features.apps=false'");
+  assert.equal(build({ cli: 'codex' }, undefined, null, null), "codex --config 'features.apps=false'", 'the legacy no-classification Codex call too');
+  assert.equal(build({ agent: 'not-a-cli' }, undefined, null, null), undefined, 'an unknown CLI is still a plain shell');
   assert.equal(build({}, { kind: 'shell' }, null, null), undefined);
   // The legacy no-classification call (unit callers only) still adds the strict flag.
   assert.ok(build({ cli: 'claude' }, null, null, null).includes(' --strict-mcp-config'));
@@ -169,4 +172,25 @@ test('current fence docs point to the implemented navigation and path checks', (
   const audit = readFileSync(path.join(__dirname, '..', 'AUDIT-REPORT.md'), 'utf8');
   assert.match(audit, /launcher and hook use native realpath/);
   assert.match(audit, /hook checks the resolved target or its nearest existing ancestor/);
+});
+
+test('#750 follow-up: every Codex exec launch in app/ passes Codex\'s apps-off pair', () => {
+  const { readdirSync } = require('node:fs');
+  const files = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.js') && !e.name.endsWith('.test.js')) files.push(p);
+    }
+  };
+  walk(__dirname);
+  // A file that builds a `codex exec` argument list (an 'exec' element) must spread the pair into it.
+  const launchers = files.filter((f) => /\[\s*'exec'|^\s*'exec',/m.test(readFileSync(f, 'utf8')));
+  assert.ok(launchers.length >= 2, `found the Codex exec launchers (got ${launchers.map((f) => path.relative(__dirname, f)).join(', ')})`);
+  for (const f of launchers) {
+    assert.match(readFileSync(f, 'utf8'), /\.\.\.CODEX_APPS_OFF_ARGS/, `${path.relative(__dirname, f)} passes ...CODEX_APPS_OFF_ARGS`);
+  }
+  assert.deepEqual([...require('./connector-launch').CODEX_APPS_OFF_ARGS], ['--config', 'features.apps=false']);
 });

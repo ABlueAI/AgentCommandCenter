@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments: sharedStripComments } = require('../../test-helpers/strip-comments');
 
 const APP = path.join(__dirname, '..', '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', 'vendor', 'dist', 'source-material']);
@@ -39,7 +40,13 @@ function withoutPlainImports(src) {
 const MENTION = /\bcreate(?:Claude|Codex)Adapter\b/g;
 const ESCAPE = /\bunguardedAdaptersForTests\b/;
 const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the core reads it
-const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+// Comments are dropped so a guardAdapter named only in a comment never counts as a wrap. The source
+// is read left to right, so a `/*` or `//` inside a string, a template literal or a regex literal (a
+// glob like 'logs/*', or `'Read(/**)'`, from which the old regex strip cut lines 47 to 83 of
+// app/authority-level.js) is code, not a comment, and can't hide an adapter call up to the next `*/`
+// (#1006, the same flaw as #626). The strip is the shared one (app/test-helpers/strip-comments.js,
+// #1011); here a block comment becomes one space, as it did before the move.
+const stripComments = (src) => sharedStripComments(src, { block: 'space' });
 const count = (re, src) => (src.match(re) || []).length;
 
 function unguardedBuilders(files, read) {
@@ -87,6 +94,67 @@ test('the check catches a builder without the guard and passes one with it', () 
   // A bare build through the module object, or a renaming import, is still caught.
   assert.equal(check("const adapters = require('./composer/adapters');\nconst a = adapters.createClaudeAdapter(d);").length, 1);
   assert.equal(check("const mk = require('./composer/adapters').createClaudeAdapter;\nconst a = guardAdapter(mk(d), g, n);").length, 1);
+});
+test('a /* or // inside a string or template does not hide an adapter call (#1006)', () => {
+  const main = path.join(APP, 'main.js');
+  const check = (src) => unguardedBuilders([main], () => src);
+  const bare = ['main.js: builds a provider adapter without guardAdapter around it'];
+  // The old regex strip removed everything from the glob's /* to the later comment's */.
+  assert.deepEqual(check("const glob = 'logs/*';\nconst a = createClaudeAdapter(x);\n/* a later comment */"), bare);
+  assert.deepEqual(check('const glob = "logs/*";\nconst a = createCodexAdapter(x);\n/* later */'), bare);
+  assert.deepEqual(check('const glob = `logs/*`;\nconst a = createClaudeAdapter(x);\n/* later */'), bare);
+  assert.deepEqual(check("const u = 'https://x';\nconst a = createClaudeAdapter(x);"), bare, 'a // inside a string is not a comment');
+  assert.deepEqual(check("const r = /^https?:\\/\\//;\nconst a = createClaudeAdapter(x);\n/* later */"), bare, 'an escaped slash in a regex opens no comment');
+  assert.deepEqual(check("const s = 'it\\'s /*';\nconst a = createClaudeAdapter(x);\n/* later */"), bare, 'an escaped quote keeps the string open');
+  // Real comments are still dropped: a wrap named only in one does not count, a call only in one is not a build.
+  assert.deepEqual(check('/* guardAdapter( */ const a = createClaudeAdapter(x);'), bare);
+  assert.deepEqual(check("const glob = 'logs/*';\n// createClaudeAdapter(x)\n/* createCodexAdapter(y) */\nconst a = guardAdapter(createClaudeAdapter(d), g, n);"), []);
+  assert.throws(() => check('const a = 1; /* never closed\nconst b = createClaudeAdapter(x);'), /not closed/, 'an unclosed block comment refuses');
+  // A /* inside a regex literal's class, as app/authority-level.js has, is code too.
+  assert.deepEqual(check("const ok = ['x'].every((r) => /^[A-Za-z0-9/*._-]+$/.test(r));\nconst a = createClaudeAdapter(x);\n/* later */"), bare);
+  assert.deepEqual(check("function f(s) { return /[/*]/.test(s); }\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'a regex after return');
+  assert.deepEqual(check("function f(s) { if (!s) {} else return /[/*]/.test(s); }\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'two words apart are two words');
+  assert.deepEqual(check("const n = total /*c*/ / 2; /* d */ const a = createClaudeAdapter(x);"), bare, 'a comment between a name and a division');
+  assert.deepEqual(check('const half = total / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'division, then a real comment');
+  assert.deepEqual(check('const half = (n) / 2 /* guardAdapter( */;\nconst a = createClaudeAdapter(x);'), bare, 'a comment after a division');
+  // Division after a postfix ++ or -- and after a keyword-shaped property name (Codex's finding on #1007).
+  assert.deepEqual(check('let n = 4; const half = n++ / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'n++ / 2 is division');
+  assert.deepEqual(check('let n = 4; const half = n-- / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'n-- / 2 is division');
+  assert.deepEqual(check('const half = obj.of / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'obj.of / 2 is division');
+  assert.deepEqual(check('const half = obj?.return / 2 / 3; /* c */ const a = createClaudeAdapter(x);'), bare, 'obj?.return / 2 is division');
+  assert.deepEqual(check('const half = obj . in / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'a spaced property name too');
+  // A keyword that is not a property still starts a regex, and a lone + still expects an operand.
+  assert.deepEqual(check("for (const s of /[/*]/.exec(t)) {}\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'a regex after of');
+  assert.deepEqual(check("const k = 1 + /[/*]/.source.length;\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'a regex after a binary +');
+});
+// The files whose comments name an adapter factory, and how many names those comments hold. Any
+// other difference between a file and its stripped text means the strip cut code.
+const NAMES_IN_COMMENTS = new Map([[path.join('composer', 'adapters.js'), 2]]);
+test('every app file reads with the stripper, and only its comments lose adapter names', () => {
+  for (const f of files) {
+    const rel = path.relative(APP, f);
+    const src = fs.readFileSync(f, 'utf8');
+    let stripped;
+    assert.doesNotThrow(() => { stripped = stripComments(src); }, `${rel} reads`);
+    assert.equal(count(MENTION, src) - count(MENTION, stripped), NAMES_IN_COMMENTS.get(rel) || 0,
+      `${rel}: the strip removed adapter names outside the comments listed in NAMES_IN_COMMENTS`);
+  }
+  // The old strip cut app/authority-level.js from the /* in 'Read(/**)' to the next */; this keeps it.
+  const authority = stripComments(fs.readFileSync(path.join(APP, 'authority-level.js'), 'utf8'));
+  assert.match(authority, /const READ_AND_EDIT_TOOLS = /);
+  // Nested templates, as app/renderer/knows-panel.js has, keep the code after them.
+  const nested = 'const t = `${a ? `${b}/` : \'\'}${c ? `: ${d}` : \'\'}`;\nconst x = createClaudeAdapter(y);\n/* later */';
+  assert.equal(count(BUILD, stripComments(nested)), 1);
+  // Braces inside ${...} don't close the template early, so the /* after them stays in the template.
+  // (Closing at the inner } would read the inner template's /* as a comment opener.)
+  assert.equal(count(BUILD, stripComments('const t = `${g({ a: 1 }, `/*`)}`;\nconst x = createClaudeAdapter(y);\n/* later */')), 1);
+  // Each unclosed piece refuses, naming the line.
+  assert.throws(() => stripComments('const t = `${a}'), /template literal is not closed by the end of the file \(line 1\)/);
+  assert.throws(() => stripComments("const s = 'open\nx"), /string is not closed on its line \(line 1\)/);
+  assert.throws(() => stripComments('const a = 1;\nconst r = /abc\nx'), /regex literal is not closed on its line \(line 2\)/);
+  assert.throws(() => stripComments('if (p) /[/*]/.test(p);\nconst x = createClaudeAdapter(y);\n/* later */'), /line 1 can be read two ways/);
+  // A string's line continuation reads with CRLF line endings too.
+  assert.equal(count(BUILD, stripComments("const s = 'a\\\r\nb /*';\r\nconst x = createClaudeAdapter(y);\r\n/* later */")), 1);
 });
 
 process.stdout.write(`\nguard-wiring.test.js: ${passed} passed, ${failed} failed\n`);

@@ -37,6 +37,7 @@
     'report-unavailable': 'The stored report could not be re-read, so nothing was asked.',
     'report-mark-failed': 'The stored report could not be marked as untrusted text (Spotlighting), so nothing was asked.',
     'report-too-large-for-follow-up': 'This report exceeds the 200,000-character follow-up limit, so nothing was asked.',
+    'claude-report-not-sent-to-gemini': 'Claude made this report, and this box asks Gemini, so nothing was asked. Ask your question in a Claude pane instead.',
     'provider-unavailable': 'Gemini reported it is overloaded and the bounded retries were exhausted — try again in a moment.',
     'provider-terminal': 'Gemini refused the request.',
     'network-error': 'A network error interrupted the request; it was not retried.',
@@ -47,6 +48,20 @@
   function followupErrorMessage(code) {
     if (typeof code === 'string' && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
     return `The follow-up failed (${typeof code === 'string' && code ? code : 'unknown-error'}).`;
+  }
+
+  // Why the answer ended (worker D 3c). Main sends a bounded word (followup-ipc.js
+  // boundFinishReason); anything else, or nothing, is treated as an ending it could not name.
+  const FINISH_KNOWN = new Set(['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'SPII',
+    'MALFORMED_FUNCTION_CALL', 'LANGUAGE', 'BLOCKLIST', 'OTHER']);
+  function followupFinishNote(reason) {
+    if (reason === 'STOP') return '';
+    if (reason === 'MAX_TOKENS') return 'Cut at the length limit.';
+    if (typeof reason === 'string' && FINISH_KNOWN.has(reason)) {
+      return `Gemini ended this answer early (${reason}), so it may be incomplete.`;
+    }
+    if (reason === 'UNRECOGNIZED') return 'Gemini ended this answer for a reason Mako does not know, so it may be incomplete.';
+    return 'Gemini did not say why this answer ended, so it may be incomplete.';
   }
 
   function createReportFollowup(deps) {
@@ -63,6 +78,12 @@
     };
     let n = null;               // node refs after mount()
 
+    function setFinish(note) {
+      if (!n) return;
+      n.finish.textContent = note || '';
+      if (note) n.finish.classList.remove('hidden'); else n.finish.classList.add('hidden');
+    }
+
     function setError(msg) {
       if (!n) return;
       n.error.textContent = msg || '';
@@ -78,6 +99,7 @@
       if (n) {
         n.question.value = '';
         n.answer.textContent = '';
+        setFinish('');
         setError('');
       }
       update();
@@ -115,6 +137,7 @@
         : { source: 'pane', paneId: state.source.paneId, question };
       state.busy = true;
       setError('');
+      setFinish('');
       n.answer.textContent = '';
       update();
       let res;
@@ -130,10 +153,14 @@
       }
       if (res && res.ok === true && typeof res.answer === 'string') {
         n.answer.textContent = res.answer;   // textContent — inert plain text, never HTML/Markdown
+        const note = followupFinishNote(res.finishReason);
+        setFinish(note);
+        const finishWord = (typeof res.finishReason === 'string' && /^[A-Z_]{1,40}$/.test(res.finishReason))
+          ? res.finishReason : 'UNKNOWN';
         const u = (res.usage && typeof res.usage === 'object') ? res.usage : {};
         log(`[followup] answered: questionChars=${question.length} attempts=${res.attempts} ` +
           `prompt=${u.promptTokens == null ? '?' : u.promptTokens} output=${u.outputTokens == null ? '?' : u.outputTokens} ` +
-          `total=${u.totalTokens == null ? '?' : u.totalTokens}\n`);   // metadata only — never the texts
+          `total=${u.totalTokens == null ? '?' : u.totalTokens} finish=${finishWord}\n`);   // metadata only — never the texts
       } else {
         const code = res && typeof res.error === 'string' ? res.error : 'unknown-error';
         setError(followupErrorMessage(code));
@@ -163,11 +190,13 @@
       bar.appendChild(btn);
       wrap.appendChild(bar);
       const error = el(doc, 'div', { className: 'lib-followup-error lib-status-msg hidden' });
+      const finish = el(doc, 'div', { className: 'lib-followup-finish lib-status-msg hidden' });
       const answer = el(doc, 'pre', { className: 'lib-followup-answer' });
       wrap.appendChild(error);
+      wrap.appendChild(finish);
       wrap.appendChild(answer);
       host.appendChild(wrap);
-      n = { wrap, question, counter, busyNote, btn, error, answer };
+      n = { wrap, question, counter, busyNote, btn, error, finish, answer };
       btn.onclick = (e) => { if (e && e.preventDefault) e.preventDefault(); submit(); };
       question.oninput = () => update();
       update();
@@ -218,7 +247,7 @@
     return 'done';
   }
 
-  const api = { createReportFollowup, followupErrorMessage, openPaneReportOrdered, FOLLOWUP_QUESTION_MAX };
+  const api = { createReportFollowup, followupErrorMessage, followupFinishNote, openPaneReportOrdered, FOLLOWUP_QUESTION_MAX };
   global.ccReportFollowup = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);
