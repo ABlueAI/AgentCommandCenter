@@ -96,6 +96,10 @@ contextBridge.exposeInMainWorld('cc', {
   composerApprove: (a) => ipcRenderer.invoke('composer-approve', {
     caller_id: a && a.caller_id, plan_id: a && a.plan_id, lane_id: a && a.lane_id, kind: a && a.kind,
   }),
+  // S80 part 2c (d): a worker's open questions (no argument) and Blue's answer to one; only these two
+  // fields are sent.
+  composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
+  composerQuestionAnswer: (a) => ipcRenderer.invoke('composer-question-answer', { question_id: a && a.question_id, answer: a && a.answer }),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),
