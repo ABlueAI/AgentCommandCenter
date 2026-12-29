@@ -1701,8 +1701,9 @@
 
     // The find line for an active find's hits, and (when moveFocus) the focus on the first live
     // match, with its folded group opened. Returns the live match shown, or null.
+    // Each match's id, title and live state: a renamed match rewrites the line too (#876, PR #1026).
     function findKey(hits) {
-      return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
+      return JSON.stringify(hits.map((x) => [x.id, x.title, st.tasks.some((t) => t.id === x.id)]));
     }
     function showFindHits(hits, moveFocus) {
       st.findHits = hits.map((x) => x.id);
