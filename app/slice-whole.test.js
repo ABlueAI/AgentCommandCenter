@@ -59,7 +59,6 @@ const PLAIN_CUTS = {
   'composer/safe-phrase.js': ['text.slice(0, TEXT_CHECK_MAX_CHARS)'], // bounds a check, never shown (#512)
   'composer/topics.js': [
     "'').slice(0, MAX_SLUG)", // a slug already reduced to a-z, 0-9 and '-', so no surrogate pair can be cut
-    'sessions.slice(0, MAX_SESSIONS)', // a topic's session list (an array)
   ],
   'composer/vault-knows.js': [
     'all.slice(0, NOTE_LINES)', // a dated note's lines (an array); each line is cut by clean()
