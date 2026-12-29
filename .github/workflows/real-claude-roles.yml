@@ -1,0 +1,39 @@
+# S74: a real Claude Code, on GitHub's Windows machines, started with Mako's own launch line, holds each
+# role to its fence and its tool list (app/e2e/real-claude-roles.js; checklist step 94).
+# Nothing is signed in and nothing is paid for: Claude Code talks to a stand-in service on the same
+# machine, with a made-up login. The version is pinned in app/e2e/real-claude/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Claude Code roles
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-claude-roles-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  roles:
+    name: Real Claude Code roles (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Install the pinned Claude Code
+        working-directory: app/e2e/real-claude
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Mako's roles, held by a real Claude Code
+        timeout-minutes: 9
+        run: node app/e2e/real-claude-roles.js
