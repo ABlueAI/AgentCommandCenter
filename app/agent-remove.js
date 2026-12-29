@@ -35,6 +35,9 @@
 // that remove deleted; when Git's link to the folder is gone, the refusal says it is half deleted,
 // with the steps to finish by hand. The branch is never deleted.
 //
+// Check 5 uses main's list of merged PRs first; when only that list refuses, GitHub is asked once
+// about the worktree's HEAD (agent-remove-fresh.js, issue #817).
+//
 // Inside Electron, `fs` treats a .asar file as a folder and keeps it open after reading it, so a
 // folder holding one (any `npm ci` of Electron has default_app.asar) could never be removed: Electron's
 // `original-fs`, the plain Node file system, is used there instead.
@@ -48,6 +51,7 @@ const nodePath = require('path');
 // is the plain one. Off Electron (plain node, the tests) there is only `fs`.
 const nodeFs = (process.versions && process.versions.electron) ? require('original-fs') : require('fs');
 const gitHardening = require('./git-hardening');
+const { askText } = require('./agent-remove-fresh');
 
 const MAX_UNMERGED_COMMITS = 1000;   // commits on HEAD not yet on the default branch that are read
 const MAX_WALK_ENTRIES = 500000;     // entries the link walk reads before it refuses
@@ -410,7 +414,7 @@ function paneRefusal(worktree) {
 
 async function run({
   id, repoDir, records, root, git: rawGit, listWorktrees, mergedHeads, folderKey, realpath, paneInFolder,
-  fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, env = process.env, onWorktree, heldOptions, inProgress,
+  fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, env = process.env, onWorktree, heldOptions, inProgress, askMerged,
 }, progress = { unlinked: [] }) {
   if (typeof paneInFolder !== 'function') refuse('Not removed: Mako could not check whether a pane is open in the folder.');
   // 1. The record, for this repository, and a real folder strictly inside the worktrees root.
@@ -536,11 +540,25 @@ async function run({
       if (!Number.isInteger(unheld)) refuse('Not removed: Mako could not read the count of commits no merged PR holds.');
     }
   }
+  // Only that list, which can be 20 minutes old, stands in the way: ask GitHub about this one commit
+  // (agent-remove-fresh.js). The count is then read again, from HEAD as it is after the answer.
+  let age = MERGED_LIST_AGE_TEXT;
+  if (unheld > 0 && dirty === 0 && typeof askMerged === 'function') {
+    const head = (await inTree(['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
+    const res = await askMerged(head);
+    age = askText(res);
+    if (res && res.ok === true && res.merged === true) {
+      const left = await inTree(['rev-list', '--count', 'HEAD', '--not', defaultRef, head]);
+      unheld = Number.parseInt(left.trim(), 10);
+      if (!Number.isInteger(unheld)) refuse('Not removed: Mako could not read the count of commits no merged PR holds.');
+      age = 'A new commit was made while Mako asked GitHub about the one before it.';
+    }
+  }
   if (dirty > 0 || unheld > 0) {
     const files = dirty === 1 ? '1 uncommitted or untracked file' : `${dirty} uncommitted or untracked files`;
     const commits = unheld === 1 ? '1 commit no merged PR holds' : `${unheld} commits no merged PR holds`;
-    const age = unheld > 0 ? ` ${MERGED_LIST_AGE_TEXT}` : '';
-    refuse(`Not removed: the worktree has ${files} and ${commits}. Commit it, push it and merge its PR, then remove it again.${age}${note} Worktree: ${worktree}`);
+    const ageNote = unheld > 0 ? ` ${age}` : '';
+    refuse(`Not removed: the worktree has ${files} and ${commits}. Commit it, push it and merge its PR, then remove it again.${ageNote}${note} Worktree: ${worktree}`);
   }
 
   // 6. Not in use: no Mako pane open in the folder, no link at a tracked path (Windows), and no

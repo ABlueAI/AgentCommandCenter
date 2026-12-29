@@ -47,6 +47,7 @@ const { validBranchName, validateTask, validateDisplayName, validateTaskText, ha
 const agentStorage = require('./agent-storage');
 const agentRecordsMod = require('./agent-records');
 const agentRemove = require('./agent-remove');
+const agentRemoveFresh = require('./agent-remove-fresh');
 const { readBuildInfo } = require('./build-info');
 // Navigation-lockdown decisions (deny window.open / off-app navigation) and the shell-free launcher
 // arg builders. Both dependency-free + unit-tested (nav-guard.test.js / launchers.test.js).
@@ -2246,6 +2247,23 @@ app.on('before-quit', (e) => {
   Promise.allSettled([...runningRemoves]).finally(() => { waitingForRemoves = false; app.quit(); });
 });
 
+// Remove asks GitHub about one commit when only the cached list of merged PRs refuses it (issue #817,
+// item 2; app/agent-remove-fresh.js): the public API, with no token.
+const mergedCommitAsker = agentRemoveFresh.createMergedCommitAsker({ fetch: globalThis.fetch, now: () => Date.now() });
+async function askMergedCommit(repo, sha) {
+  let res;
+  try {
+    const origin = await runHelper('git', ['remote', 'get-url', 'origin'],
+      { cwd: repo, env: gitHardening.gitEnv(process.env), windowsHide: true, timeout: 30000 });
+    res = await mergedCommitAsker.ask(agentPrsFallback.githubRepoOf(remoteToHttps(origin.trim())), sha);
+  } catch (error) {
+    tlog(`remove-agent: git could not read the origin of ${path.basename(repo)} (${helperError(error)}${helperDetail(error)})`, 'error');
+    return { ok: false, error: 'origin-unreadable' };
+  }
+  tlog(`remove-agent: asked GitHub whether ${sha.slice(0, 8)} is a merged PR's last commit: ${res.ok ? (res.merged ? 'yes' : 'no') : `no answer (${res.error})`}`, res.ok ? undefined : 'error');
+  return res;
+}
+
 async function removeRecordedAgentChecked(req, refuse, onWorktree) {
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
@@ -2279,6 +2297,7 @@ async function removeRecordedAgentChecked(req, refuse, onWorktree) {
     git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
     listWorktrees: listGitWorktrees,
     mergedHeads,
+    askMerged: (sha) => askMergedCommit(repo.dir, sha),
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,

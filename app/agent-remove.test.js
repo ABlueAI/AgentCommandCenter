@@ -148,6 +148,39 @@ function deps(record, over = {}) {
       assert(fs.existsSync(sentinel), 'the junction target is still untouched');
     }
 
+    // Issue #817, item 2: right after a merge, only Mako's cached list refuses; GitHub is asked once.
+    {
+      const asked = [];
+      const says = (res) => async (sha) => { asked.push(sha); return res; };
+      const a = makeAgent({ commit: true });
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const no = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: true, merged: false }) }));
+      assert(no.ok === false && /1 commit no merged PR holds/.test(no.error) && /asked GitHub just now/.test(no.error) && !/20 minutes/.test(no.error) && fs.existsSync(a.worktree),
+        `GitHub says it is not merged: refused, saying GitHub was asked (got ${no.error})`);
+      const down = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: false, error: 'network-error' }) }));
+      assert(down.ok === false && /GitHub could not be reached/.test(down.error) && /20 minutes old/.test(down.error) && fs.existsSync(a.worktree),
+        `GitHub can't be asked: refused, saying why and that the list can be old (got ${down.error})`);
+      const odd = await rm.removeRecordedAgent(deps(a, { askMerged: says(undefined) }));
+      assert(odd.ok === false && fs.existsSync(a.worktree), 'an answer that is no answer removes nothing');
+      assert(asked.length === 3 && asked.every((s) => s === head), 'each Remove asks once, about the worktree\'s own newest commit');
+      fs.writeFileSync(path.join(a.worktree, 'draft.txt'), 'unsaved');
+      const dirty = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: true, merged: true }) }));
+      assert(dirty.ok === false && asked.length === 3 && fs.existsSync(a.worktree), 'with unsaved work it is refused anyway, so GitHub is not asked');
+      fs.unlinkSync(path.join(a.worktree, 'draft.txt'));
+      const late = await rm.removeRecordedAgent(deps(a, { askMerged: async () => {
+        runGit(['commit', '-q', '--allow-empty', '-m', 'made while GitHub was asked'], a.worktree);
+        return { ok: true, merged: true };
+      } }));
+      assert(late.ok === false && /1 commit no merged PR holds/.test(late.error) && fs.existsSync(a.worktree),
+        `a commit made while GitHub was asked is not covered by its answer (got ${late.error})`);
+      const yes = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: true, merged: true }) }));
+      assert(yes.ok === true && !fs.existsSync(a.worktree), `GitHub says it is merged: removed at once (got ${JSON.stringify(yes)})`);
+      const clean = makeAgent();
+      asked.length = 0;
+      assert((await rm.removeRecordedAgent(deps(clean, { askMerged: says({ ok: true, merged: false }) }))).ok === true && asked.length === 0,
+        'an agent with no commits of its own is removed without asking GitHub');
+    }
+
     // Two commits, with only the older one a merged PR's head: the newer one is still unheld.
     {
       const a = makeAgent({ commit: true });
