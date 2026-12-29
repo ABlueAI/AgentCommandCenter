@@ -96,7 +96,7 @@ assert(pause.includes('until it works, the 01:37 full sweep still catches everyt
 
 // The short pause summaries elsewhere point at the same step, so a by-hand resume isn't missed.
 for (const [name, text] of [['COMMANDER.md', 'un-pausing both\n  and then telling Mako main "full sweep", brings them back and sweeps the pause\'s merges'],
-  ['RUNNER.md', 'un-pausing both and then telling Mako main "full sweep", brings them back and sweeps the pause\'s']]) {
+  ['RUNNER.md', 'un-pausing them and then telling Mako main "full sweep", brings them back and sweeps the pause\'s']]) {
   assert(flat(readDoc(name)).includes(flat(text)), `docs/${name}'s pause summary names the "full sweep" step`);
 }
 

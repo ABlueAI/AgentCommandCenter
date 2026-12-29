@@ -86,6 +86,32 @@ comment, which the 5-run count relies on); and the `code-review` plugin's git bl
 agent (more reading per run on Pro for little gain on a young repository; a later PR can add it if
 reviews start missing regressions).
 
+## Built on 2026-12-23: the final run (D-173)
+
+Blue's repair job 1 (2026-12-22, "Yes, start both") builds change 1 above, the plan check, as part of
+the final full run (`.claude/agents/pr-reviewer.md`, "The final run", question 2). The row's "Done
+when" comes from `scripts/pr-facts.js`, never from the author. Main source: Mako's own
+`pr-reviewer.md` (PATTERN-MINE, as the verdict above says). Changes 2 to 5 stay unbuilt.
+
+### Borrowed text
+
+Text only, each part reworded for Mako, credited in the agent file's header comment and in
+THIRD-PARTY-NOTICES.md, with each licence in `LICENSES/`. Nothing is installed or run. Each
+repository was read at the commit below on 2026-12-23 (verified: `git clone --depth 1`, then `git
+rev-parse HEAD`; licence read from its `LICENSE` file). The China-origin check: none of the three is
+an AI model or a hosted AI service, and Mako runs none of their code (verified: the parts taken are
+Markdown instructions).
+
+| Part | Source, pinned | Licence | Why |
+|---|---|---|---|
+| Rate each new piece: exists, substantive, wired, data flows ("Is it plugged in?") | get-shit-done, `agents/gsd-verifier.md` ("3-level verification (exists, substantive, wired)" and "Level 4 traces upstream ... real data flows"), [gsd-build/get-shit-done@bdcaab2](https://github.com/gsd-build/get-shit-done/tree/bdcaab2c752d9a33a1a1ca9acf3a3c81fb991815) | MIT, Copyright (c) 2025 Lex Christopherson | A file that exists but nothing calls is the most common miss Blue found (code nothing starts). |
+| Read the author's claims last, as untrusted testimony, and test each against the code | BMAD-METHOD, `skills/method/bmad-code-review/references/review-two-pass.md` ("Claims check (last only)"), [bmad-code-org/BMAD-METHOD@8ab4695](https://github.com/bmad-code-org/BMAD-METHOD/tree/8ab4695d53138a554fb473030fd11cfb47c6dafc) | MIT, Copyright (c) 2025 BMad Code, LLC | A review that reads the TLDR first checks the change against its own words. |
+| A ticked box or "done" is a claim, not evidence | Spec Kit, `templates/commands/converge.md` ("regardless of checkbox state ... completion claims are not evidence"), [github/spec-kit@571736d](https://github.com/github/spec-kit/tree/571736d35db0f0611f2faf90bc0703f2eb632670) | MIT, Copyright GitHub, Inc. | A TLDR's "tested" or "done" line was taken as proof. |
+
+The measured test (D-125) is the proof run in the PR that adds it (docs/HARNESS-CHANGES.md): today's
+reviewer and the new one, each blind and fresh, on #674 at 7ac7eaf7 and #729 at cc3652a7, scored
+against the numbered fixes Blue asked for on those PRs on 2026-12-23 (UTC).
+
 ## Risks
 
 - **Usage.** Changes 1 to 5 add reading per run (the plan row, the lessons file) but no extra
