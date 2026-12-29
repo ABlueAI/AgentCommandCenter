@@ -510,6 +510,8 @@ for (const k of Object.keys(process.env)) if (/^BLUE_HELM_ADMISSION_/i.test(k)) 
 Module._load = function (request) {
   if (request === 'electron') return electronStub();
   if (request === '@lydell/node-pty') return ptyStub;
+  // S96: claude-wrapper.test.js builds the real one; a fixed folder stands in for it here.
+  if (request === './claude-wrapper') return { ...realLoad.apply(this, arguments), checkClaudeWrapper: () => ({ ok: true, dir: path.join(__dirname, 'claude-wrapper-fixture') }) };
   return realLoad.apply(this, arguments);
 };
 

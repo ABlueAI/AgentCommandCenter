@@ -343,9 +343,13 @@ const REGIONS = [
     // Composer lane's. buildPtyEnv emits MAKO_RECEIPT_FILE only for an unfenced, non-Video-Scout,
     // non-apps pane and only as a path receipt-hook.isReceiptFile accepts (pty-env.test.js).
     // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
+    // Re-pinned for S96's claude wrapper (issue #756), 487 -> 528 code units: one buildPtyEnv
+    // argument, `claudeWrapperDir: claudeWrapper.dir,`, which puts the built wrapper's folder first on the pane's own
+    // PATH copy (claude-wrapper.test.js). Every other argument is unchanged.
+    // Previous pin retained: 487 / ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036
     end: 'let p;',
-    utf16Length: 487,
-    sha: 'ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036',
+    utf16Length: 528,
+    sha: 'bd9fe28ed8e775a634d532a5fe75c271d5483ac144f7704e16b7ff82d5fedc2c',
   },
   {
     name: 'pty-start handler',
@@ -508,8 +512,13 @@ const REGIONS = [
     // successful spawn, `model: opts.model, effort: opts.effort,` (both already checked by
     // ptyLaunchInputRefusal, and checked again by session-memory.js). Nothing else in the handler
     // changed; app/session-hard-task.test.js pins the new wiring.
-    utf16Length: 23523,
-    sha: '10be358a7ff2d5a497b539e7a7a244e300b6ae8af29eb13ea0dbcba9719c4c23',
+    // Previous pin retained: 23523 / 10be358a7ff2d5a497b539e7a7a244e300b6ae8af29eb13ea0dbcba9719c4c23 (main after #1031)
+    // Re-pinned for S96's claude wrapper (issue #756), 23523 -> 23821 code units: after S96's apps-off
+    // refusal and before the admission claim, one comment line, `const claudeWrapper =
+    // checkClaudeWrapper();` and its visible refusal; and the ptyEnv block's one new argument above.
+    // Nothing else in the handler changed; claude-wrapper.test.js pins the new wiring.
+    utf16Length: 23821,
+    sha: 'c9f658a830dd6d66e69ae2a36c7dca59e4b46b57cb1c9e63112691379692447d',
   },
 ];
 

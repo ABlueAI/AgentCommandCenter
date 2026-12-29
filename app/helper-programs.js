@@ -30,6 +30,8 @@ function windowsCandidates(env) {
     taskkill: [under(system, 'taskkill.exe')],
     reg: [under(system, 'reg.exe')],
     where: [under(system, 'where.exe')],
+    // The C# compiler of .NET Framework 4, which is part of Windows (claude-wrapper.js).
+    csc: ['Framework64', 'Framework'].map((name) => under(root('SystemRoot'), 'Microsoft.NET', name, 'v4.0.30319', 'csc.exe')),
     git: [...programs('Git', 'cmd', 'git.exe'), under(local, 'Programs', 'Git', 'cmd', 'git.exe')],
     gh: [...programs('GitHub CLI', 'gh.exe'), ...winGet('gh.exe')],
     node: programs('nodejs', 'node.exe'),

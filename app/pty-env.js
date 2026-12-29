@@ -28,6 +28,9 @@ const { OFF_ENV, OFF_ENV_KEY, APPS_PANE_ENV } = require('./connector-launch');
 // role, Video Scout or the apps pane.
 const { FILE_ENV: RECEIPT_FILE_ENV_KEY, isReceiptFile } = require('./composer/receipt-hook');
 
+// S96, issue #756: Mako's `claude` wrapper goes first on the pane's own PATH (claude-wrapper.js).
+const { withClaudeWrapper } = require('./claude-wrapper');
+
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
 // copied entry keeps its source spelling and exact value.
@@ -230,7 +233,7 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt, claudeWrapperDir }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
     videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt,
@@ -245,10 +248,12 @@ function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv
   // Main-issued entries are constructed first and ambient remains last, preserving the reviewed
   // object shape. Correctness does not depend on collision order: only printable-ASCII ambient names
   // survive, and every emitted or absent-but-owned main key is removed case-insensitively first.
-  return {
+  const env = {
     ...mainIssued,
     ...ambient,
   };
+  // The apps pane has no shell and starts Claude Code by its full path, so it never gets the wrapper.
+  return claudeWrapperDir !== undefined && appsPane !== true ? withClaudeWrapper(env, claudeWrapperDir) : env;
 }
 
 const api = {

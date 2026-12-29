@@ -132,6 +132,8 @@ const admissionConfig = require('./admission-budget-config');
 // admission-scrubbed environment expression while constructing fenced role environments only from
 // Blue's explicit Tier 1 Windows allowlist. See app/pty-env.test.js.
 const { buildPtyEnv } = require('./pty-env');
+// S96, issue #756: `claude` typed in a pane goes through Mako's wrapper (app/pane-bin).
+const { checkClaudeWrapper } = require('./claude-wrapper');
 // S06: local agent panes push as ABlueAgent with the token from Mako's key setup (agent-git-env.js).
 const { isAgentToken, isAgentPane, normalizeAgentToken } = require('./agent-git-env');
 // S06: kill a pane's whole process tree (taskkill /T) before pty.kill(); see process-tree.js.
@@ -3996,6 +3998,9 @@ function startPtyPane(e, opts, id, lane) {
   // S96: connected apps off for every Claude Code this pane starts (app/connector-launch.js).
   definition = appsOffDefinition(launch, definition);
   if (!definition.ok) return refuse(definition.reason);
+  // The same for a `claude` typed in this pane later (app/claude-wrapper.js); without it no pane starts.
+  const claudeWrapper = checkClaudeWrapper();
+  if (!claudeWrapper.ok) return refuseLaunch('Pane launch', claudeWrapper.reason, claudeWrapper.detail);
   const admissionLaunch = prepareAdmissionPaneLaunch({
     plan: admissionPlan,
     budget: admissionBudget,
@@ -4075,6 +4080,7 @@ function startPtyPane(e, opts, id, lane) {
     agentGitToken,
     roleDefinition: definition,
     laneReceipt: laneReceipt.env,
+    claudeWrapperDir: claudeWrapper.dir,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
