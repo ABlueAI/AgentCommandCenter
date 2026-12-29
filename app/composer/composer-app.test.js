@@ -222,16 +222,24 @@ async function main() {
     [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'resume' }, 'a kind other than start or max'],
     [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'max' }, 'Opus 5.5 at max for a whole plan'],
   ];
+  const FP = 'a'.repeat(64);
+  for (const [over, what] of [[{ brief_id: 'A'.repeat(64) }, 'a brief fingerprint that is not one'], [{ brief_id: null }, 'an empty fingerprint'], [{ brief_id: FP, lane_id: null }, 'a brief for a whole plan'], [{ brief_id: FP, kind: 'max' }, 'a brief with max']]) {
+    bad.push([{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', ...over }, what]);
+  }
   for (const [input, what] of bad) {
     const r = ca.approve(input);
     assert(r.ok === false && r.code === 'bad_approval' && typeof r.reason === 'string' && calls.length === 2, `refused before the core: ${what}`);
   }
+  ca.core().approveBrief = (x) => { calls.push(x); };
+  assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', brief_id: FP }).ok === true && calls[2].brief_id === FP, 'the fingerprint of the brief Blue was shown reaches the core');
+  assert(ca.briefWaits({ plan_id: 'plan-abc', lane_id: 'l1', brief_id: FP }) === false && ca0.briefWaits({}) === false, 'no brief waits before one was refused, nor before the build');
+  assert(/briefWaits: \(scope\) => composerApp\.briefWaits\(scope\),/.test(mainSrc), 'main.js: the phrase asks the core whether the brief still waits');
   ca.core().approve = () => { throw new Error('core broke'); };
   const broke = ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start' });
   assert(broke.ok === false && broke.code === 'approve_failed' && broke.reason === 'core broke', 'a throw from the core is answered, never thrown to the renderer');
   await ca.stop();
   assert(/\nhandleTrustedIpc\('composer-approve', \(input\) => composerApp\.approve\(input\)\);\n/.test(mainSrc), 'main.js: the approval is its own fixed, sender-checked IPC call');
-  assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the four fields');
+  assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind, brief_id: a && a\.brief_id,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the five fields');
 
   process.stdout.write('The lane watch on main\'s timer (step 4)\n');
   {
