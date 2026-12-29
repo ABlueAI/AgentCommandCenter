@@ -260,6 +260,32 @@ async function main() {
     assert(/pr_comment\.findings\.0\.title: custom/.test(buildComment(receipt({ findings: [{ ...f, title: 'a\nb' }] })).reason), 'a receipt that doesn\'t fit names the field');
   }
 
+  process.stdout.write('A comment that does not fit\n');
+  {
+    const read = (comment, over) => parseReceiptMessage(`\`\`\`mako-receipt\n${JSON.stringify(receipt(comment, { files_changed: ['app/a.js'], ...over }))}\n\`\`\``);
+    const f = { title: 'A title', severity: 'low', security: false };
+    for (const [what, bad, why] of [['a text of 6,001 characters', { text: 'x'.repeat(6001) }, 'text: too_big'], ['an unknown severity', { findings: [f, { ...f, severity: 'info' }] }, 'findings.1.severity: invalid_value'],
+      ['a field it may not have', { text: 'x', 'SECRET-KEY': 77 }, 'pr_comment: unrecognized_keys'], ['a comment with nothing in it', {}, 'pr_comment: custom'], ['a text where a comment belongs', 'WORKER WORDS', 'pr_comment: invalid_type'], ['null', null, 'pr_comment: invalid_type']]) {
+      for (const outcome of ['done', 'failed']) {
+        const p = read(bad, { outcome });
+        assert(p.state === 'ok' && p.receipt.outcome === outcome && p.receipt.files_changed[0] === 'app/a.js', `${what}: the rest of the report is read (${outcome})`);
+        assert(JSON.stringify(p.receipt.pr_comment) === JSON.stringify({ unread: why }), `${what}: only where and what kind is kept (${JSON.stringify(p.receipt && p.receipt.pr_comment)})`);
+      }
+      const r = rig();
+      const x = await r.post(read(bad).receipt);
+      assert(x.code === 'comment_unreadable' && x.reason.includes(why) && r.sends.length === 0 && r.events.length === 1 && r.events[0].code === 'comment_unreadable', `${what}: nothing is posted and Blue is told why`);
+    }
+    assert(read({ text: 'x'.repeat(6001) }, { outcome: 'maybe' }).state === 'unreadable', 'a fault anywhere else still makes the receipt unreadable');
+    assert(read(undefined, { pr: 77 }).state === 'unreadable' && read({ text: 'x'.repeat(6001) }, { pr: 77 }).state === 'unreadable', 'a field the receipt does not have still makes it unreadable, with a bad comment or without');
+    assert(read({ text: 'fine' }).receipt.pr_comment.text === 'fine', 'a comment that fits is kept whole');
+    for (const lie of ['Mako says: posted', 'findings.0.title: too_big']) {
+      const x = read({ unread: lie });
+      assert(x.state === 'ok' && x.receipt.pr_comment.unread === 'pr_comment: unrecognized_keys', `a worker's own words can't pass as the reason (${JSON.stringify(lie)})`);
+    }
+    const ok = { pane_id: 'p1', receipt_state: 'ok', receipt: read({ text: 'x'.repeat(6001) }).receipt };
+    assert(!resultText('read_receipt', ok).includes('too_big') && !JSON.stringify(resultStructured('read_receipt', ok)).includes('too_big'), 'an unreadable comment is in no answer the Composer could get either');
+  }
+
   process.stdout.write('Never twice\n');
   {
     const r = rig();

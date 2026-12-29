@@ -35,6 +35,7 @@ const DETAIL_MIN = 12; // letters and digits; a shorter line of a detail is too 
 const REASONS = Object.freeze({
   no_receipt: 'the lane has no readable receipt',
   no_comment: 'the receipt asks for no comment',
+  comment_unreadable: 'the worker\'s comment does not fit, so only the rest of its report was read',
   codex_handle: 'the text holds Codex\'s handle, which Mako never writes on GitHub',
   coded_text: 'the text holds characters written in code, or tags inside tags, which GitHub would show otherwise',
   security_details: 'the text repeats the details of a finding marked as security',
@@ -91,6 +92,7 @@ function buildComment(receipt) {
   }
   const c = parsed.data.pr_comment;
   if (!c) return no('no_comment');
+  if (c.unread !== undefined) return no('comment_unreadable', c.unread);
   const security = [];
   const free = c.text === undefined ? [] : [c.text]; // what a worker may write freely
   const out = [...free];

@@ -301,6 +301,10 @@ A receipt may carry `pr_comment`: `{ text?, findings?: [{ title, severity, secur
 at least one of the two, inside the receipt's 16 KiB. `composer/lane-pr-comment.js` posts it on the PR the app recorded for the lane;
 no field names a PR. Nothing in the app calls it yet, and no worker is told of the field yet.
 
+- A comment that doesn't fit (too long, an unknown field) costs only itself: the rest of the receipt is
+  read as usual, `pr_comment` becomes `{ unread: "<where>: <kind of fault>" }` in the app's own words,
+  nothing is posted and Blue is told (`comment_unreadable`). A final message over 16 KiB is still
+  unreadable as a whole, its comment included, since it is never read.
 - A finding with `security: true` goes out as its title and severity; its `detail` goes to Blue's
   window (the `pr_comment` event's `security`, sent for a refused comment too) and stays in the local
   event log with the rest of the receipt. A text or ordinary finding that repeats the detail, or a line
