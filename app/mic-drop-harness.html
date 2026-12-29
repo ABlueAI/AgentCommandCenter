@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- The dictation module (stt.js) alone, with Chromium's fake microphone (mic-drop-harness.js). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://huggingface.co; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>Microphone drop harness</title>
+</head>
+<body><script type="module" src="renderer/stt.js"></script></body>
+</html>
