@@ -60,6 +60,7 @@ async function main() {
   assert(env[e2e.LOGIN_KEY] === 'made-up-x' && env.KEEP === 'kept', 'only the made-up login is added');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\pinned${path.delimiter}C:\\old`, 'the pinned Codex comes first on the one PATH');
   const config = e2e.codexConfig('http://127.0.0.1:1/v1', ['C:\\A', 'C:\\A', 'c:\\a']);
+  assert(config.includes('[analytics]\nenabled = false'), 'Codex\'s own usage reports are off');
   assert(config.split("[projects.'").length === 3 && config.includes("[projects.'C:\\A']") && config.includes('base_url = "http://127.0.0.1:1/v1"'), 'each folder is trusted once, and the service is the stand-in');
   let refused = false;
   try { e2e.codexConfig('u', ["it's"]); } catch (e) { refused = /does not fit a TOML literal/.test(e.message); }

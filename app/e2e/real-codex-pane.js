@@ -116,7 +116,7 @@ function codexConfig(url, folders) {
     'model = "gpt-5.5"', 'model_provider = "standin"', 'check_for_update_on_startup = false',
     '[notice.model_migrations]', '"gpt-5.5" = "gpt-6-sol"',
     '[model_providers.standin]', 'name = "standin"', `base_url = "${url}"`, `env_key = "${LOGIN_KEY}"`, 'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0',
-    '[windows]', 'sandbox = "unelevated"',
+    '[analytics]', 'enabled = false', '[windows]', 'sandbox = "unelevated"',
     ...names.flatMap((f) => [`[projects.'${f}']`, 'trust_level = "trusted"']), '',
   ].join('\n');
 }
