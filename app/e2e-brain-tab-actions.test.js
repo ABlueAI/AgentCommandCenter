@@ -31,5 +31,5 @@ const look = nav.SHARK_LOOKS.find((l) => l.id === A.LOOK.id);
 assert(!!look && look.hot === A.LOOK.hot && look.deep === A.LOOK.deep && look.core === A.LOOK.core, 'the look it picks is on the Settings page, with these colours');
 assert(nav.SHARK_FRAME_RATES.some((r) => r.value === A.RATE) && A.RATE !== nav.DEFAULT_SHARK_FRAME_RATE && A.LOOK.id !== nav.DEFAULT_SHARK_LOOK, 'neither pick is the default, so a pick that did nothing shows');
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\ne2e-brain-tab-actions: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

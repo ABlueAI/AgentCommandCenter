@@ -28,5 +28,5 @@ assert(sum === Z.TOTAL && Z.TOTAL === stage.MAX_NODES + 1, 'it opens one pane mo
 assert(Object.values(Z.PANES).every((n) => n > 1 && n < stage.MAX_NODES), 'each repo has several tasks, and fewer than the limit');
 assert(/^[a-z0-9]+$/.test(Z.FIND_WORD) && !Object.keys(Z.PANES).some((r) => Z.FIND_WORD.includes(r)), 'the word it looks for is in no repo\'s name');
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\ne2e-brain-tab-zoom: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
