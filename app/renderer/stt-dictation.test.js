@@ -503,6 +503,79 @@ test('3f: app.js says the recording is kept, refuses a closed pane so it stays k
   assert.equal(mic.onclick(), true);
 });
 
+test('S81: words spoken with the cursor in the message box go to the box, a retry included, never to an agent', () => {
+  const vm = require('node:vm');
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'app.js'), 'utf8');
+  const setup = app.slice(app.indexOf('function setupSTTControls()'), app.indexOf('function setupTTSControls()'));
+  const el = () => ({ dataset: {}, textContent: '', classList: { toggle() {} } });
+  const mic = el();
+  const retry = el();
+  let box = { value: '', selectionEnd: 0, setRangeText(t, a, b) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionEnd = a + t.length; }, dispatchEvent() {}, ownerDocument: { defaultView: { Event: class {} } } };
+  let kept = false;
+  let statusCb;
+  let resultCb;
+  let retries = 0;
+  const stt = {
+    toggle() {}, isStarting: () => false, isRecording: () => false, isBusy: () => false,
+    describeUnexpectedFailure: String, hasRetry: () => kept, retryLast: () => { retries++; return Promise.resolve({ ok: true }); },
+    onStatus: (cb) => { statusCb = cb; }, onResult: (cb) => { resultCb = cb; },
+  };
+  const logs = [];
+  const notices = [];
+  const written = [];
+  const ctx = {
+    window: { ccSTT: stt, ccSttTargetLock: require('./stt-target-lock.js') },
+    $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' }, '#makoMessageInput': box })[s],
+    document: { activeElement: null },
+    terms: new Map([['pane-a', {}]]), activeTermId: 'pane-a', sttDictationTargetId: null,
+    appendLog: (l) => logs.push(l), sttNotice: (t) => notices.push(t), pushToTalk: null,
+    sharkListening: false, sharkStateApply() {}, setTimeout, ptyWriteChunked: (id, text) => written.push([id, text]),
+  };
+  vm.runInNewContext(`${setup}\nsetupSTTControls();`, ctx);
+  // The cursor in the box: locked to it, though an agent pane was used last.
+  ctx.document.activeElement = box;
+  assert.equal(mic.onclick(), true);
+  assert.match(logs.at(-1), /locked to the message box\n$/);
+  statusCb({ state: 'recording' });
+  assert.match(notices.at(-1), /^Recording for the message box\./);
+  ctx.document.activeElement = null; // Blue clicks elsewhere meanwhile: the lock holds
+  statusCb({ state: 'transcribing' });
+  assert.match(notices.at(-1), /into the message box on the brain tab/);
+  assert.equal(resultCb('start S19'), true);
+  assert.equal(box.value, 'start S19 ');
+  assert.deepEqual(written, [], 'no agent got the words');
+  assert.match(logs.at(-1), /delivered to the message box \(9 chars\)/);
+  assert.ok(!logs.join('').includes('start S19'), 'the words are not logged');
+  // It needs no agent pane at all.
+  ctx.terms.clear();
+  ctx.activeTermId = null;
+  ctx.document.activeElement = box;
+  assert.equal(mic.onclick(), true, 'no pane needed');
+  // A kept recording for the box: Try again sends it there, though a pane is in focus again.
+  ctx.terms.set('pane-b', {});
+  ctx.activeTermId = 'pane-b';
+  kept = true;
+  statusCb({ state: 'error', detail: 'model failed', kept: true });
+  ctx.document.activeElement = null;
+  assert.equal(retry.onclick(), true);
+  assert.equal(ctx.sttDictationTargetId, 'message-box');
+  // The box is gone: refused, never handed to the agent in focus.
+  statusCb({ state: 'error', detail: 'model failed', kept: true });
+  const [realBox, before] = [box, retries];
+  box = null;
+  assert.equal(retry.onclick(), false);
+  assert.equal(retries, before);
+  ctx.sttDictationTargetId = 'message-box';
+  assert.equal(resultCb('lost?'), false, 'refused, so stt.js keeps the recording');
+  assert.deepEqual(written, []);
+  // The cursor anywhere else: an agent pane, as before.
+  box = realBox;
+  kept = false;
+  assert.equal(mic.onclick(), true);
+  assert.equal(resultCb('hello'), true);
+  assert.deepEqual(written, [['pane-b', 'hello ']]);
+});
+
 test('3f: the kept recording is never written anywhere', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'stt.js'), 'utf8');
   for (const sink of ['localStorage', 'indexedDB', 'sessionStorage', 'caches.open', 'window.cc.', 'fetch(', 'writeFile']) {
@@ -529,7 +602,7 @@ test('3f: the Try again button shows after a kept failure and sends the words to
   };
   const logs = [];
   const ctx = {
-    window: { ccSTT: stt }, $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' } })[s],
+    window: { ccSTT: stt, ccSttTargetLock: require('./stt-target-lock.js') }, $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' } })[s],
     terms: new Map([['pane-a', {}], ['pane-b', {}]]), activeTermId: 'pane-b', sttDictationTargetId: 'pane-a',
     appendLog: (l) => logs.push(l), sttNotice() {}, pushToTalk: null, sharkListening: false, sharkStateApply() {},
     setTimeout,

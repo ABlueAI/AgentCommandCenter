@@ -3311,6 +3311,11 @@ function setupSTTControls() {
   // model failed, for the pane that recording was locked to.
   const retryBtn = $('#sttRetry');
   let sttRetryTargetId = null;
+  // S81: dictation can also go to the brain tab's message box (stt-target-lock.js MESSAGE_BOX).
+  const lock = window.ccSttTargetLock;
+  const messageBox = () => $('#makoMessageInput') || null;
+  const isBox = (id) => !!id && id === lock.MESSAGE_BOX;
+  const targetOpen = (id) => (isBox(id) ? !!messageBox() : !!id && terms.has(id));
   let sttReplaceKeptUntil = 0; // a first Dictate press over a kept recording only warns (item 3f)
   const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
   const showStatus = ({ state: st, detail, kept, log }) => {
@@ -3326,8 +3331,8 @@ function setupSTTControls() {
       sttRetryTargetId = null;
       showRetry(false);
     }
-    if (st === 'recording') sttNotice(`Recording for pane ${sttDictationTargetId || '?'}. Let go of Ctrl Space (or press Stop) to type it.`, 0);
-    else if (st === 'transcribing') sttNotice('Transcribing…', 0);
+    if (st === 'recording') sttNotice(`Recording for ${lock.targetWords(sttDictationTargetId || '?')}. Let go of Ctrl Space (or press Stop) to type it.`, 0);
+    else if (st === 'transcribing') sttNotice(isBox(sttDictationTargetId) ? 'Transcribing… The words go into the message box on the brain tab.' : 'Transcribing…', 0);
     else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
       // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
       sttNotice('Dictation failed. Recording kept: press Try again on the Terminals tab of the control room. Details in Logs.', 15000);
@@ -3367,7 +3372,11 @@ function setupSTTControls() {
       if (stt.isStarting()) { appendLog('[stt] still waiting for the microphone…\n'); return false; } // #232: one request
       if (stt.isRecording()) return runToggle(); // second click: stop + one finalized transcript
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
-      if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
+      // S81: with the cursor in the message box, the words are for the box, never for the agent
+      // pane that was used last, which the brain tab hides.
+      const box = messageBox();
+      const forBox = !!box && document.activeElement === box;
+      if (!forBox && (!activeTermId || !terms.has(activeTermId))) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
       // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
       // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
       // and a second press within 10 seconds records the new one.
@@ -3385,8 +3394,9 @@ function setupSTTControls() {
       // permission prompt or model load takes, and whatever pane is clicked meanwhile, the
       // finished transcript goes here or is refused visibly.
       sttDictationTargetId = activeTermId;
+      if (forBox) sttDictationTargetId = lock.MESSAGE_BOX;
       const paneRole = (terms.get(sttDictationTargetId) || {}).role || 'shell';
-      appendLog(`[stt] dictation requested — locked to pane ${sttDictationTargetId} (${paneRole})\n`);
+      appendLog(`[stt] dictation requested — locked to ${lock.targetWords(sttDictationTargetId)}${forBox ? '' : ` (${paneRole})`}\n`);
       return runToggle(); // first click: recording starts once the microphone opens (item 3f: the model starts loading then too)
     };
   }
@@ -3402,15 +3412,16 @@ function setupSTTControls() {
       // The kept words go to the pane they were spoken for. If that pane has closed, Blue's own
       // Try again click is the new lock: they go to the pane in focus now, and the log says so
       // (an exception to stt-target-lock.js's "or nowhere", which applies to the recording itself).
-      let target = sttRetryTargetId && terms.has(sttRetryTargetId) ? sttRetryTargetId : null;
-      if (!target && activeTermId && terms.has(activeTermId)) target = activeTermId;
+      // Words spoken for the message box never move to an agent.
+      let target = targetOpen(sttRetryTargetId) ? sttRetryTargetId : null;
+      if (!target && !isBox(sttRetryTargetId) && activeTermId && terms.has(activeTermId)) target = activeTermId;
       if (!target) {
         appendLog('[stt] try again refused: no pane is open for the kept recording\n');
         sttNotice('Try again needs a pane: click into an agent pane first.', 8000);
         return false;
       }
       sttDictationTargetId = target;
-      appendLog(`[stt] trying the kept recording again — locked to pane ${target}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
+      appendLog(`[stt] trying the kept recording again — locked to ${lock.targetWords(target)}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
       Promise.resolve(stt.retryLast()).catch(reportToggleFailure);
       return true;
     };
@@ -3421,12 +3432,13 @@ function setupSTTControls() {
     sttDictationTargetId = null;
     const action = window.ccSttTargetLock.resolveTranscriptDelivery({
       targetId,
-      paneExists: !!(targetId && terms.has(targetId)),
+      paneExists: targetOpen(targetId),
       charCount: (text || '').length,
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
     if (!action.deliver) return false; // stt.js keeps the recording and shows Try again (item 3f)
-    ptyWriteChunked(targetId, text + ' ');
+    if (isBox(targetId)) lock.typeInto(messageBox(), text);
+    else ptyWriteChunked(targetId, text + ' ');
     return true;
   });
 }
