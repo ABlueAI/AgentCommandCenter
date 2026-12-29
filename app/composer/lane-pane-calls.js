@@ -32,6 +32,7 @@
 //   failed      -> stalled       the turn failed (StopFailure); its own "Failed" state is a later
 //                                step of part 2 (#839's TLDR), so for now it is held, not sent to
 //   unknown     -> stalled       no hook signal: a brief is never sent into a pane Mako can't read
+// One attention is not a question: Claude Code's idle reminder, about a minute after a turn ends (asLaneView).
 // A view the registry doesn't have (the pane was closed and released) is null, so "gone".
 //
 // stateChange (S80 part 2, step 4c): the feed of pane states into the dispatch core
@@ -73,6 +74,10 @@ const STATE_REASON = Object.freeze({
   unknown: 'the pane\'s state is unknown (pane-status has no signal)',
 });
 
+// Claude Code sends its idle reminder 60 s after a turn ends. An attention sooner than this is taken as
+// a real question.
+const IDLE_REMINDER_MIN_MS = 45 * 1000;
+
 const REASON = Object.freeze({
   NOT_LANE: 'not-a-lane-pane',
   NOT_TEXT: 'lane-write-not-text',
@@ -90,6 +95,24 @@ function createLanePaneCalls(deps) {
   if (d.readStore !== undefined && typeof d.readStore !== 'function') throw new TypeError('lane pane calls: readStore must be a function');
   // paneId -> { model, effort, tier, state, since, fed, wroteAt }
   const lanes = new Map();
+
+  // lane -> { raw, at, reminder }: pane-status's last state, when it was first seen, whether it is the reminder
+  const lastRaw = new WeakMap();
+  // pane-status passes on that Claude Code sent a notification, never which kind, so its idle reminder
+  // reads as attention, and a finished lane would look as if it waited on Blue: its next brief would be
+  // queued and never typed. The reminder is told apart by what came before it: the turn had ended at least
+  // IDLE_REMINDER_MIN_MS earlier, and nothing was reported or typed since. A permission prompt or a
+  // question always follows its tool call's own hook, which reads as working. In any doubt it stays a question.
+  function asLaneView(lane, view) {
+    if (!view || typeof view !== 'object') return view;
+    const was = lastRaw.get(lane);
+    if (!was || was.raw !== view.state) {
+      const quiet = was && was.raw === 'turn ended' && now() - was.at >= IDLE_REMINDER_MIN_MS
+        && !(lane.wroteAt !== null && Date.parse(lane.wroteAt) >= was.at);
+      lastRaw.set(lane, { raw: view.state, at: now(), reminder: view.state === 'attention' && quiet === true });
+    }
+    return lastRaw.get(lane).reminder ? { ...view, state: 'turn ended' } : view;
+  }
 
   function noteLanePane(paneId, fields) {
     if (!schemas.Id.safeParse(paneId).success) throw new TypeError('lane pane calls: a lane pane needs a pane id');
@@ -116,7 +139,7 @@ function createLanePaneCalls(deps) {
   function status(paneId) {
     const lane = lanes.get(paneId);
     if (!lane) return null;
-    const view = d.viewFor(paneId);
+    const view = asLaneView(lane, d.viewFor(paneId));
     if (!view || typeof view !== 'object') return null;
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
     const state = STATE_MAP[raw];
@@ -129,10 +152,11 @@ function createLanePaneCalls(deps) {
     return out;
   }
 
-  function stateChange(view) {
-    if (!view || typeof view !== 'object') return null;
-    const lane = typeof view.paneId === 'string' ? lanes.get(view.paneId) : undefined;
+  function stateChange(published) {
+    if (!published || typeof published !== 'object') return null;
+    const lane = typeof published.paneId === 'string' ? lanes.get(published.paneId) : undefined;
     if (!lane) return null;
+    const view = asLaneView(lane, published);
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
     // A published change also moves status()'s own state and `since`, so a turn that starts and ends
     // between two of send-path.js's polls still shows a `since` later than the send (Codex, #839).
@@ -159,4 +183,4 @@ function createLanePaneCalls(deps) {
   return Object.freeze(api);
 }
 
-module.exports = { createLanePaneCalls, STATE_MAP, REASON };
+module.exports = { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS };

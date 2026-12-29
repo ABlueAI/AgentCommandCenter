@@ -6,9 +6,12 @@
 // The wiring in app/main.js is read from its source at the end.
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createLanePaneCalls, STATE_MAP, REASON } = require('./lane-pane-calls');
+const { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS } = require('./lane-pane-calls');
+const { createSendPath } = require('./send-path');
+const { createPaneStatusRegistry } = require('../pane-status/pane-status-registry');
 const { schemas } = require('./contracts');
 
 let passed = 0;
@@ -278,6 +281,102 @@ function rig(o) {
   });
 
   // ---- the wiring in app/main.js --------------------------------------------------------------
+  // Claude Code's idle reminder: about a minute after a turn ends, it sends one Notification of kind
+  // idle_prompt. pane-status passes on no kind, so it reads as "attention", the same as a real question.
+  const step = (r, id, state) => { r.views.set(id, { paneId: id, state, reason: null }); return r.calls.stateChange(r.views.get(id)); };
+  function ended(id) {
+    const r = rig();
+    r.calls.noteLanePane(id, FIELDS);
+    step(r, id, 'working');
+    r.tick(5000);
+    assert.deepEqual(step(r, id, 'turn ended'), { paneId: id, state: 'turn_ended' });
+    return { r, since: r.calls.status(id).since };
+  }
+
+  await test('Claude\'s idle reminder leaves a finished lane finished, however often it is read', () => {
+    const { r, since } = ended('pty20');
+    r.tick(60000);
+    assert.equal(step(r, 'pty20', 'attention'), null, 'nothing new is fed to the core');
+    for (let i = 0; i < 3; i++) {
+      r.tick(5000);
+      assert.equal(step(r, 'pty20', 'attention'), null, 'a repeated view is the same reminder');
+      const st = r.calls.status('pty20');
+      assert.equal(st.state, 'turn_ended');
+      assert.equal(st.since, since, 'since the turn ended, not since the reminder');
+    }
+    assert.deepEqual(step(r, 'pty20', 'working'), { paneId: 'pty20', state: 'working' }, 'the next turn is seen');
+    assert.deepEqual(step(r, 'pty20', 'attention'), { paneId: 'pty20', state: 'needs_you' }, 'and its question is a real one');
+  });
+
+  await test('a status read that sees the reminder before the feed does keeps the lane finished too', () => {
+    const { r } = ended('pty21');
+    r.tick(60000);
+    r.views.set('pty21', { paneId: 'pty21', state: 'attention', reason: null });
+    assert.equal(r.calls.status('pty21').state, 'turn_ended');
+    assert.equal(r.calls.stateChange(r.views.get('pty21')), null);
+  });
+
+  await test('anything that may be a real question still waits for Blue', () => {
+    const cases = {
+      'a question in a turn': (r, id) => { step(r, id, 'working'); r.tick(60000); },
+      'one that comes too soon to be the reminder': (r) => { r.tick(IDLE_REMINDER_MIN_MS - 1); },
+      'one after a brief went in whose turn was never reported': (r, id) => { r.tick(1000); assert.deepEqual(r.calls.write(id, 'more work'), { ok: true }); r.tick(60000); },
+      'one after a state that could not be read': (r, id) => { step(r, id, 'unknown'); r.tick(60000); },
+    };
+    let n = 30;
+    for (const [what, act] of Object.entries(cases)) {
+      const id = `pty${n++}`;
+      const { r } = ended(id);
+      act(r, id);
+      assert.deepEqual(step(r, id, 'attention'), { paneId: id, state: 'needs_you' }, what);
+      assert.equal(r.calls.status(id).state, 'needs_you', what);
+    }
+    const fresh = rig();
+    fresh.calls.noteLanePane('pty40', FIELDS);
+    step(fresh, 'pty40', 'idle');
+    fresh.tick(60000);
+    assert.deepEqual(step(fresh, 'pty40', 'attention'), { paneId: 'pty40', state: 'needs_you' }, 'a pane that never ran a turn');
+    const { r } = ended('pty41');
+    r.tick(60000);
+    step(r, 'pty41', 'attention');
+    r.calls.noteLanePane('pty41', FIELDS);
+    assert.equal(r.calls.status('pty41').state, 'needs_you', 'a pane id used again starts afresh');
+  });
+
+  await test('a brief for a lane that finished a minute ago is typed, on the real send path; one for a question is queued', async () => {
+    for (const [what, delivery] of [['reminder', 'delivered'], ['question', 'queued_waiting_on_you']]) {
+      const { r } = ended('pty50');
+      if (what === 'question') step(r, 'pty50', 'working');
+      r.tick(60000);
+      step(r, 'pty50', 'attention');
+      const sent = [];
+      const sendPath = createSendPath({
+        write: (id, data) => r.calls.write(id, data), log: { append: () => ({ ok: true }) }, onNotDelivered: () => {},
+        isPaused: () => false, sleep: async () => { r.tick(250); },
+      });
+      const adapter = { status: async (id) => r.calls.status(id), send: async (id, text) => { sent.push(text); r.calls.write(id, text); r.tick(100); step(r, id, 'working'); return {}; } };
+      const res = await sendPath.send(adapter, 'pty50', 'the next brief');
+      assert.equal(res.delivery, delivery, what);
+      assert.equal(sent.length, what === 'reminder' ? 1 : 0, what);
+    }
+  });
+
+  await test('the hook messages a real Claude Code sends, through the real pane-status registry', () => {
+    let t = Date.parse('2026-12-24T12:00:00.000Z');
+    const registry = createPaneStatusRegistry({ now: () => t, randomToken: () => 'a'.repeat(64), crypto, isVersionSupported: () => true });
+    registry.setOverrideReason(null);
+    const calls = createLanePaneCalls({ writeDirect: () => ({ ok: true }), viewFor: registry.viewFor, now: () => t });
+    calls.noteLanePane('pty60', FIELDS);
+    const { token } = registry.enroll('pty60');
+    // The order and kinds of a recorded session: a permission prompt, then the idle reminder (PR #1105's recording).
+    const hook = (e, after) => { t += after; assert.equal(registry.applyMessage({ e, t: token }).ok, true); calls.stateChange(registry.viewFor('pty60')); return calls.status('pty60').state; };
+    assert.deepEqual([
+      hook('SessionStart', 0), hook('UserPromptSubmit', 1000), hook('PreToolUse', 1000), hook('Notification', 6000),
+      hook('PreToolUse', 90000), hook('PostToolUse', 1000), hook('Stop', 1000), hook('Notification', 60000),
+      hook('UserPromptSubmit', 600000), hook('PreToolUse', 1000), hook('Notification', 6000),
+    ], ['starting', 'working', 'working', 'needs_you', 'working', 'working', 'turn_ended', 'turn_ended', 'working', 'working', 'needs_you']);
+  });
+
   await test('main.js gives the Composer these calls, on its one write primitive and pane-status\'s view', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
     const at = main.indexOf('const lanePaneCalls = createLanePaneCalls({');
