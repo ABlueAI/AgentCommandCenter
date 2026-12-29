@@ -24,8 +24,9 @@ process.stdout.write('\nthe wiring (app.js and styles.css)\n');
   const start = appJs.indexOf('function startShark(');
   const body = appJs.slice(start, appJs.indexOf('\nfunction ', start + 10));
   assert(/onView: \(\) => \{ if \(sharkClock\) sharkClock\.start\(\); \}/.test(body), 'startShark passes onView, so a drag or zoom asks the clock for a frame');
-  assert(/onError: \(kind\) => \{ if \(sharkClock\) sharkClock\.fail\(kind\); else sharkFailed\(kind\); \}/.test(body) && /log: \(line\) => appendLog\(line\)/.test(body), 'startShark passes onError (the clock stops and the stage says why) and log (refused looks reach Logs)');
+  assert(/onError: \(kind\) => \{ if \(mine !== null && sharkRenderer !== mine\) return; if \(sharkClock\) sharkClock\.fail\(kind\); else sharkFailed\(kind\); \}/.test(body) && /log: \(line\) => appendLog\(line\)/.test(body), 'startShark passes onError (the clock stops and the stage says why; an older renderer\'s error is ignored) and log (refused looks reach Logs)');
   assert(!/geo:/.test(body), 'startShark no longer passes the old mesh module (geo)');
+  assert(/if \(brainStage\.state\(\)\.paused\) sharkClock\.pause\(\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*sharkClock\.start\(\);/.test(body), 'a new clock takes the view\'s pause before it starts (a restart after a graphics reset keeps a paused view still)');
   assert(/if \(res\.shape\) startShark\(res\.shape\)/.test(appJs), 'the renderer gets the loader\'s checked inner shape (res.shape), not the file');
   const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8');
   const rule = (sel) => { const m = css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm')); return m ? m[1] : ''; };
@@ -134,6 +135,8 @@ eq(o.lateFailure, { kind: 'tap-missing', during: 1, left: 0 }, 'a create that fa
 const sf = o.shaderFailure || {};
 assert((sf.errors || []).length > 0 && sf.errors.every((k) => k === 'shader-failed'), `a shader that won't compile is reported as shader-failed (got ${JSON.stringify(sf.errors)})`);
 assert((sf.said || []).some((l) => /shader-failed: .*\| vertex: compiled, .*\| fragment: did not compile, .*planted_error/s.test(l)), `and the console gets that shader's own compile log (got ${JSON.stringify(sf.said).slice(0, 400)})`);
+
+eq(o.contextRestore, { ext: true, errors: ['webgl-context-lost'], restored: 1, why: 'restored' }, 'a graphics reset is reported as webgl-context-lost, and the graphics coming back reach onRestored once');
 
 process.stdout.write(`\nshark-render: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

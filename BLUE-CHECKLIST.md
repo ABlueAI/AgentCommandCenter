@@ -2386,6 +2386,20 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
+## From the three small fixes PR (#1078, the Page Reader's cut-page line)
+
+- [ ] **127. Re-run `scripts\sync-roles.ps1` once after PR #1078 merges.** **About 2 minutes** (builder's
+  estimate), on every PC Mako runs on (H1 and the laptop). If step 113 or 118 is still open, one run
+  after all of those PRs have merged covers this step too.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The PR changes the Page Reader's instructions, and Mako reads them from your Windows
+    profile, where only this script puts them.
+  - Until you do, the Page Reader works as before: it doesn't say when a very long page was cut, and
+    Mako shows no warning about it. The PR's other two fixes don't need this step.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 127 done", or an agent finds the new instructions in your
+    profile. It ticks this with the date.
+
 ## From your Duet decision (2026-12-17, D-151)
 
 - [ ] **119. Give Claude Duet the overnight foreman role.** **About 5 minutes** (builder's
