@@ -78,13 +78,15 @@ eq(report && report.refusals, ['[clipboard] denied read: clipboard-content-excee
 process.stdout.write('\na long paste into a plain shell\n');
 const P = S.shellPaste || {};
 eq([P.cancelSaid, P.cancelled], [true, { asked: 1, writes: 0 }], 'Mako asks first; Cancel sends nothing and Logs says so');
-eq([P.accepted && P.accepted.asked, faults(P.accepted)], [2, []], 'OK sends the exact text once');
+eq(P.accepted && P.accepted.asked, 2, 'the next paste asks again');
+got(P.accepted, [], 'and OK sends the exact text once');
 
 process.stdout.write('\nright-click\n');
 const R = S.rightClick || {};
 eq(R.selected, true, 'a double-click selects the word');
 eq(R.copy, { text: 'bravo', writes: 1, sent: 0, leftSelected: '' }, 'with words selected it copies them once, lets the selection go, and sends the pane nothing');
-eq([faults(R.paste), R.paste && R.paste.reads], [[], 1], 'with nothing selected it pastes once');
+got(R.paste, [], 'with nothing selected it pastes the exact text once');
+eq(R.paste && R.paste.reads, 1, 'and reads the clipboard once');
 
 process.stdout.write('\ntwo panes print while the brain tab is up\n');
 const H = S.hidden || {};

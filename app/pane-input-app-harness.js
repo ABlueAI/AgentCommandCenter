@@ -5,8 +5,9 @@
 // xterm by real key presses and mouse clicks, the way `brain-app-harness.js` does: only main is
 // replaced. The clipboard goes through the real `clipboard-ipc.js` over a stand-in clipboard held in
 // this process, so nobody's own clipboard is read or changed. The shell's paste question is
-// answered by a stand-in for `window.confirm`, because the real one is a Windows dialog. Every `pty-write` is recorded where
-// main would receive it, and measured against main's own size limit (read from main.js).
+// answered by a stand-in for `window.confirm`, because the real one is a Windows dialog. Every
+// `pty-write` is recorded where main would receive it, and measured against main's own size limit
+// (read from main.js).
 //
 // Output is one JSON document on stdout; `pane-input-app-integration.test.js` reads it. It holds
 // sizes and yes-or-no facts, never the pasted text.
