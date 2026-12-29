@@ -44,7 +44,8 @@ async function choose(id, want) {
 }
 async function clickSend(text) {
   writes = [];
-  await run(`(() => { const t = document.getElementById('makoMessageInput'); t.value = ${JSON.stringify(text)}; document.getElementById('makoMessageSend').scrollIntoView({ block: 'center' }); return true; })()`);
+  // The note is emptied first, so the last message's answer is never read as this one's.
+  await run(`(() => { const t = document.getElementById('makoMessageInput'); t.value = ${JSON.stringify(text)}; document.getElementById('makoMessageNote').textContent = ''; document.getElementById('makoMessageSend').scrollIntoView({ block: 'center' }); return true; })()`);
   await sleep(100);
   const at = await run(`(() => { const r = document.getElementById('makoMessageSend').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
   for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });

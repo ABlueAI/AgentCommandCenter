@@ -285,7 +285,8 @@ function createAppsPane(deps) {
       return {
         ok: true,
         exe: claude.exe,
-        args: [...launch.flags, '--settings', JSON.stringify(launch.settings)],
+        // The opening check goes last: Claude Code reads it as the first prompt (connector-launch.js).
+        args: [...launch.flags, '--settings', JSON.stringify(launch.settings), launch.prompt],
         cwd: dir,
         labels: apps.map((a) => a.label),
         version,

@@ -37,6 +37,7 @@
     'report-unavailable': 'The stored report could not be re-read, so nothing was asked.',
     'report-mark-failed': 'The stored report could not be marked as untrusted text (Spotlighting), so nothing was asked.',
     'report-too-large-for-follow-up': 'This report exceeds the 200,000-character follow-up limit, so nothing was asked.',
+    'claude-report-not-sent-to-gemini': 'Claude made this report, and this box asks Gemini, so nothing was asked. Ask your question in a Claude pane instead.',
     'provider-unavailable': 'Gemini reported it is overloaded and the bounded retries were exhausted — try again in a moment.',
     'provider-terminal': 'Gemini refused the request.',
     'network-error': 'A network error interrupted the request; it was not retried.',
