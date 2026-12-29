@@ -459,6 +459,25 @@ const REGIONS = [
     // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
     // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
     // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
+    // Re-pinned for S47's goal panes (goal loop wiring), 21124 -> 23347 code units, all additions:
+    // after the resume check and before the admission claim, a goal's off-Windows refusal, its shim
+    // (prepareGoalShim) and --settings value (goalSettingsArg), each refusing visibly; after the
+    // session id is minted, the goal's state file (startGoalState, whose refusal hands the claim back)
+    // and `undoGoal`, called on the builder's refusal and on a failed spawn; buildAgentCommand's new
+    // last argument, the goal's prompt; and the ptyEnv block's argument pinned above. The sender gate,
+    // classification, fenced-role cwd gate, admission claim, WebFetch decision, spawn sink and exit
+    // path are unchanged. goal-launch-main.test.js pins the new order. 23347 -> 23546 in review run 1
+    // of the same PR: the settings-build refusal keeps its own reason and the error text, and a failed
+    // undo names the error's code.
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    // 23546 -> 23985 for Blue's first-use faults on the same PR (2026-12-23), all additions: a
+    // "loop running" refusal says `stoppedLoop` when no live goal pane runs in that folder; after a
+    // successful spawn a goal pane is recorded in `goalPanes`; and the exit path calls endGoalPane(id)
+    // after the PTY handle is dropped, which removes only that pane's own state file. The sender gate,
+    // classification, cwd gates, admission claim, command, env and spawn sink are unchanged.
+    // Previous pin retained: 23546 / 0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5
+    // 23985 -> 24159 in review run 3 of the same PR: one more Logs line when a goal pane still open in
+    // that folder holds the loop. Previous pin retained: 23985 / c8f6569e382890f4193c22881c920ec0c34e9bcd35f68ce0610be0d42b626c6e
     // Re-pinned for "Closing Mako with several agents open can crash it" (node-pty 1.2.0-beta.19),
     // 21124 -> 21740 code units: onData sets `paneHasPrinted`, and onExit takes `exit` and, for a pane
     // that never printed, logs paneExitBeforeOutputLine (app/pane-exit-note.js) and sends it on
@@ -502,8 +521,16 @@ const REGIONS = [
     // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
     // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
     // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
-    utf16Length: 23320,
-    sha: 'f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e',
+    // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e (main after #839)
+    // Merged on S47's branch after #750 and #839 (2026-12-25, worker C): main's 23320 plus S47's goal
+    // additions listed above, with one change to them: the goal's Stop hook is no longer a second
+    // --settings value (goalSettingsArg and MAKO_GOAL_SETTINGS are gone); `goalHookSettings`
+    // (goalLaunch.goalSettings) joins the launch's one --settings through lane-receipt.js withStopHook,
+    // refusing visibly as goal-settings-build-failed, just before S96's appsOffDefinition, which then
+    // merges the apps-off switches. The ptyEnv block is main's, unchanged. goal-launch-main.test.js
+    // pins the order, 23320 -> 26948. Previous S47 pin retained: 24775 / 173f4578f935c6eac67a1d01078f15f14ee6ef45e27553c63681be23b255fc36
+    utf16Length: 26948,
+    sha: '7497cd07967e8c8949df8d044b4a06f023a6c15566b9a709e489e4e3f2486d0b',
   },
 ];
 
@@ -655,7 +682,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
-  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)');
+  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined)');
   assert(claimAt !== -1 && decideAt > claimAt && buildAt > decideAt,
     'WebFetch: the claim, then the grant decision, then the command — in that order');
   assert((handler.match(/buildAgentCommand\(/g) || []).length === 1,
@@ -676,7 +703,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId || laneSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
-    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)'),
+    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
   assert((handler.match(/opts\.sessionId|opts\[/g) || []).length === 0,
     'S08: the handler never reads a session ID (or any computed field) from the renderer');

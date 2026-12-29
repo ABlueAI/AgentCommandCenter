@@ -153,6 +153,8 @@ async function testRendererLaunch() {
     // Declared above createAgent in app.js, so the sliced source needs them here.
     ROLES: { 'web-scout': { label: 'Web Scout', cli: 'claude', readOnly: false, needsWorktree: false } },
     videoSubmission: null, resetCreateAgentTiming: async () => {},
+    // S47 piece 2: the goal-loop choice, off here (goal-choice.test.js covers it).
+    readGoalChoice: () => null,
     // S19: createAgent's Pause all gate; off here, as when nothing is paused.
     pauseAll: null,
     cc: {

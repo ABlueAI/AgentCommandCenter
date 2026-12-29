@@ -549,6 +549,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,
         admissionIpc: s.ipc, paneStatus: { notePaneExit() {}, releasePane() {} },
         pendingPaneKills: new Set(), finishPendingPaneKill() {},
+        endGoalPane() {}, // S47 piece 2: a goal pane ends its loop with its pane (goal-launch-main.test.js)
         win: { isDestroyed: () => false, webContents: { send(channel, payload) {
           if (channel === 'pty-exit') rendererListener(payload);
         } } },

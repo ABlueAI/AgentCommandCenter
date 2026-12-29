@@ -32,8 +32,8 @@
 // (jq would fail and stop the loop); leading zeros read as decimal (bash reads octal); empty stdin
 // exits 5 (jq accepts it); a repeated field line with an empty value reads as corrupted.
 //
-// Not wired yet: PR #751 added the hook and its state file (goal-state.js). Putting it into a pane's
-// launch settings and the New Agent dialog is the next S47 PR (docs/GOAL-LOOP.md).
+// Wiring: a Mako goal pane runs this hook through goal-hook-entry.js, which goal-launch.js puts in
+// the pane's launch settings (docs/GOAL-LOOP.md).
 
 const fs = require('fs');
 const path = require('path');
