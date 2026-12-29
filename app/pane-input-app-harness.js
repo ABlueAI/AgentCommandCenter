@@ -4,7 +4,8 @@
 // Loads `app/renderer/index.html` through the REAL `preload.js` and drives the REAL `app.js` and
 // xterm by real key presses and mouse clicks, the way `brain-app-harness.js` does: only main is
 // replaced. The clipboard goes through the real `clipboard-ipc.js` over a stand-in clipboard held in
-// this process, so nobody's own clipboard is read or changed. Every `pty-write` is recorded where
+// this process, so nobody's own clipboard is read or changed. The shell's paste question is
+// answered by a stand-in for `window.confirm`, because the real one is a Windows dialog. Every `pty-write` is recorded where
 // main would receive it, and measured against main's own size limit (read from main.js).
 //
 // Output is one JSON document on stdout; `pane-input-app-integration.test.js` reads it. It holds
@@ -14,7 +15,7 @@ const { app, BrowserWindow, ipcMain, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { createClipboardIpcHandlers } = require('./clipboard-ipc');
+const { createClipboardIpcHandlers, CLIPBOARD_CHAR_LIMIT } = require('./clipboard-ipc');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -134,8 +135,10 @@ async function scenarioLongPaste() {
   await output(id, '\x1b[?2004hready\r\n'); // as Claude Code does: ask for a paste in one marked piece
   const text = longText(200000);
   const want = START + asTyped(text) + END;
+  const piece = await run('PTY_WRITE_CHUNK_UNITS'); // app.js's own piece size
+  out.piece = piece;
   out.cutsInsideEmoji = 0;
-  for (let at = 16384; at < want.length; at += 16384) { const c = want.charCodeAt(at - 1); if (c >= 0xd800 && c <= 0xdbff) out.cutsInsideEmoji++; }
+  for (let at = piece; at < want.length; at += piece) { const c = want.charCodeAt(at - 1); if (c >= 0xd800 && c <= 0xdbff) out.cutsInsideEmoji++; }
 
   clip.text = text; clip.reads = 0; writes = [];
   await focusPane(id);
@@ -154,11 +157,11 @@ async function scenarioLongPaste() {
     return got;
   };
   out.plantedWhole = await plant('(p, d) => cc.ptyWrite(p, d)');
-  out.plantedCut = await plant('(p, d) => { for (let i = 0; i < d.length; i += 16384) cc.ptyWrite(p, d.slice(i, i + 16384)); }');
+  out.plantedCut = await plant('(p, d) => { for (let i = 0; i < d.length; i += PTY_WRITE_CHUNK_UNITS) cc.ptyWrite(p, d.slice(i, i + PTY_WRITE_CHUNK_UNITS)); }');
   out.plantedTwice = await plant('(p, d) => { window.__real(p, d); window.__real(p, d); }');
 
   // One character over the limit: refused in Logs, and the pane gets nothing.
-  clip.text = 'y'.repeat(1000001); writes = [];
+  clip.text = 'y'.repeat(CLIPBOARD_CHAR_LIMIT + 1); writes = [];
   key('V', ['control']);
   out.overLimitSaid = await until(() => run(`/clipboard ${id}\\] read FAILED: clipboard-content-exceeds-limit/.test(window.__p.log())`));
   out.overLimitWrites = writes.length;
@@ -227,6 +230,12 @@ async function inked(id) {
 function inFront(id) {
   return run(`(() => { const e = window.__p.body(${JSON.stringify(id)}); const r = e.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.height > 50 && !!at && e.contains(at); })()`);
 }
+// Which of xterm's renderers draws the pane. app.js falls back from WebGL to the page's own rows
+// without a word, and a picture drawn by the fallback says nothing about the one Blue sees.
+function renderer(id) {
+  return run(`(() => { const s = window.__p.body(${JSON.stringify(id)}).querySelector('.xterm-screen'); if (s.querySelector('.xterm-rows')) return 'page rows'; const live = Array.from(s.querySelectorAll('canvas')).some((c) => { const g = c.getContext('webgl2'); return !!g && !g.isContextLost(); }); return live ? 'webgl' : 'none'; })()`);
+}
+const rowText = (n, i) => `pane ${n + 1} row ${i} ${'#'.repeat(30 + (i % 20))}`;
 async function scenarioHidden() {
   const out = { panes: [] };
   // The panes of the scenarios before this one are closed with their own ✕, one at a time (a pane
@@ -247,13 +256,13 @@ async function scenarioHidden() {
   for (let from = 0; from < LINES; from += 50) {
     for (const [n, id] of ids.entries()) {
       let chunk = '';
-      for (let i = from; i < from + 50; i++) chunk += `pane ${n + 1} row ${i} ${'#'.repeat(30 + (i % 20))}\r\n`;
+      for (let i = from; i < from + 50; i++) chunk += `${rowText(n, i)}\r\n`;
       win.webContents.send('pty-data', { id, data: chunk });
     }
     await sleep(5);
   }
-  const last = (n) => `pane ${n + 1} row ${LINES - 1} ${'#'.repeat(30 + ((LINES - 1) % 20))}`;
-  await until(() => run(`${JSON.stringify(ids.map((id, n) => [id, last(n)]))}.every(([id, l]) => window.__p.lines(id).includes(l))`));
+  const last = (n) => rowText(n, LINES - 1);
+  out.arrivedHidden = await until(() => run(`${JSON.stringify(ids.map((id, n) => [id, last(n)]))}.every(([id, l]) => window.__p.lines(id).includes(l))`));
   out.stillHidden = await run(`document.documentElement.getAttribute('data-mako-tab') === 'brain'`);
   await clickOn('#makoTab-control');
   out.back = await until(() => inFront(ids[1]));
@@ -267,12 +276,12 @@ async function scenarioHidden() {
       out.broughtForward = await until(() => inFront(id));
     }
     await sleep(700);
-    const lines = (await run(`window.__p.lines(${JSON.stringify(id)})`)).filter((l) => l.startsWith('pane '));
+    const lines = (await run(`window.__p.lines(${JSON.stringify(id)})`)).filter((l) => l !== '');
     const screen = await run(`window.__p.screen(${JSON.stringify(id)})`);
-    const rows = lines.filter((l) => / row \d+ /.test(l)).map((l) => Number(l.match(/ row (\d+) /)[1]));
     out.panes[n] = {
-      kept: rows.length, inOrder: rows.every((r, i) => r === i), own: lines.every((l) => l.startsWith(`pane ${n + 1} `)),
-      lastOnScreen: screen.some((l) => l === last(n)), ink: await inked(id),
+      lines: lines.length, wrong: lines.filter((l, i) => l !== rowText(n, i)).length,
+      lastOnScreen: screen.includes(last(n)), drawnBy: await renderer(id), ink: await inked(id),
+      cols: await run(`window.__p.pane(${JSON.stringify(id)}).term.cols`),
     };
   }
   // The planted fault: the text is all there, but the pane is drawn black.
@@ -332,10 +341,14 @@ app.whenReady().then(async () => {
 
   const scenarios = {};
   let fatal = null;
+  let reported = false;
   const done = () => {
+    if (reported) return;
+    reported = true;
     process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, refusals, maxBytes: MAX_BYTES, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
     app.exit(fatal === null ? 0 : 1);
   };
+  win.webContents.on('render-process-gone', (_e, d) => { fatal = { scenario: 'render-process-gone', error: String(d && d.reason) }; done(); });
   const watchdog = setTimeout(() => { fatal = { scenario: 'watchdog', error: 'over budget' }; done(); }, 3 * 60 * 1000);
   try {
     await withTimeout(win.loadFile(INDEX_FILE), STEP_TIMEOUT_MS, 'loadFile');

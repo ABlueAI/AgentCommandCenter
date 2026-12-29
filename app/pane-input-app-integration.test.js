@@ -10,7 +10,9 @@
 // Planted faults go through the same measurements and must be caught.
 //
 // Not covered: what a real Claude Code or PowerShell does with the text, the Windows clipboard
-// itself (a stand-in is used), and main's own pty-write handler (its size limit is read from main.js).
+// itself (a stand-in is used), main's own pty-write handler (its size limit is read from main.js), a
+// real graphics card (WebGL runs in software here), a pane whose graphics context is lost, and the
+// shell's real question box (a stand-in answers it), with whether the pane keeps the focus after it.
 
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -52,18 +54,25 @@ function faults(got) {
   if (g.otherPanes !== 0) out.push('another pane got it');
   return out;
 }
+// Says what was wrong, with the sizes behind it (never the text), so a slow run, a cut paste and a
+// doubled one can be told apart from the log.
+function got(facts, want, label) {
+  const f = faults(facts);
+  const same = JSON.stringify(f) === JSON.stringify(want);
+  assert(same, same ? label : `${label} (got ${JSON.stringify(f)} from ${JSON.stringify(facts)})`);
+}
 
 process.stdout.write('\na long paste into a Claude pane (Ctrl+V)\n');
 const L = S.longPaste || {};
-eq(faults(L.claude), [], 'the pane gets the exact text once, in pieces main accepts');
-assert(L.claude && L.claude.wantUnits > 190000 && L.claude.writes >= Math.ceil(L.claude.wantUnits / 16384), `it was long enough to be sent in pieces (${L.claude && L.claude.writes} for ${L.claude && L.claude.wantUnits} characters)`);
+got(L.claude, [], 'the pane gets the exact text once, in pieces main accepts');
+assert(L.claude && L.claude.wantUnits > 190000 && L.piece > 0 && L.claude.writes >= Math.ceil(L.claude.wantUnits / L.piece), `it was long enough to be sent in pieces (${L.claude && L.claude.writes} for ${L.claude && L.claude.wantUnits} characters)`);
 eq(L.claude && L.claude.reads, 1, 'the clipboard is read once');
 assert(L.cutsInsideEmoji > 0, `the text would have an emoji cut in two by plain cutting (${L.cutsInsideEmoji} places)`);
-eq(faults(L.plantedWhole), ['a piece main refuses'], 'planted: sent in one piece, it is caught');
-eq(faults(L.plantedCut), ['not the exact bytes', 'an emoji cut in two'], 'planted: cut at fixed places, it is caught');
-eq(faults(L.plantedTwice), ['not the exact text once', 'not the exact bytes'], 'planted: sent twice, it is caught');
+got(L.plantedWhole, ['a piece main refuses'], 'planted: sent in one piece, it is caught');
+got(L.plantedCut, ['not the exact bytes', 'an emoji cut in two'], 'planted: cut at fixed places, it is caught');
+got(L.plantedTwice, ['not the exact text once', 'not the exact bytes'], 'planted: sent twice, it is caught');
 eq([L.overLimitSaid, L.overLimitWrites], [true, 0], 'a clipboard over the limit sends nothing and Logs says why');
-eq(faults(L.afterOverLimit), [], 'and the next paste works');
+got(L.afterOverLimit, [], 'and the next paste works');
 eq(report && report.refusals, ['[clipboard] denied read: clipboard-content-exceeds-limit'], 'main refused only that one clipboard read');
 
 process.stdout.write('\na long paste into a plain shell\n');
@@ -79,14 +88,16 @@ eq([faults(R.paste), R.paste && R.paste.reads], [[], 1], 'with nothing selected 
 
 process.stdout.write('\ntwo panes print while the brain tab is up\n');
 const H = S.hidden || {};
-eq([H.firstBehind, H.hidden, H.stillHidden, H.back, H.broughtForward], [true, true, true, true, true], 'both were hidden for all of it, one behind the other; the front one is back, and a click on its tab brings the other');
-eq((H.panes || []).map((p) => [p.kept, p.inOrder, p.own, p.lastOnScreen]), [[3000, true, true, true], [3000, true, true, true]], 'each pane has its own 3,000 lines in order, the last one on its screen');
+eq([H.firstBehind, H.hidden, H.arrivedHidden, H.stillHidden, H.back, H.broughtForward], [true, true, true, true, true, true], 'both were hidden while every line arrived, one behind the other; the front one is back, and a click on its tab brings the other');
+assert((H.panes || []).length === 2 && H.panes.every((p) => p.cols > 65), `the panes are wide enough for the longest line (${JSON.stringify((H.panes || []).map((p) => p.cols))})`);
+eq((H.panes || []).map((p) => [p.lines, p.wrong, p.lastOnScreen]), [[3000, 0, true], [3000, 0, true]], 'each pane has exactly its own 3,000 lines in order, the last one on its screen');
+eq((H.panes || []).map((p) => p.drawnBy), ['webgl', 'webgl'], 'both are drawn by the renderer Mako uses (WebGL), not its silent fallback');
 // "Drawn" is measured from the picture: how much of it isn't the background colour.
 const drawn = (ink) => typeof ink === 'number' && ink > 0.03;
 assert((H.blankInk || []).length === 2 && H.blankInk.every((i) => typeof i === 'number' && !drawn(i)), `an empty pane does not count as drawn (${JSON.stringify(H.blankInk)})`);
 assert((H.panes || []).length === 2 && H.panes.every((p) => drawn(p.ink)), `both panes are drawn, not black (${JSON.stringify((H.panes || []).map((p) => p.ink))})`);
 assert(typeof H.plantedBlackInk === 'number' && !drawn(H.plantedBlackInk), `planted: a pane that came back black is caught (${H.plantedBlackInk})`);
-eq(faults(H.typed), [], 'a key typed in the pane brought forward reaches it once, and not the other');
+got(H.typed, [], 'a key typed in the pane brought forward reaches it once, and not the other');
 
 process.stdout.write('\nnothing else happened\n');
 eq(report && report.remote, [], 'nothing was asked of the network');
