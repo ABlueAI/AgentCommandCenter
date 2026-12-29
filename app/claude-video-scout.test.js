@@ -894,6 +894,14 @@ test('Claude failures are refused with fixed messages that never repeat the CLI 
   for (const [claudeResult, message] of [
     [{ code: 1, stdout: '', stderr: `Authentication failed: ${secret}` }, /sign-in failed during analysis/],
     [{ code: 1, stdout: '', stderr: `You hit your usage limit ${secret}` }, /subscription usage or rate limit/],
+    // The words of a real Claude Code 2.1.346 (recorded by app/e2e/real-claude-video-scout.js).
+    ...['', '5-hour ', 'weekly ', 'Opus ', 'Sonnet ', 'org\'s monthly spend '].map((which) => [
+      { code: 1, stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: `You've hit your ${which}limit · resets 2:36pm (UTC) ${secret}` }), stderr: '' }, /subscription usage or rate limit/]),
+    [{ code: 1, stdout: '', stderr: `You've reached your Opus 5.6 limit for this week ${secret}` }, /subscription usage or rate limit/],
+    // Its own field is enough, in words nobody has seen yet; and a limit that isn't Blue's plan is no match.
+    [{ code: 1, stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error: 'usage_limit_reached', result: secret }), stderr: '' }, /subscription usage or rate limit/],
+    [{ code: 1, stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: `You hit your context window limit ${secret}` }), stderr: '' }, /did not return an analysis report \(exit 1, success\)/],
+    [{ code: 1, stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: `Failed to authenticate. API Error: 401 ${secret}` }), stderr: '' }, /sign-in failed during analysis/],
     [{ code: 2, stdout: '', stderr: secret }, /did not return an analysis report \(exit 2\)\.$/],
     [stdout({ type: 'result', subtype: 'error_max_turns', is_error: true, result: secret }), /\(exit 0, error_max_turns\)/],
     [stdout({ type: 'result', subtype: 'success', is_error: true, result: secret }), /\(exit 0, success\)/],

@@ -1779,7 +1779,7 @@ Step 100 comes from PR #319. Step numbers 92, 94, 95 and 99 belong to open PRs.
 
 - [ ] **100. Run Video Scout's Gemini CLI route and one Claude Video Scout run on Windows (PR #319).**
   **About 15 minutes**, on the next Tuesday or Friday PC-check evening after merging PR #319. CI
-  can't run the real Gemini CLI, yt-dlp or Claude Code, so this is the only check that they still
+  can't run the real Gemini CLI or yt-dlp, so this is the only check that they still
   work under PR #319's isolated launch (a fresh Gemini profile per run, API-key sign-in only, a
   minimal environment for yt-dlp).
   - Fully restart Mako. Check that your Gemini key is set in Mako's key setup: the Gemini CLI route
@@ -1792,6 +1792,9 @@ Step 100 comes from PR #319. Step numbers 92, 94, 95 and 99 belong to open PRs.
   - Run one short public clip with **Claude Code (subscription)** as in step 73, then check that no
     `mako-claude-video-` folder is left in `%TEMP%` (in PowerShell:
     `Get-ChildItem $env:TEMP -Filter mako-claude-video-*`).
+    *Partly covered in CI by S74:* `app/e2e/real-claude-video-scout.js` runs a real Claude Code
+    through Video Scout with a made-up video and sign-in, and checks that the folder is gone. Your run
+    still shows the real download, FFmpeg, Whisper and your own sign-in.
   - *Done when:* all three runs ended with a report (or you've told an agent the exact error line a
     run showed), and you've told any agent what you saw; it ticks this with the date and how it
     checked. Keep the reports and account details out of GitHub.
