@@ -598,6 +598,134 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     brief = byId(host, 'makoRightBrief');
     assert(brief.textContent.includes('Rest line 6') && brief.textContent.includes('and 2 more lines in the note itself'), 'one click shows the rest, and names what was cut');
     eq(byId(host, 'makoBriefMore').getAttribute('aria-expanded'), 'true', 'the button says it is open');
+    // S18 (brief 4.1 item 5): "Saved to your vault · Read it aloud". This stage has no voice path.
+    assert(byId(host, 'makoBriefSaved').textContent.includes('Saved to your vault (Mako/Briefs/2026-12-18.md)'), 'the brief names the vault note it was read from');
+    const aloudOff = byId(host, 'makoBriefAloud');
+    assert(aloudOff && aloudOff.disabled === true && /isn't connected/.test(aloudOff.getAttribute('title')), 'with no voice path, Read it aloud is off and says why');
+    {
+      const said = [];
+      const logsA = [];
+      let speakAs = 'ok';
+      const hostA = new Node('div');
+      const sA = B.createBrainStage({
+        doc, host: hostA, now: () => NOW, inFocus: F, log: (l) => logsA.push(l), onKeys: () => ({ ok: true }), onOpenPane: () => {},
+        onSpeak: (text) => {
+          said.push(text);
+          if (speakAs === 'throw') throw new Error('voice-engine-starting');
+          if (speakAs === 'odd') throw new Error('Something <odd> happened');
+          if (speakAs === 'reject') return Promise.reject(new Error('voice-engine-failed'));
+          return Promise.resolve();
+        },
+      });
+      eq(sA.setRight(rightData), true, 'a stage with a voice path takes the same answer');
+      {
+        // Stop beside a live read, and a brief with no folded rest and one line cut.
+        const hostS = new Node('div');
+        const saidS = [];
+        let stops = 0;
+        let late = null;
+        const sS = B.createBrainStage({ doc, host: hostS, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {},
+          onSpeak: (t) => { saidS.push(t); return new Promise((res, rej) => { late = rej; }); }, onStopSpeak: () => { stops += 1; } });
+        sS.setRight({ ok: true, brief: { state: 'ok', date: '2026-12-18', head: ['Only line.'], rest: [], cut: 1 }, merges: rightData.merges });
+        byId(hostS, 'makoBriefAloud').click();
+        eq(saidS[0], 'Morning brief, 2026-12-18.\n\nOnly line.\n\nAnd 1 more line in the note itself.', 'a brief with no folded rest reads its lines, and one cut line in the singular');
+        const lateFirst = late;
+        byId(hostS, 'makoBriefAloud').click();
+        lateFirst(new Error('voice-engine-failed'));
+        byId(hostS, 'makoBriefAloudStop').click();
+        eq(stops, 1, 'Stop beside the read stops the voice');
+        assert(!byId(hostS, 'makoBriefAloudStop') && !byId(hostS, 'makoBriefAloudState'), 'and the read is no longer shown as live');
+        await_(() => { assert(!byId(hostS, 'makoBriefAloudNote'), 'an older read\'s late failure does not mark the newer read failed'); });
+      }
+      {
+        // A pane's read replaces the brief's: speak() settles with no status, and what follows isn't ours.
+        const hostR = new Node('div');
+        const logsR = [];
+        let settle = null, stopFails = true;
+        const sR = B.createBrainStage({ doc, host: hostR, now: () => NOW, inFocus: F, log: (l) => logsR.push(l), onKeys: () => ({ ok: true }), onOpenPane: () => {},
+          onSpeak: () => ({ then: (ok) => { settle = ok; } }), onStopSpeak: () => { if (stopFails) throw new Error('Audio <gone>'); } });
+        sR.setRight(rightData);
+        byId(hostR, 'makoBriefAloud').click();
+        sR.setVoice({ state: 'speaking' });
+        byId(hostR, 'makoBriefAloudStop').click();
+        assert(byId(hostR, 'makoBriefAloudNote').textContent.startsWith('The voice did not stop (speak-failed)') && byId(hostR, 'makoBriefAloudStop'), 'a Stop that fails says so and stays, to try again');
+        assert(logsR.some((l) => l.includes('did not stop (speak-failed): Audio <gone>')), 'and the log has the cause');
+        settle();
+        assert(!byId(hostR, 'makoBriefAloudStop') && !byId(hostR, 'makoBriefAloudState'), 'a read another one replaced is no longer shown as the brief\'s');
+        eq(sR.setVoice({ state: 'error', detail: 'the pane\'s read' }), false, 'and that other read\'s failure is not called the brief\'s');
+        stopFails = false;
+        byId(hostR, 'makoBriefAloud').click();
+        byId(hostR, 'makoBriefAloudStop').click();
+        assert(!byId(hostR, 'makoBriefAloudNote') && !byId(hostR, 'makoBriefAloudStop'), 'a Stop that works clears both');
+      }
+      const btnA = () => byId(hostA, 'makoBriefAloud');
+      eq([btnA().disabled, btnA().textContent], [false, 'Read it aloud'], 'with a voice path the button is on');
+      btnA().click();
+      eq(said.length, 1, 'one click reads once');
+      const words = said[0].split('\n\n');
+      eq(words[0], 'Morning brief, 2026-12-18.', 'it starts with what and which day');
+      eq(words.slice(1, 4), rightData.brief.head, 'then the first lines, in order');
+      eq(words.slice(4, 10), rest, 'then the folded rest, though the brief is folded');
+      eq(words[10], 'And 2 more lines in the note itself.', 'and it names the lines the panel did not read, not guessed');
+      eq(words.length, 11, 'and nothing else');
+      assert(!byId(hostA, 'makoBriefAloudNote'), 'a read that started shows no error');
+      speakAs = 'throw';
+      btnA().click();
+      const note = byId(hostA, 'makoBriefAloudNote');
+      assert(note && note.className.includes('mk-shark-error') && note.textContent.includes('Not read aloud (voice-engine-starting)'), 'a voice engine that has not started is said under the button');
+      eq(note.getAttribute('role'), 'alert', 'as an alert, so a screen reader says it too (ECC accessibility: live updates)');
+      sA.setRight(JSON.parse(JSON.stringify(Object.assign({}, rightData, { merges: Object.assign({}, rightData.merges, { total: 7 }) }))));
+      sA.setDaily([{ text: 'Morning brief 07:30: done.', error: false }]);
+      assert(byId(hostA, 'makoBriefAloudNote') && byId(hostA, 'makoBriefAloudNote').getAttribute('role') === null, 'a later redraw keeps the note but does not announce it again');
+      assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-starting)')), 'and logged');
+      speakAs = 'odd';
+      btnA().click();
+      assert(byId(hostA, 'makoBriefAloudNote').textContent.includes('(speak-failed)'), 'an error message that is not a plain reason is shown as speak-failed, never quoted');
+      speakAs = 'ok';
+      btnA().click();
+      assert(!byId(hostA, 'makoBriefAloudNote'), 'the next read that starts clears the error');
+      // tts.js reports a failure after the start only through its status (setVoice from app.js).
+      eq(byId(hostA, 'makoBriefAloudState').textContent, 'Starting the voice.', 'a read that started says so under the button');
+      eq(sA.setVoice({ state: 'loading', detail: 'English' }), true, 'the voice status of this tab\'s read is taken');
+      assert(byId(hostA, 'makoBriefAloudState').textContent.startsWith('Loading the voice model'), 'loading the model is said');
+      sA.setVoice({ state: 'speaking', detail: 'English' });
+      eq(byId(hostA, 'makoBriefAloudState').textContent, 'Reading aloud.', 'and speaking');
+      sA.setVoice({ state: 'error', detail: 'could not load the voice model: boom' });
+      const vnote = byId(hostA, 'makoBriefAloudNote');
+      assert(vnote && vnote.textContent.includes('Not read aloud (voice-failed)') && vnote.getAttribute('role') === 'alert', 'a voice failure after the start is said under the button, as an alert');
+      assert(logsA.some((l) => l.includes('(voice-failed): could not load the voice model: boom')), 'and logged with the engine\'s own words');
+      assert(!byId(hostA, 'makoBriefAloudState') && !byId(hostA, 'makoBriefAloudStop'), 'a failed read shows no state line and no Stop');
+      eq(sA.setVoice({ state: 'error', detail: 'a pane\'s read' }), false, 'a status with no read of this tab\'s live is not taken');
+      btnA().click();
+      sA.setVoice({ state: 'speaking' });
+      sA.setVoice({ state: 'idle' });
+      assert(!byId(hostA, 'makoBriefAloudState') && !byId(hostA, 'makoBriefAloudNote'), 'a read that ends leaves no state line and no error');
+      eq(sA.setVoice({ state: 'error', detail: 'later' }), false, 'and a status after it is not this tab\'s');
+      btnA().click();
+      const stopA = byId(hostA, 'makoBriefAloudStop');
+      assert(stopA && stopA.disabled === true && /voice controls/.test(stopA.getAttribute('title')), 'with no stop path, Stop is off and says where Stop is');
+      // A later failure of the newest read is said too (an older read's is ignored: the Stop block above).
+      sA.setVoice({ state: 'idle' });
+      speakAs = 'reject';
+      btnA().click();
+      // The rejection lands after this step; a step queued now runs once it has.
+      await_(() => {
+        assert(byId(hostA, 'makoBriefAloudNote') && byId(hostA, 'makoBriefAloudNote').textContent.includes('(voice-engine-failed)'), 'a read that fails later is said too');
+        assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-failed)')), 'and logged');
+        eq(sA.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: rightData.merges }), true, 'no brief');
+        assert(!byId(hostA, 'makoBriefAloud') && !byId(hostA, 'makoBriefSaved'), 'with no brief there is nothing to read aloud');
+      });
+    }
+    {
+      // app.js wires the brain tab's voice path to tts.js, and refuses by name before it has loaded.
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      const start = appSrc.slice(appSrc.indexOf('function startBrainStage'), appSrc.indexOf('function startBrainStage') + 6000);
+      assert(/onSpeak: \(text\) => brainReadAloud\(text\),/.test(start) && /onStopSpeak: \(\) => brainReadAloudStop\(\),/.test(start), 'startBrainStage passes onSpeak and onStopSpeak');
+      const readFn = appSrc.slice(appSrc.indexOf('function brainReadAloud(text)'), appSrc.indexOf('function brainReadAloudStop()') + 200);
+      assert(/throw new Error\(m && m\.phase === 'failed' \? 'voice-engine-failed' : 'voice-engine-starting'\)[\s\S]{0,80}?return window\.ccTTS\.speak\(text\);/.test(readFn), 'brainReadAloud: refused by name until the voice engine loads, then window.ccTTS.speak');
+      assert(/function brainReadAloudStop\(\) \{[\s\S]{0,120}?window\.ccTTS\.stop\(\);/.test(readFn), 'brainReadAloudStop: window.ccTTS.stop');
+      assert(/tts\.onStatus\([\s\S]{0,900}?try \{ brainStage\.setVoice\(\{ state: st, detail \}\); \}\s+catch \(err\)[\s\S]{0,200}?sharkVoiceStatus\(st\);/.test(appSrc), 'the voice status reaches the brain tab (setVoice), and a failed redraw never keeps it from the shark');
+    }
     // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
     byId(host, 'makoBriefRest').scrollTop = 120;
     byId(host, 'makoBrainRight').scrollTop = 40;
@@ -624,6 +752,113 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     stage.setRight(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null }, github: { ok: null, at: null, reason: null } }));
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
+
+    // S18: the work-flow strip's Inbox is the plan's rows ready to start (brief 4.1 item 4).
+    const inboxItem = () => byId(host, 'makoFlowStrip').all((n) => n.attrs['data-flow'] === 'inbox')[0];
+    const inboxCount = () => inboxItem().all((n) => n.className.includes('mk-numeral'))[0].textContent;
+    const inboxNote = () => byId(host, 'makoInboxNote');
+    assert(inboxNote().textContent === 'Plan not read' && inboxCount() === '–', 'an answer without the plan shows "not read" and no count, never 0');
+    assert(!inboxNote().className.includes('mk-shark-error'), 'and that is not shown as a failure');
+    const withPlan = (plan) => Object.assign(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null } }), { plan });
+    const six = ['S24', 'S89', 'S90', 'S98', 'S101', 'S102', 'S103'].map((id) => ({ id, title: `Row ${id}` }));
+    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 3600000).toISOString(), total: 9, items: six })), true, 'the plan\'s ready rows are taken');
+    eq(inboxCount(), '9', 'Inbox counts the ready rows, not idle panes');
+    eq(inboxNote().textContent, 'Ready to start: S24, S89, S90, S98, S101, S102 and 3 more', 'the first six are named, the rest counted');
+    const agePart = /^Read from this PC's copy of main, whose newest change is from 3 hours ago \([^\n]+\)\.\n/;
+    assert(agePart.test(inboxItem().getAttribute('title')), `the hover says how old the plan is (got ${JSON.stringify(inboxItem().getAttribute('title').split('\n')[0])})`);
+    eq(inboxItem().getAttribute('title').replace(agePart, ''), six.map((it) => `${it.id}: Row ${it.id}`).join('\n') + '\nand 2 more', 'every listed row\'s title is one hover away, and the unlisted ones are counted');
+    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 0, items: [] })), true, 'an empty inbox is a valid answer');
+    eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', 'When this copy of the plan is from could not be read.'], 'and says so, with no stale hover; an unread age is said, not guessed');
+    stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 86400000).toISOString(), total: 1, items: [{ id: 'S24', title: 'Watcher' }] }));
+    eq(inboxNote().textContent, 'Ready to start: S24 (this PC\'s newest change on main: 3 days ago)', 'a copy of main more than a day old says so under the count');
+    eq(stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: 'plan-unreadable (unknown status "MAYBE")' })), true, 'a failed plan read is a valid answer');
+    assert(inboxCount() === '–' && inboxNote().textContent === 'Plan not read (plan-unreadable (unknown status "MAYBE"))' && inboxNote().className.includes('mk-shark-error'), 'and is named as a failure, with its reason');
+    stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] }));
+    assert(inboxNote().textContent.includes('plan-malformed') && inboxNote().className.includes('mk-shark-error') && inboxCount() === '–', 'a row ID that is not Sxx is named as a malformed plan, in the error colour');
+    assert(byId(host, 'makoRightMerges').textContent.includes('Nothing merged'), 'and the merges it came with still show');
+    for (const [bad, label] of [[{ ok: true, at: null, total: 0, items: [{ id: 'S01', title: 'x' }] }, 'more rows listed than counted'], [{ ok: true, at: null, total: 1, items: [{ id: 'S01', title: '' }] }, 'a row with no title'], ['nope', 'a plan that is not an object']]) {
+      stage.setRight(withPlan(bad));
+      eq(stage.state().right.plan.reason, 'plan-malformed', `${label} is refused as a malformed plan`);
+    }
+    stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: '' }));
+    assert(inboxNote().textContent.includes('plan-reason-unreadable') && inboxNote().className.includes('mk-shark-error'), 'a failure with an unreadable reason still shows as a failure');
+    stage.setRight(empty({}));
+    eq(stage.state().right.plan.reason, 'plan-not-read', 'an answer with no plan resets it to "not read"');
+    // app.js's own refusal (brainRightRefresh's refused(): no plan, the same error in the brief and merges).
+    stage.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} } });
+    assert(inboxNote().textContent === 'Plan not read (read-failed: Error)' && inboxNote().className.includes('mk-shark-error'), 'a failed read of the whole panel is named in the Inbox too, in the error colour');
+    eq(B.inboxWords({ ok: true, total: 2, items: [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }] }), { count: '2', note: 'Ready to start: S02, S04', error: false, title: 'When this copy of the plan is from could not be read.\nS02: Two\nS04: Four' }, 'inboxWords: a short list is named whole');
+    // S18, brief 4.1 item 7: the Runner line, whether the agent account is pushing.
+    const runnerText = () => byId(host, 'makoRightRunner').textContent;
+    const runnerLine = (key) => byId(host, 'makoRightRunner').all((n) => n.attrs['data-runner'] === key)[0];
+    assert(runnerText().includes('Runner: not read yet.'), 'before a read with its numbers, the Runner line says it is not read yet');
+    eq(String(byId(host, 'makoRightRunner').tagName).toLowerCase(), 'ul', 'the Runner line is a plain list');
+    assert(byId(host, 'makoRightRunner').className === 'mk-right-list', 'one sentence per row, not the two-column grid that cuts sentences');
+    const iso = (ms) => new Date(ms).toISOString();
+    const withRunner = (runner) => Object.assign({}, empty({}), { runner });
+    const good = { ok: true, at: iso(NOW - 60000), reason: null, lastPushAt: iso(NOW - 12 * 60000), lastPushBranch: 'claude/s18-runner-line', pushesLastHour: 3, hourCounted: true, lookedBackTo: iso(NOW - 3 * 3600000) };
+    eq(stage.setRight(withRunner(good)), true, 'setRight takes the Runner line');
+    eq(runnerLine('last').textContent, 'Last agent push 12 minutes ago (claude/s18-runner-line)', 'the last agent push, how long ago and its branch');
+    assert(!runnerLine('last').className.includes('mk-shark-error'), 'a recent push is not an error');
+    eq(runnerLine('hour').textContent, '3 agent pushes in the last hour', 'the hour\'s pushes');
+    assert(/^GitHub: read /.test(runnerLine('source').textContent), 'and when GitHub was read');
+    stage.setRight(withRunner(Object.assign({}, good, { pushesLastHour: 100, hourCounted: false })));
+    assert(runnerLine('hour').textContent.startsWith('100 or more agent pushes'), 'a count from a page that did not reach an hour back is a floor');
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 3600000), pushesLastHour: 0 })));
+    eq(runnerLine('last').textContent, 'Last agent push 3 hours ago (claude/s18-runner-line): the workers may be paused or out of usage.', 'a push over 2 hours old warns');
+    assert(runnerLine('last').className.includes('mk-shark-error'), 'in the error colour');
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0 })));
+    assert(/^No agent push in GitHub's activity list since .+: the workers may be paused or out of usage\.$/.test(runnerLine('last').textContent) && runnerLine('last').className.includes('mk-shark-error'), 'no push on the page warns, and says how far back it looked');
+    // A full page of recent events with no push among them: not a warning, it says how far it looked.
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0, hourCounted: false, wholePage: false, lookedBackTo: iso(NOW - 10 * 60000) })));
+    assert(/\(the page reaches only that far\)$/.test(runnerLine('last').textContent) && !runnerLine('last').className.includes('mk-shark-error'), 'no push on a page that reaches only 10 minutes back is not a warning');
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0, wholePage: true, lookedBackTo: iso(NOW - 10 * 60000) })));
+    assert(runnerLine('last').className.includes('mk-shark-error'), 'but a page holding the whole day, with no push, warns');
+    // After 3 hours of failed reads, the old push is not blamed on the workers.
+    stage.setRight(withRunner(Object.assign({}, good, { ok: false, reason: 'rate-limited', lastPushAt: iso(NOW - 3 * 3600000) })));
+    assert(!/may be paused/.test(runnerText()) && /as of the last read/.test(runnerLine('last').textContent) && !runnerLine('last').className.includes('mk-shark-error'), 'a failed read gives the read failure as the only cause');
+    assert(/in the last hour \(as of the last read, /.test(runnerLine('hour').textContent), 'and the hour\'s count is "as of" the last good read');
+    stage.setRight(withRunner(Object.assign({}, good, { ok: false, reason: 'rate-limited' })));
+    assert(runnerLine('last').textContent.startsWith('Last agent push 12 minutes ago') && /^GitHub: not read \(rate-limited\); last read /.test(runnerLine('source').textContent) && runnerLine('source').className.includes('mk-shark-error'), 'a failed read keeps the last numbers and names the failure');
+    // app.js's refusal when the read itself fails (its exact shape): the Runner line names it in
+    // the error colour and keeps the last good numbers.
+    stage.setRight(withRunner(good));
+    const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    assert(/runner: \{ ok: false, at: null, reason \},\s*ready: \{ ok: false, at: null, total: 0, items: \[\], reason \} \}\);/.test(appSrc), 'app.js\'s refusal carries the Runner line\'s failure');
+    const refusedShape = (reason) => ({ ok: true, brief: { state: 'error', reason, detail: '' }, merges: { ok: false, reason, total: 0, items: [], sources: {} }, runner: { ok: false, at: null, reason } });
+    eq(stage.setRight(refusedShape('read-failed: TypeError')), true, 'app.js\'s refusal is a valid answer');
+    assert(/^GitHub: not read \(read-failed: TypeError\); last read /.test(runnerLine('source').textContent) && runnerLine('source').className.includes('mk-shark-error'), 'and the Runner line shows the failure in red');
+    assert(runnerLine('last').textContent.startsWith('Last agent push 12 minutes ago') && /as of the last read/.test(runnerLine('hour').textContent), 'with the last good numbers, as of their read');
+    stage.setRight(empty({})); // no Runner line yet, as after a start
+    stage.setRight(withRunner({ ok: false, at: null, reason: 'network-error' }));
+    eq(runnerText(), 'GitHub: not read (network-error)', 'a first read that failed says only that');
+    for (const [bad, label] of [
+      [Object.assign({}, good, { pushesLastHour: -1 }), 'a negative count'],
+      [Object.assign({}, good, { pushesLastHour: 2.5 }), 'a fractional count'],
+      [Object.assign({}, good, { lastPushAt: 'soon' }), 'a time that is not a time'],
+      [Object.assign({}, good, { hourCounted: 'yes' }), 'a non-boolean hourCounted'],
+      [Object.assign({}, good, { lastPushBranch: 'x'.repeat(201) }), 'an overlong branch'],
+      [{ ok: true, at: iso(NOW), reason: null }, 'a good read with no numbers'],
+      ['nope', 'a non-object'],
+      [Object.assign({}, good, { ok: 'yes' }), 'a non-boolean ok'],
+      [Object.assign({}, good, { at: 'later' }), 'a read time that is not a time'],
+      [Object.assign({}, good, { ok: false, reason: 7 }), 'a reason that is not text'],
+      [Object.assign({}, good, { lookedBackTo: 'then' }), 'a reach that is not a time'],
+      [Object.assign({}, good, { pushesLastHour: 101 }), 'a count past one page'],
+      [Object.assign({}, good, { wholePage: 'yes' }), 'a non-boolean wholePage'],
+    ]) eq(stage.setRight(withRunner(bad)), false, `a Runner line with ${label} is refused`);
+    assert(runnerText().includes('right-malformed'), 'and shown as an error, never dropped');
+    const { runnerWords, RUNNER_QUIET_MS } = require('./brain-stage.js');
+    eq(RUNNER_QUIET_MS, 2 * 3600000, 'the quiet warning starts at 2 hours');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 30000) }), NOW)[0].text, 'Last agent push just now (claude/s18-runner-line)', 'under a minute is "just now"');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 60000), pushesLastHour: 1 }), NOW).map((l) => l.text).slice(0, 2), ['Last agent push 1 minute ago (claude/s18-runner-line)', '1 agent push in the last hour'], 'one is singular');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 86400000) }), NOW)[0].text.slice(0, 26), 'Last agent push 3 days ago', 'days past 48 hours');
+
+    const lateRead = Object.assign({}, good, { at: iso(NOW), lastPushAt: iso(NOW - 110 * 60000) });
+    eq(runnerWords(lateRead, NOW + 14 * 60000)[0].error, false, 'a push under 2 hours old when read never turns red by waiting for the next read');
+    eq(runnerWords(Object.assign({}, lateRead, { lastPushAt: iso(NOW - 121 * 60000) }), NOW)[0].error, true, 'one over 2 hours old when read does');
+    const usageView = require('./usage-view.js');
+    eq([B.USAGE_WARN_PERCENT, B.USAGE_STALE_MS], [usageView.WARN_PERCENT, usageView.STALE_MS], 'the usage bars and the top bar\'s chip share their limits');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
@@ -1179,6 +1414,17 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   eq(rightEl().children[0].getAttribute('data-state'), 'question', 'Ctrl+F opens the found task\'s In-focus card');
   rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
   eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').getAttribute('data-kind'), 'reviewer', 'and Back from it lands on the Category of the kind Ctrl+F fanned out');
+  // An open strip box and a fanned-out kind: the latest click decides, and Back always means Right now.
+  rightEl().all((n) => n.attrs['data-action'] === 'categoryBack')[0].click();
+  const strip = (id) => byId(host, 'makoFlowStrip').all((n) => n.attrs['data-flow'] === id)[0];
+  strip('running').click();
+  assert(byId(host, 'makoFlowList') !== null, 'a strip box lists its tasks');
+  groupOf('reviewer').click();
+  assert(byId(host, 'makoCategory') !== null && byId(host, 'makoFlowList') === null, 'a kind group clicked while a box is open shows that kind');
+  strip('running').click();
+  assert(byId(host, 'makoFlowList') !== null && byId(host, 'makoCategory') === null, 'and a box clicked then shows the box');
+  rightEl().all((n) => n.attrs['data-action'] === 'flowBack')[0].click();
+  assert(byId(host, 'makoRightNow') !== null && byId(host, 'makoCategory') === null, 'whose Back to Right now shows Right now, not the kind');
   // Fewer than 9 tasks: no groups, so no Category state even in "by kind".
   for (let i = 0; i < 9; i++) delete live[`b${i}`];
   stage.update(Object.values(live));
@@ -1507,6 +1753,57 @@ function await_(...fns) { steps.push(...fns); }
     eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, 2026-12-23 (its time is not in the note)', 'a note with no time says so');
     assert(/#741 merged since/.test(byId(hostR, 'makoRightBrief').textContent), 'and a PR merged after 7:30 is still marked');
   }
+  // S18 (design brief 4.1 item 5): the evening summary's own lines, under the brief, the rest one click away.
+  {
+    const at = new Date(2026, 11, 23, 22, 30).getTime();
+    const hostS = new Node('div');
+    const sS = B.createBrainStage({ doc, host: hostS, now: () => at, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const noMerges = { ok: true, total: 0, items: [], sources: {} };
+    const brief = { state: 'none', days: 7 };
+    eq(sS.setRight({ ok: true, brief, merges: noMerges }), true, 'an answer from before the summary was read is taken');
+    eq(byId(hostS, 'makoRightSummary').textContent, 'Evening summary not read (summary-not-read).', 'and says the summary was not read, never nothing');
+    const summary = { state: 'ok', date: '2026-12-23', ranAt: '2026-12-23 22:00', head: ['Merged today: #741.', 'Blocked: #852.'], rest: ['Waits on you', '#838'], cut: 3 };
+    eq(sS.setRight({ ok: true, brief, summary, merges: noMerges }), true, 'a summary is taken');
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'Tonight\'s summary, as of 10:00 PM', 'tonight\'s summary is headed with its own time');
+    eq(byId(hostS, 'makoRightSummary').all((n) => n.className === 'mk-right-line').map((n) => n.textContent), ['Merged today: #741.', 'Blocked: #852.'], 'its first lines show');
+    const more = byId(hostS, 'makoSummaryMore');
+    eq(more.textContent, 'Show the whole summary (5 more lines)', 'the rest, and what the note holds past it, is counted');
+    eq(byId(hostS, 'makoSummaryRest'), null, 'the rest is closed at first');
+    more.click();
+    eq(byId(hostS, 'makoSummaryRest').all((n) => n.className === 'mk-right-line').map((n) => n.textContent), ['Waits on you', '#838'], 'a click opens the rest');
+    // A redraw keeps where Blue had scrolled the open summary (as the brief's, Codex P2 on b507ce0).
+    byId(hostS, 'makoSummaryRest').scrollTop = 90;
+    eq(sS.setRight({ ok: true, brief, summary, merges: { ok: true, total: 0, items: [], sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } }), true, 'a later read redraws the panel');
+    eq(byId(hostS, 'makoSummaryRest').scrollTop, 90, 'and keeps the open summary\'s scroll position');
+    assert(/and 3 more lines in the note itself \(Mako\/Summaries\/2026-12-23\.md\)/.test(byId(hostS, 'makoSummaryRest').textContent), 'and names the note for what was cut');
+    // The two toggles are separate, both ways: a brief with a rest of its own.
+    const briefOk = { state: 'ok', date: '2026-12-23', head: ['Brief first.'], rest: ['Brief rest.'], cut: 0 };
+    sS.setRight({ ok: true, brief: briefOk, summary, merges: noMerges });
+    assert(byId(hostS, 'makoSummaryRest') !== null && byId(hostS, 'makoBriefRest') === null, 'the summary open leaves the brief closed');
+    byId(hostS, 'makoSummaryMore').click();
+    byId(hostS, 'makoBriefMore').click();
+    assert(byId(hostS, 'makoBriefRest') !== null && byId(hostS, 'makoSummaryRest') === null, 'the brief open leaves the summary closed');
+    byId(hostS, 'makoBriefMore').click();
+    sS.setRight({ ok: true, brief, summary: Object.assign({}, summary, { date: '2026-12-22', ranAt: '2026-12-22 22:00' }), merges: noMerges });
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'Last night\'s summary, 2026-12-22, as of 10:00 PM', 'last night\'s is named as such');
+    sS.setRight({ ok: true, brief, summary: { state: 'ok', date: '2026-12-19', head: ['Old.'], rest: [], cut: 0 }, merges: noMerges });
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'The latest summary, 2026-12-19', 'an older one, with no time, gives its date');
+    eq(byId(hostS, 'makoSummaryMore'), null, 'a short summary has no toggle');
+    sS.setRight({ ok: true, brief, summary: { state: 'none', days: 7 }, merges: noMerges });
+    assert(/No evening summary in the vault's Mako\/Summaries folder in the last 7 days/.test(byId(hostS, 'makoRightSummary').textContent), 'none in the week says so');
+    sS.setRight({ ok: true, brief, summary: { state: 'error', reason: 'summary-too-large', detail: '70000 bytes, over 65536', date: '2026-12-23' }, merges: noMerges });
+    const err = byId(hostS, 'makoRightSummary').all((n) => (n.className || '').includes('mk-shark-error'))[0];
+    eq(err && err.textContent, 'Evening summary not read (summary-too-large: 70000 bytes, over 65536), 2026-12-23.', 'a refused summary is named as an error');
+    eq(sS.setRight({ ok: true, brief, summary: { state: 'ok', date: 'tonight', head: [], rest: [], cut: 0 }, merges: noMerges }), false, 'a malformed summary refuses the answer');
+    assert(/right-malformed/.test(byId(hostS, 'makoRightSummary').textContent), 'and the summary section says so');
+    // app.js's refused answer (a failed or missing read) names its reason in the summary section too.
+    const failed = (reason) => ({ ok: true, brief: { state: 'error', reason, detail: '' }, summary: { state: 'error', reason, detail: '' }, merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+    eq(sS.setRight(failed('read-failed: Error')), true, 'a refused read is a valid answer');
+    eq(byId(hostS, 'makoRightSummary').textContent, 'Evening summary not read (read-failed: Error).', 'and the summary names the failed read, not "not read"');
+    const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    const refusedSrc = /const refused = \(reason\) => \(\{[\s\S]*?merges:/.exec(appSrc);
+    assert(refusedSrc && /summary: \{ state: 'error', reason, detail: '' \}/.test(refusedSrc[0]), 'app.js\'s refused answer carries the summary\'s reason');
+  }
   // S18: "Ready to merge" with PR links in Right now (brief 4.1 item 7), from brain-ready.js.
   {
     const hostY = new Node('div');
@@ -1713,6 +2010,140 @@ function await_(...fns) { steps.push(...fns); }
     const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
     const noteSrc = src.slice(src.indexOf('function brainNoteStatus('), src.indexOf('// Which project and branch the brain tab names'));
     assert(/brainActivityNote\(\);\s*brainRefreshSoon\(\);/.test(noteSrc), 'app.js records a changed status before it asks for a redraw');
+  }
+  // S18 (brief 4.1 item 7): Right now's usage bars, from S11's usage read.
+  process.stdout.write('\nRight now: usage bars\n');
+  {
+    const S = NOW / 1000;
+    const read = (five, week, extra) => Object.assign({ ok: true, state: 'ok', fiveHour: five, sevenDay: week, capturedAt: NOW - MIN }, extra || {});
+    const u = B.usageRows(read({ usedPercentage: 41.4, resetsAt: S + 60 }, { usedPercentage: 12, resetsAt: S + 3 * 86400 }), NOW);
+    eq(u.rows.map((r) => [r.key, r.pct, r.warn]), [['five', 41, false], ['week', 12, false]], 'two bars, 5-hour then week, with their figures');
+    const sameLocalDay = new Date(NOW).toDateString() === new Date(NOW + MIN).toDateString();
+    const fiveReset = u.rows[0].text.split('resets ')[1];
+    assert(/^5-hour window: 41% used · resets \S/.test(u.rows[0].text) && (!sameLocalDay || fiveReset === new Date(NOW + MIN).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })), 'the 5-hour bar names its reset time, with no day when it is today here');
+    const far = B.usageRows(read(null, { usedPercentage: 1, resetsAt: S + 6.5 * 86400 }), NOW).rows[1].text;
+    assert(far.includes(new Date(NOW + 6.5 * 86400000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })), 'a reset 6 days or more away names its date too');
+    const weekReset = new Date((S + 3 * 86400) * 1000).toLocaleDateString([], { weekday: 'short' });
+    assert(u.rows[1].text.includes(`resets ${weekReset} `), 'the week bar names its reset day and time');
+    eq([u.note, u.error], ['', false], 'fresh figures under 90%: no note');
+    const hot = B.usageRows(read({ usedPercentage: 93, resetsAt: S + 600 }, { usedPercentage: 140, resetsAt: S + 86400 }), NOW);
+    eq(hot.rows.map((r) => [r.pct, r.warn]), [[93, true], [100, true]], 'at 90% or more the bar warns; a figure over 100 is drawn full');
+    assert(hot.rows[1].text.includes('140% used'), 'and its words keep the real figure, as the chip does');
+    const edge = B.usageRows(read({ usedPercentage: 90, resetsAt: S + 600 }, { usedPercentage: 89.6, resetsAt: S + 86400 }), NOW);
+    eq(edge.rows.map((r) => [r.pct, r.warn]), [[90, true], [90, false]], 'exactly 90 warns; 89.6 shows 90% and does not, as the chip');
+    assert(hot.note.startsWith('90% or more used'), 'and the note says what to do');
+    const gone = B.usageRows(read({ usedPercentage: 80, resetsAt: S - 60 }, null), NOW);
+    eq(gone.rows.map((r) => r.pct), [null, null], 'a reset window and a missing one draw no bar');
+    assert(/reset; new figures come/.test(gone.rows[0].text) && /no figures$/.test(gone.rows[1].text), 'and say why in words');
+    const odd = B.usageRows(read({ usedPercentage: 'x', resetsAt: S + 60 }, { usedPercentage: 5, resetsAt: S + 60 }), NOW);
+    assert(odd.error === true && /usage-malformed/.test(odd.rows[0].text) && odd.rows[1].pct === 5, 'an unreadable window is an error, named; the other still shows');
+    const stale = B.usageRows(read({ usedPercentage: 10, resetsAt: S + 3600 }, { usedPercentage: 10, resetsAt: S + 86400 }, { capturedAt: NOW - 40 * MIN }), NOW);
+    assert(/^As of 40 min ago/.test(stale.note), 'figures over 15 minutes old say how old they are');
+    eq(B.usageRows({ ok: false, reason: 'usage-file-unreadable' }, NOW), { rows: [], note: 'Usage could not be read (usage-file-unreadable).', error: true }, 'a failed read is one error line with its reason');
+    eq(B.usageRows({ ok: false, reason: 'Bad <b>' }, NOW).note, 'Usage could not be read (unknown-error).', 'an odd reason is never shown as given');
+    eq(B.usageRows({ ok: true, state: 'not-set-up', setupLine: 'x' }, NOW).note, 'No usage yet: set up (step 41) or wait for a Claude reply.', 'not set up, with a setup line: as the chip');
+    eq(B.usageRows({ ok: true, state: 'not-set-up', setupUnavailable: 'node-not-found' }, NOW).note, 'No usage yet: Set up unavailable (node-not-found; see Logs).', 'setup unavailable names its reason, as the chip');
+    eq(B.usageRows({ ok: true, state: 'not-set-up' }, NOW).note, 'No usage yet (dev copy: set up from your usual copy).', 'the dev copy, as the chip');
+    eq(B.usageRows({ ok: true, state: 'weird' }, NOW), { rows: [], note: 'Usage could not be read (usage-state-unknown).', error: true }, 'an unknown state is refused, named');
+    eq(B.usageRows(null, NOW).note, 'Usage: not read yet.', 'before a read: not read yet');
+
+    const hostU = new Node('div');
+    let tU = NOW;
+    const su = B.createBrainStage({ doc, host: hostU, now: () => tU, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    su.update({ panes: [] });
+    assert(byId(hostU, 'makoRightUsage').textContent.includes('Usage: not read yet.'), 'Right now shows the usage section before a read');
+    assert(!byId(hostU, 'makoBrainRight').textContent.includes('are in the top bar'), 'the old "in the top bar" line is gone');
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    const box = byId(hostU, 'makoRightUsage');
+    const meters = box.all((n) => n.attrs.role === 'meter');
+    eq(meters.map((m) => [m.attrs['aria-label'], m.attrs['aria-valuenow'], m.children[0].style.width]), [['5-hour window', '41', '41%'], ['Week', '95', '95%']], 'each bar is a meter with its name and figure, filled to it');
+    assert(meters[1].children[0].className.includes('mk-usage-warn') && !meters[0].children[0].className.includes('mk-usage-warn'), 'only the bar at 90% or more warns');
+    assert(byId(hostU, 'makoRightUsageNote').className.includes('mk-shark-error'), 'the warning note is drawn as an error');
+    const before = byId(hostU, 'makoRightUsage');
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    assert(byId(hostU, 'makoRightUsage') === before, 'the same figures again do not redraw the panel');
+    tU = NOW + 5401 * 1000; // past the 5-hour reset: the same read again redraws it as reset
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    assert(byId(hostU, 'makoRightUsage') !== before && byId(hostU, 'makoRightUsage').all((n) => n.attrs.role === 'meter').length === 1 && /5-hour window: reset/.test(byId(hostU, 'makoRightUsage').textContent), 'a window passing its reset redraws with no bar and says reset');
+    tU = NOW;
+    su.setUsage({ ok: false, reason: 'usage-read-failed' });
+    const failedBox = byId(hostU, 'makoRightUsage');
+    eq(failedBox.all((n) => n.attrs.role === 'meter').length, 0, 'a failed read draws no old bars');
+    assert(failedBox.textContent.includes('could not be read (usage-read-failed)') && byId(hostU, 'makoRightUsageNote').className.includes('mk-shark-error'), 'and says why, as an error');
+    eq(su.state().usage.note, 'Usage could not be read (usage-read-failed).', 'state() reports the usage shown');
+    const appSrc2 = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+    assert(/brainStage\.setUsage\(usage === null \? \{ ok: false, reason: 'usage-read-failed' \} : usage\)/.test(appSrc2), 'app.js gives every 30-second usage read to the stage, a failed one as usage-read-failed');
+    assert(/if \(stallWatch\) \{\n        try \{ stallWatch\.setUsage\(usage\); stallWatch\.tick\(\); \}\n        catch \(err\) \{ appendLog\(`\[stall-watch\] REFUSED: the usage tick failed/.test(appSrc2) && !/^if \(stallWatch\) \{\n  let stallBusy/m.test(appSrc2) && /\n\{\n  let stallBusy = false;/.test(appSrc2), 'the read runs even when the stall watch did not start, and a failing tick is caught and logged');
+    assert(/setTimeout\(usageTick, 1500\)/.test(appSrc2), 'the first read comes 1.5 s after start-up');
+    const css2 = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/\.mk-usage-fill\.mk-usage-warn\s*\{[^}]*--mk-status-needs/.test(css2), 'a warning bar uses the needs-you colour');
+  }
+  // S18 (brief 4.1 item 4): the work-flow strip's boxes are links that list their tasks.
+  process.stdout.write('\nDOM: the work-flow strip lists each box\'s tasks in the right panel\n');
+  {
+    const hostW = new Node('div');
+    const sW = B.createBrainStage({ doc, host: hostW, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sW.update([
+      pane('q1', 'idle', { title: 'Queued one' }),
+      pane('q2', 'unknown', { title: 'Status not read' }),
+      pane('w1', 'working', { title: 'Build it' }),
+      pane('h1', 'working', { title: 'Held one', held: true }),
+      pane('a1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - 9 * MIN }),
+      pane('e1', 'turn ended', { title: 'Finished one' }),
+      pane('x1', 'exited', { title: 'Gone' }),
+    ]);
+    const box = (id) => byId(hostW, 'makoFlowStrip').children.filter((n) => n.attrs['data-flow'] === id)[0];
+    const right = () => byId(hostW, 'makoBrainRight');
+    const listed = () => (byId(hostW, 'makoFlowList') || new Node('div')).all((n) => n.attrs['data-task']).map((n) => n.attrs['data-task']);
+    eq(['inbox', 'running', 'output'].map((id) => box(id).tagName), ['BUTTON', 'BUTTON', 'BUTTON'], 'each strip box is a button (a link Blue can click or Tab to)');
+    eq(['inbox', 'running', 'output'].map((id) => box(id).textContent), ['Inbox–Plan not read', 'Running3', 'Output1'], 'the counts: the plan\'s ready rows (not read yet here); working, held and waiting on you; finished (an exited pane in none)');
+    assert(/^Running: 3 tasks\. Click to list them/.test(box('running').getAttribute('title')), 'its hover line says what a click does');
+    box('running').click();
+    eq(listed(), ['a1', 'h1', 'w1'], 'Running lists its three tasks: waiting on you first, then held, then working');
+    eq(box('running').getAttribute('aria-pressed'), 'true', 'and the box shows it is open');
+    assert(right().textContent.startsWith('Running · 3'), 'the panel is headed with the box and its count');
+    eq(byId(hostW, 'makoRightNow'), null, 'Right now gives way to the list');
+    box('inbox').click();
+    eq(listed(), ['q1', 'q2'], 'Inbox lists the queued panes, the unread one included');
+    // The Inbox counts the plan's ready rows (#1022), so its list names them first (#1024 with it).
+    assert(right().textContent.startsWith('Inbox · –Plan not read') && right().textContent.includes('Queued panes · 2'), 'with the plan not read, the list says so, then counts the queued panes under their own heading');
+    sW.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} }, plan: { ok: true, at: new Date(NOW).toISOString(), total: 3, items: [{ id: 'S24', title: 'Watcher' }, { id: 'S98', title: 'Star map' }] } });
+    sW.update([pane('q1', 'idle', { title: 'Queued one' }), pane('q2', 'unknown', { title: 'Status not read' }), pane('e1', 'turn ended', { title: 'Finished one' })]);
+    eq([box('inbox').textContent, byId(hostW, 'makoFlowPlan').children.map((n) => n.textContent)], ['Inbox3Ready to start: S24, S98 and 1 more', ['S24: Watcher', 'S98: Star map', 'and 1 more']], 'the box and its list count the same plan rows, and the list says how many it can\'t name');
+    eq(byId(hostW, 'makoPlanAge').textContent, 'When this copy of the plan is from could not be read.', 'the list says how old its copy is, or that it isn\'t known');
+    eq(listed(), ['q1', 'q2'], 'with the queued panes still under them');
+    eq([box('inbox').getAttribute('aria-pressed'), box('running').getAttribute('aria-pressed')], ['true', 'false'], 'one box open at a time');
+    box('output').click();
+    eq(listed(), ['e1'], 'Output lists the finished pane');
+    // The counts and the lists agree as the panes change.
+    sW.update([pane('w1', 'working', { title: 'Build it' })]);
+    eq([box('output').textContent, listed().length], ['Output0', 0], 'a refresh redraws the open list with the count');
+    assert(right().textContent.includes('No finished panes right now.'), 'an empty box says so, never a blank panel');
+    box('output').click();
+    assert(byId(hostW, 'makoRightNow') !== null && box('output').getAttribute('aria-pressed') === 'false', 'a second click on the open box goes back to Right now');
+    box('running').click();
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    eq(right().children[0] && right().children[0].getAttribute('data-state'), 'working', 'a task in the list opens its In-focus card');
+    eq(box('running').getAttribute('aria-pressed'), 'false', 'while the card covers the list, the box no longer shows as open');
+    box('running').click();
+    eq([listed(), sW.state().focusId], [['w1'], null], 'a click on that box brings its list back (not Right now)');
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    box('output').click();
+    eq([byId(hostW, 'makoFlowList') && byId(hostW, 'makoFlowList').attrs['data-flow'], sW.state().focusId], ['output', null], 'a click on another box while a card is open shows that box\'s list');
+    box('running').click();
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    right().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+    assert(byId(hostW, 'makoRightNow') !== null && box('running').getAttribute('aria-pressed') === 'false', 'Back to Right now on that card goes to Right now, not the list');
+    box('running').click();
+    box('running').focused = false;
+    right().all((n) => n.attrs['data-action'] === 'flowBack')[0].click();
+    assert(byId(hostW, 'makoRightNow') !== null, 'the list\'s own Back to Right now goes back');
+    eq(box('running').focused, true, 'and keyboard focus goes back to the box that was open');
+    eq(hostW.all((n) => n.tagName === 'BUTTON' && n.attrs['data-flow']).length, 3, 'the strip still has exactly its three boxes');
+  }
+  {
+    const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/button\.mk-flow-item:focus-visible\s*\{[^}]*outline:/.test(css), 'a strip box shows keyboard focus');
   }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {

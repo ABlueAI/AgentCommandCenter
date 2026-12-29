@@ -550,6 +550,15 @@
     return scored.sort((a, b) => b.score - a.score).map((x) => x.t);
   }
 
+  // The work-flow strip's three boxes (brief 4.1 item 4) and the node states each one holds:
+  // the same split the strip counted before it became links (queued; waiting on Blue or working;
+  // finished).
+  const FLOW_BOXES = Object.freeze({
+    inbox: Object.freeze({ label: 'Inbox', states: Object.freeze(['idle']), what: 'Panes queued or not started yet.', empty: 'No queued panes right now.' }),
+    running: Object.freeze({ label: 'Running', states: Object.freeze(['needs', 'held', 'working']), what: 'Panes working, and panes waiting on you.', empty: 'No pane is working or waiting on you.' }),
+    output: Object.freeze({ label: 'Output', states: Object.freeze(['ended']), what: 'Panes whose turn has finished.', empty: 'No finished panes right now.' }),
+  });
+
   // The counts line and the work-flow strip (brief 4.1).
   function counts(tasks) {
     const live = orderTasks(tasks);
@@ -616,6 +625,8 @@
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
+   *         onSpeak(text) and onStopSpeak() (S18: the brief's Read it aloud and its Stop; either may
+   *         throw a plain reason, onSpeak may return a promise; setVoice() then hears the voice's status),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
@@ -731,6 +742,14 @@
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
   const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
+  // S18: what the brief's read-aloud line says for each voice state (tts.js setStatus).
+  const VOICE_WORDS = {
+    starting: 'Starting the voice.',
+    loading: 'Loading the voice model; the first read can take a while.',
+    ready: 'Voice model loaded.',
+    synthesizing: 'Preparing the voice.',
+    speaking: 'Reading aloud.',
+  };
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -740,6 +759,7 @@
   const linesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((l) => textOk(l, 400));
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const RAN_AT_RE = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
+  const RUNNER_QUIET_MS = 2 * 60 * 60 * 1000; // no agent push for 2 hours: the workers may have stopped
   const BRIEF_AT_MIN = 7 * 60 + 30; // daily-notes.js writes the brief at 7:30, local time
   // "7:30 AM", the way Blue reads a clock.
   function clock12(h, m) { return `${h % 12 === 0 ? 12 : h % 12}:${pad2(m)} ${h < 12 ? 'AM' : 'PM'}`; }
@@ -747,6 +767,53 @@
   function localMs(stamp) {
     const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
     return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
+
+  // S18 (brief 4.1 item 7): Right now's usage bars, from S11's usage read (main's `usage-read`, the
+  // same figures as the top bar's chip, usage-view.js). Pure: the read and the time -> what the
+  // section shows, { rows: [{ key, label, pct, text, warn }], note, error }. pct is 0 to 100, or
+  // null when there is no bar to draw (no figures, or the window has reset). Nothing is guessed:
+  // a failed or odd read is one error line with its reason, never an empty bar.
+  const USAGE_WARN_PERCENT = 90; // as usage-view.js WARN_PERCENT: the top bar warns at the same point
+  const USAGE_STALE_MS = 15 * 60 * 1000; // as usage-view.js STALE_MS
+  function resetWords(ms, nowMs) {
+    const d = new Date(ms);
+    const n = new Date(nowMs);
+    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    if (sameDay) return clock(ms);
+    // Six days or more away, the weekday alone could read as today: add the date.
+    const opts = ms - nowMs >= 6 * 86400000 ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short' };
+    return `${d.toLocaleDateString([], opts)} ${clock(ms)}`;
+  }
+  function usageRows(result, nowMs) {
+    const t = num(nowMs) || Date.now();
+    const reasonOf = (r) => (typeof r === 'string' && /^[a-z0-9-]{1,64}$/.test(r) ? r : 'unknown-error');
+    if (!result || typeof result !== 'object') return { rows: [], note: 'Usage: not read yet.', error: false };
+    if (result.ok !== true) return { rows: [], note: `Usage could not be read (${reasonOf(result.reason)}).`, error: true };
+    if (result.state === 'not-set-up') {
+      // The same three wordings as the top bar's chip (usage-view.js summarize).
+      if (typeof result.setupLine === 'string') return { rows: [], note: 'No usage yet: set up (step 41) or wait for a Claude reply.', error: false };
+      if (result.setupUnavailable !== undefined) return { rows: [], note: `No usage yet: Set up unavailable (${reasonOf(result.setupUnavailable)}; see Logs).`, error: false };
+      return { rows: [], note: 'No usage yet (dev copy: set up from your usual copy).', error: false };
+    }
+    if (result.state !== undefined && result.state !== 'ok') return { rows: [], note: 'Usage could not be read (usage-state-unknown).', error: true };
+    const one = (key, label, win) => {
+      if (win === undefined || win === null) return { key, label, pct: null, text: `${label}: no figures`, warn: false };
+      const used = num(win.usedPercentage);
+      const resets = num(win.resetsAt);
+      if (used === null || resets === null) return { key, label, pct: null, text: `${label}: figures unreadable (usage-malformed)`, warn: false, error: true };
+      const resetMs = resets * 1000;
+      if (resetMs <= t) return { key, label, pct: null, text: `${label}: reset; new figures come with the next Claude reply`, warn: false };
+      const pct = Math.max(0, Math.min(100, Math.round(used)));
+      // The words keep the real figure, as the chip does; only the bar is capped at full.
+      return { key, label, pct, text: `${label}: ${Math.round(used)}% used · resets ${resetWords(resetMs, t)}`, warn: used >= USAGE_WARN_PERCENT };
+    };
+    const rows = [one('five', '5-hour window', result.fiveHour), one('week', 'Week', result.sevenDay)];
+    const captured = num(result.capturedAt);
+    let note = '';
+    if (rows.some((r) => r.warn)) note = `${USAGE_WARN_PERCENT}% or more used: pause the runner from the top bar's usage chip.`;
+    else if (captured !== null && t - captured > USAGE_STALE_MS) note = `As of ${minutes(t - captured)} min ago (figures come with each Claude reply).`;
+    return { rows, note, error: rows.some((r) => r.error === true) };
   }
 
   // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7):
@@ -786,9 +853,9 @@
   }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
-  function rightModel(data) {
-    if (!data || data.ok !== true || !data.brief || !data.merges) return null;
-    const b = data.brief;
+  // One daily note's answer (the brief or the evening summary, brain-right.js readDaily), or null.
+  function dailyModel(b) {
+    if (!b) return null;
     let brief;
     if (b.state === 'ok' && DATE_RE.test(b.date) && linesOk(b.head, 10) && linesOk(b.rest, 200) && Number.isInteger(b.cut) && b.cut >= 0) {
       brief = { state: 'ok', date: b.date, head: b.head.slice(), rest: b.rest.slice(), cut: b.cut };
@@ -802,6 +869,17 @@
       brief = { state: 'error', reason: b.reason, detail: String(b.detail || '').slice(0, 200) };
       if (DATE_RE.test(b.date || '')) brief.date = b.date;
     } else return null;
+    return brief;
+  }
+
+  function rightModel(data) {
+    if (!data || data.ok !== true || !data.brief || !data.merges) return null;
+    const brief = dailyModel(data.brief);
+    if (!brief) return null;
+    // S18: the evening summary (design brief 4.1 item 5). An answer without one says it wasn't read;
+    // a malformed one refuses the whole answer, as a malformed brief does.
+    let summary = { state: 'error', reason: 'summary-not-read', detail: '' };
+    if (data.summary !== undefined) { summary = dailyModel(data.summary); if (!summary) return null; }
     const m = data.merges;
     const sources = {};
     for (const key of ['git', 'github']) {
@@ -836,7 +914,118 @@
       ready = { ok: r.ok, at: r.at, total: r.total, items: rItems };
       if (!r.ok) ready.reason = textOk(r.reason, 80) ? r.reason : 'ready-not-read';
     }
-    return { brief, merges, ready };
+    // A malformed plan is named in the Inbox only: the brief and merges it came with still show.
+    // An answer with no plan at all that is app.js's own refusal (the same error in the brief and
+    // the merges) carries that error to the Inbox, so a failed read never looks like "not read yet".
+    let plan = planModel(data.plan);
+    if (plan === null) plan = { ok: false, total: 0, items: [], reason: 'plan-malformed' };
+    else if (data.plan === undefined && brief.state === 'error' && !merges.ok && brief.reason === merges.reason) plan.reason = merges.reason;
+    // The Runner line (brain-right.js fromActivity). Absent is "not read yet"; malformed refuses all.
+    let runner = null;
+    if (data.runner !== undefined) {
+      runner = runnerModel(data.runner);
+      if (!runner) return null;
+    }
+    return { brief, summary, merges, ready, plan, runner };
+  }
+
+  // S18: the plan's READY rows for the work-flow strip's Inbox (brain-right.js fromPlan). An answer
+  // without them (an older main process, or the page's own refusal) is "not read", never 0.
+  const PLAN_ID_RE = /^S\d{2,3}$/;
+  const PLAN_SHOWN = 6; // row IDs named under the Inbox count; the rest are "and N more"
+  function planModel(p) {
+    if (p === undefined) return { ok: false, total: 0, items: [], reason: 'plan-not-read' };
+    if (!p || typeof p.ok !== 'boolean' || !Number.isInteger(p.total) || p.total < 0 || !Array.isArray(p.items) || p.items.length > 200) return null;
+    if (!p.ok) return { ok: false, total: 0, items: [], reason: textOk(p.reason, 200) ? p.reason : 'plan-reason-unreadable' };
+    if (p.items.length > p.total || (p.at !== null && typeof p.at !== 'string')) return null;
+    if (p.asOf !== undefined && p.asOf !== null && !isoOk(p.asOf)) return null;
+    const items = [];
+    for (const it of p.items) {
+      if (!it || typeof it.id !== 'string' || !PLAN_ID_RE.test(it.id) || !textOk(it.title, 200)) return null;
+      items.push({ id: it.id, title: it.title });
+    }
+    return { ok: true, total: p.total, items, at: p.at, asOf: p.asOf || null };
+  }
+
+  // How old the plan may be: Mako reads it from this PC's copy of main, whose newest change is dated
+  // here (when it was fetched isn't known). -> { words, old }.
+  const PLAN_OLD_MS = 24 * 60 * 60 * 1000;
+  function planAge(plan, nowMs) {
+    if (!plan.asOf) return { words: 'When this copy of the plan is from could not be read.', old: false };
+    const age = nowMs - Date.parse(plan.asOf);
+    return { words: `Read from this PC's copy of main, whose newest change is from ${agoWords(age)} (${shortDay(plan.asOf)} ${shortTime(plan.asOf)}).`, old: age > PLAN_OLD_MS };
+  }
+
+  // The words under the Inbox count. -> { count, note, error, title }.
+  function inboxWords(plan, nowMs) {
+    if (!plan || !plan.ok) {
+      return { count: '–', note: `Plan not read${plan && plan.reason && plan.reason !== 'plan-not-read' ? ` (${plan.reason})` : ''}`, error: !!(plan && plan.reason !== 'plan-not-read'), title: '' };
+    }
+    const age = planAge(plan, nowMs);
+    const from = age.old ? ` (this PC's newest change on main: ${agoWords(nowMs - Date.parse(plan.asOf))})` : '';
+    if (plan.total === 0) return { count: '0', note: `No plan row is ready to start${from}`, error: false, title: age.words };
+    const ids = plan.items.slice(0, PLAN_SHOWN).map((it) => it.id);
+    const more = plan.total - ids.length;
+    const note = `Ready to start: ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}${from}`;
+    const title = `${age.words}\n` + plan.items.map((it) => `${it.id}: ${it.title}`).join('\n') + (plan.total > plan.items.length ? `\nand ${plan.total - plan.items.length} more` : '');
+    return { count: String(plan.total), note, error: false, title };
+  }
+
+  const isoOk = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  function runnerModel(r) {
+    if (!r || typeof r !== 'object') return null;
+    if (r.ok !== null && typeof r.ok !== 'boolean') return null;
+    if (r.at !== null && !isoOk(r.at)) return null;
+    if (r.reason !== null && !textOk(r.reason, 200)) return null;
+    const out = { ok: r.ok, at: r.at, reason: r.reason };
+    if (r.pushesLastHour === undefined) return r.ok === true ? null : out; // a good read always carries its numbers
+    if (!Number.isInteger(r.pushesLastHour) || r.pushesLastHour < 0 || r.pushesLastHour > 100) return null;
+    if (typeof r.hourCounted !== 'boolean') return null;
+    if (r.wholePage !== undefined && typeof r.wholePage !== 'boolean') return null;
+    if (r.lastPushAt !== null && !isoOk(r.lastPushAt)) return null;
+    if (r.lastPushBranch !== null && !textOk(r.lastPushBranch, 200)) return null;
+    if (r.lookedBackTo !== null && !isoOk(r.lookedBackTo)) return null;
+    return Object.assign(out, { lastPushAt: r.lastPushAt, lastPushBranch: r.lastPushBranch, pushesLastHour: r.pushesLastHour, hourCounted: r.hourCounted, wholePage: r.wholePage === true, lookedBackTo: r.lookedBackTo });
+  }
+
+  // How long ago, in Blue's words: "just now", "12 minutes ago", "3 hours ago".
+  function agoWords(ms) {
+    const min = Math.max(0, Math.floor(ms / 60000));
+    if (min < 1) return 'just now';
+    if (min < 120) return `${min} minute${min === 1 ? '' : 's'} ago`;
+    const hr = Math.floor(min / 60);
+    if (hr < 48) return `${hr} hours ago`;
+    return `${Math.floor(hr / 24)} days ago`;
+  }
+
+  // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS is said in
+  // the error colour (the workers may be paused or out of usage), and so is no push on a page that
+  // reaches that far back or holds the whole day; a page that reaches less far says only how far.
+  // Judged at the read's own time: a push since then can't be known, so waiting never turns it red.
+  // After a failed read the numbers are the last good read's, said "as of" its time, and the read's
+  // failure is the only cause given.
+  function runnerWords(r, nowMs) {
+    if (!r) return [{ text: 'Runner: not read yet.', error: false, key: 'state' }];
+    const lines = [];
+    if (r.pushesLastHour !== undefined) {
+      const stale = r.ok === false;
+      const asOf = stale && r.at ? ` (as of the last read, ${shortTime(r.at)})` : '';
+      if (r.lastPushAt) {
+        const age = nowMs - Date.parse(r.lastPushAt);
+        const quiet = !stale && Date.parse(r.at) - Date.parse(r.lastPushAt) > RUNNER_QUIET_MS;
+        lines.push({ text: `Last agent push ${agoWords(age)}${r.lastPushBranch ? ` (${r.lastPushBranch})` : ''}${quiet ? ': the workers may be paused or out of usage.' : asOf}`, error: quiet, key: 'last' });
+      } else {
+        const back = r.lookedBackTo ? ` since ${shortDay(r.lookedBackTo)} ${shortTime(r.lookedBackTo)}` : '';
+        const farEnough = r.wholePage === true || (r.lookedBackTo !== null && Date.parse(r.at) - Date.parse(r.lookedBackTo) >= RUNNER_QUIET_MS);
+        const quiet = !stale && farEnough;
+        lines.push({ text: `No agent push in GitHub's activity list${back}${quiet ? ': the workers may be paused or out of usage.' : (stale ? asOf : ' (the page reaches only that far)')}`, error: quiet, key: 'last' });
+      }
+      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour${stale ? asOf : ''}`, error: false, key: 'hour' });
+    }
+    if (r.ok === false) lines.push({ text: `GitHub: not read (${r.reason})${r.at ? `; last read ${shortTime(r.at)}` : ''}`, error: true, key: 'source' });
+    else if (r.ok === true) lines.push({ text: `GitHub: read ${shortTime(r.at)}`, error: false, key: 'source' });
+    else lines.push({ text: 'Runner: not read yet.', error: false, key: 'state' });
+    return lines;
   }
 
   function createBrainStage(deps) {
@@ -854,11 +1043,16 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
-      right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      right: null, // S18: the brief's and the evening summary's words, this week's merges, the PRs marked ready, the plan's ready rows and the Runner line (setRight, from brain-right.js)
+      usage: null, // S18: Right now's usage bars, usageRows' answer (setUsage, from S11's usage read)
+      briefOpen: false, mergesOpen: false, summaryOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
       // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
       // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
       activity: [], noted: null, activityOpen: false,
+      flowView: null, // S18: the work-flow strip box whose tasks the right panel lists (FLOW_BOXES)
+      // S18: the brief's "Read it aloud": the latest click's number, whether its read is live, the
+      // voice's state for it, and why it failed (until the next click).
+      aloud: { seq: 0, live: false, state: 'idle', error: null, announce: false },
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -944,13 +1138,24 @@
     // Work-flow strip
     const strip = h(doc, 'nav', 'mk-flow-strip', null, { id: 'makoFlowStrip', 'aria-label': 'Work flow' });
     const flow = {};
-    for (const [id, label] of [['inbox', 'Inbox'], ['running', 'Running'], ['output', 'Output']]) {
-      const b = h(doc, 'div', 'mk-flow-item', null, { 'data-flow': id });
-      b.appendChild(h(doc, 'p', 'mk-overline', label));
-      flow[id] = h(doc, 'p', 'mk-numeral', '0');
+    const flowBtn = {};
+    // S18 (brief 4.1 item 4): each box is a link: a click lists its tasks in the right panel, a
+    // second click (or Back to Right now) goes back. The counts and the lists come from the same
+    // filter (FLOW_BOXES), so a box never counts a task its list leaves out. The Inbox counts the
+    // plan's rows ready to start (inboxWords); its list names those rows, then the queued panes.
+    for (const id of Object.keys(FLOW_BOXES)) {
+      const b = h(doc, 'button', 'mk-flow-item', null, { type: 'button', 'data-flow': id, 'aria-pressed': 'false', 'aria-controls': 'makoBrainRight' });
+      b.appendChild(h(doc, 'span', 'mk-overline', FLOW_BOXES[id].label));
+      flow[id] = h(doc, 'span', 'mk-numeral', '0');
       b.appendChild(flow[id]);
+      // An open box whose list an In-focus card covers counts as closed: a click brings the list back.
+      b.addEventListener('click', () => { st.flowView = flowShown() === id ? null : id; st.focusId = null; render(); });
+      flowBtn[id] = b;
       strip.appendChild(b);
     }
+    // S18: Inbox is the plan's rows ready to start (brief 4.1 item 4), named under the count.
+    const inboxNote = h(doc, 'span', 'mk-meta mk-flow-note', 'Plan not read', { id: 'makoInboxNote' });
+    flowBtn.inbox.appendChild(inboxNote);
 
     // Conversation and message box
     const convo = h(doc, 'section', 'mk-convo', null, { id: 'makoConvo', 'aria-label': 'Conversation' });
@@ -994,6 +1199,8 @@
     }
 
     function taskById(id) { return st.tasks.find((t) => t.id === id) || null; }
+    // The box whose list the right panel shows now: none while an In-focus card covers it.
+    function flowShown() { return st.flowView && FLOW_BOXES[st.flowView] && !(st.focusId && taskById(st.focusId)) ? st.flowView : null; }
 
     // The one path from a card to a pane: checked against the prompt on screen at click time,
     // and only a digit the menu offered or Esc goes out.
@@ -1074,7 +1281,7 @@
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
-        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
+        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; if (st.mode === 'kind') st.flowView = null; render(); });
         return b;
       }
       const t = item.task;
@@ -1173,22 +1380,27 @@
     }
 
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
-    // brief's scroll positions are kept across a redraw.
+    // brief's and the open evening summary's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    let summaryRestEl = null;
+    let summaryRestScroll = 0;
     // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
     // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
     let peekEl = null;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
+      summaryRestScroll = summaryRestEl ? (summaryRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      summaryRestEl = null;
       const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
       peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
       try { drawRight(); } finally {
         right.scrollTop = panelScroll;
         if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (summaryRestEl) summaryRestEl.scrollTop = summaryRestScroll;
         if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
         st.peekPin = false;
       }
@@ -1209,9 +1421,9 @@
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
+            backToRightNow: () => { st.focusId = null; st.flowView = null; render(); },
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
             peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
-            backToRightNow: () => { st.focusId = null; render(); },
             // S18: Open PR, only when the app gives the bridge (else the card shows it disabled).
             ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
           });
@@ -1224,6 +1436,7 @@
         return;
       }
       if (st.focusId && !task) st.focusId = null;
+      if (st.flowView && FLOW_BOXES[st.flowView]) { drawFlow(st.flowView); return; }
       if (drawCategory()) return;
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
@@ -1251,8 +1464,33 @@
       for (const l of dailyLines) daily.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text));
       right.appendChild(daily);
       renderBrief();
+      renderSummary();
       renderMerges();
-      right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+      renderRunner();
+      renderUsage();
+    }
+
+    // S18: the usage bars (usageRows). The bar is a filled track with its words beside it, so the
+    // figure is read, never only seen; a warning is drawn in the needs-you colour.
+    function renderUsage() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Usage'));
+      const box = h(doc, 'div', 'mk-right-usage', null, { id: 'makoRightUsage' });
+      right.appendChild(box);
+      const u = st.usage || usageRows(null, now());
+      for (const r of u.rows) {
+        const row = h(doc, 'div', 'mk-usage-row', null, { 'data-window': r.key });
+        row.appendChild(h(doc, 'p', r.error || r.warn ? 'mk-meta mk-shark-error' : 'mk-meta', r.text));
+        if (r.pct !== null) {
+          const track = h(doc, 'div', 'mk-usage-track', null, { role: 'meter', 'aria-label': r.label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.pct) });
+          const fill = h(doc, 'div', r.warn ? 'mk-usage-fill mk-usage-warn' : 'mk-usage-fill');
+          fill.style.width = `${r.pct}%`;
+          track.appendChild(fill);
+          row.appendChild(track);
+        }
+        box.appendChild(row);
+      }
+      const alarm = u.error || u.rows.some((r) => r.warn);
+      if (u.note) box.appendChild(h(doc, 'p', alarm ? 'mk-meta mk-shark-error' : 'mk-meta', u.note, { id: 'makoRightUsageNote' }));
     }
 
     // S18: the latest changes, newest first, each with its local time; a live task's line opens its
@@ -1288,6 +1526,39 @@
         right.appendChild(more);
         if (st.activityOpen) right.appendChild(h(doc, 'p', 'mk-meta', `Kept until Mako restarts, at most the last ${ACTIVITY_KEPT}.`, { id: 'makoActivityNote' }));
       }
+    }
+
+    // S18: a work-flow strip box's tasks, most urgent first, each opening In focus.
+    function drawFlow(id) {
+      const box = FLOW_BOXES[id];
+      const list = orderTasks(st.tasks).filter((t) => box.states.includes(t.state));
+      if (id === 'inbox') {
+        // The rows the box counts (at most those the read lists; the rest are counted), then the panes.
+        const plan = st.right && st.right.plan;
+        const words = inboxWords(plan, now());
+        right.appendChild(h(doc, 'p', 'mk-overline', `${box.label} · ${words.count}`));
+        const rows = plan && plan.ok ? plan.items : [];
+        right.appendChild(h(doc, 'p', words.error ? 'mk-meta mk-shark-error' : 'mk-meta', rows.length ? 'Plan rows ready to start.' : words.note));
+        if (plan && plan.ok) right.appendChild(h(doc, 'p', 'mk-meta', planAge(plan, now()).words, { id: 'makoPlanAge' }));
+        const planList = h(doc, 'div', 'mk-flow-list', null, { id: 'makoFlowPlan' });
+        for (const it of rows) planList.appendChild(h(doc, 'p', 'mk-meta', `${it.id}: ${it.title}`, { 'data-row': it.id }));
+        if (rows.length && plan.total > rows.length) planList.appendChild(h(doc, 'p', 'mk-meta', `and ${plan.total - rows.length} more`));
+        right.appendChild(planList);
+      }
+      right.appendChild(h(doc, 'p', 'mk-overline', `${id === 'inbox' ? 'Queued panes' : box.label} · ${list.length}`));
+      right.appendChild(h(doc, 'p', 'mk-meta', box.what));
+      const ul = h(doc, 'div', 'mk-flow-list', null, { id: 'makoFlowList', 'data-flow': id });
+      if (!list.length) ul.appendChild(h(doc, 'p', 'mk-meta', box.empty));
+      for (const t of list) {
+        const b = h(doc, 'button', 'mk-side-item', `${t.title} · ${t.word} · ${t.waitingMin} min`, { type: 'button', 'data-task': t.id, 'data-state': t.state });
+        b.addEventListener('click', () => { st.focusId = t.id; render(); });
+        ul.appendChild(b);
+      }
+      right.appendChild(ul);
+      const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'flowBack' });
+      // Keyboard focus goes back to the box that was open, not to the top of the page.
+      back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; if (st.mode === 'kind') st.expanded = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
+      right.appendChild(back);
     }
 
     /**
@@ -1366,6 +1637,7 @@
         return p;
       };
       for (const line of b.head) box.appendChild(briefLine('mk-right-line', line));
+      briefAloud(box, b);
       if (!b.rest.length) return;
       const remaining = b.rest.length + b.cut;
       const more = h(doc, 'button', 'mk-btn mk-right-more', st.briefOpen ? 'Show less' : `Show the whole brief (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoBriefMore', 'data-action': 'briefMore', 'aria-expanded': st.briefOpen ? 'true' : 'false', 'aria-controls': 'makoBriefRest' });
@@ -1377,6 +1649,126 @@
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
       box.appendChild(rest);
       briefRestEl = rest;
+    }
+
+    // S18 (brief 4.1 item 5): "Saved to your vault · Read it aloud". The button reads the whole brief
+    // the panel holds (its first lines and the folded rest, open or not) through the app's one voice
+    // path (deps.onSpeak, window.ccTTS.speak); a failure to start is said under it and logged, never
+    // dropped. Lines the panel didn't read from the note are named, not guessed.
+    function briefAloud(box, b) {
+      const row = h(doc, 'p', 'mk-meta mk-right-aloud', `Saved to your vault (Mako/Briefs/${b.date}.md) · `, { id: 'makoBriefSaved' });
+      const btn = h(doc, 'button', 'mk-btn mk-right-more', 'Read it aloud', { type: 'button', id: 'makoBriefAloud', 'data-action': 'briefAloud' });
+      const a = st.aloud;
+      if (typeof d.onSpeak !== 'function') {
+        btn.disabled = true;
+        btn.setAttribute('title', 'Read aloud isn\'t connected on this screen.');
+      } else {
+        btn.setAttribute('title', 'Read the morning brief aloud.');
+        btn.addEventListener('click', () => {
+          const words = [`Morning brief, ${b.date}.`, ...b.head, ...b.rest];
+          if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
+          // Each click owns the read until the next one: a late answer from an older read is ignored.
+          const mine = ++a.seq;
+          a.error = null; a.what = 'Not read aloud'; a.live = true; a.state = 'starting';
+          const fail = (e) => {
+            if (mine !== a.seq) return;
+            const reason = refusalOf(e);
+            a.error = reason; a.live = false; a.announce = true;
+            const raw = e && typeof e.message === 'string' ? e.message : String(e);
+            log(`[brain] REFUSED: the brief was not read aloud (${reason})${reason === 'speak-failed' ? `: ${str(raw, 200)}` : ''}\n`);
+            render();
+          };
+          // speak() settles once its read is over. Still live here means no status said so: another
+          // read (a pane's) replaced it, and the statuses from now on are that one's.
+          const ended = () => { if (mine === a.seq && a.live) { a.live = false; a.state = 'idle'; render(); } };
+          try {
+            const r = d.onSpeak(words.join('\n\n'));
+            if (r && typeof r.then === 'function') r.then(ended, fail);
+          } catch (e) { fail(e); return; }
+          render();
+        });
+      }
+      row.appendChild(btn);
+      // While the read this button started runs, say what the voice is doing, with Stop beside it
+      // (the voice controls' own Stop is in the control room).
+      if (a.live && a.state !== 'idle') {
+        row.appendChild(h(doc, 'span', '', ' '));
+        const stop = h(doc, 'button', 'mk-btn mk-right-more', 'Stop', { type: 'button', id: 'makoBriefAloudStop', 'data-action': 'briefAloudStop' });
+        if (typeof d.onStopSpeak !== 'function') { stop.disabled = true; stop.setAttribute('title', 'Stop isn\'t connected on this screen; use the voice controls.'); }
+        else stop.addEventListener('click', () => {
+          // A Stop that fails keeps the read live, so Stop stays to try again.
+          try { d.onStopSpeak(); a.live = false; a.error = null; } catch (e) {
+            a.error = refusalOf(e); a.what = 'The voice did not stop'; a.announce = true;
+            log(`[brain] REFUSED: the read-aloud did not stop (${a.error}): ${str(e && typeof e.message === 'string' ? e.message : String(e), 200)}\n`);
+          }
+          render();
+        });
+        row.appendChild(stop);
+      }
+      box.appendChild(row);
+      if (a.live && a.state !== 'idle') box.appendChild(h(doc, 'p', 'mk-meta', VOICE_WORDS[a.state] || 'Reading aloud.', { id: 'makoBriefAloudState' }));
+      if (a.error) {
+        // An alert only on the redraw right after the failure, so later redraws don't repeat it.
+        const attrs = { id: 'makoBriefAloudNote' };
+        if (a.announce) attrs.role = 'alert';
+        a.announce = false;
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${a.what || 'Not read aloud'} (${a.error}). The log says more.`, attrs));
+      }
+    }
+    function refusalOf(e) {
+      const m = e && typeof e.message === 'string' ? e.message : '';
+      return /^[a-z][a-z0-9-]{0,40}$/.test(m) ? m : 'speak-failed';
+    }
+    // The voice engine's status (tts.js onStatus, through app.js) for a read this tab started. tts.js
+    // reports a failure after the start only here, never by a rejection, so this is how it reaches
+    // the button. A status while no read of this tab's is live is not this tab's and is left alone.
+    function voiceStatus(v) {
+      const a = st.aloud;
+      const state = v && typeof v.state === 'string' ? v.state : '';
+      if (!a.live || !state) return false;
+      if (state === 'error') {
+        a.live = false; a.error = 'voice-failed'; a.what = 'Not read aloud'; a.announce = true;
+        log(`[brain] REFUSED: the brief was not read aloud (voice-failed): ${str(v.detail, 200)}\n`);
+      } else if (state === 'idle') { a.live = false; a.state = 'idle'; }
+      else a.state = state;
+      render();
+      return true;
+    }
+
+    // S18: the evening summary's own first lines, the rest one click away (brain-right.js readSummary).
+    // Its done, late or missed state is in "Brief and summary" above (S84), so this shows only its words.
+    function renderSummary() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Evening summary'));
+      const box = h(doc, 'div', 'mk-right-brief', null, { id: 'makoRightSummary' });
+      right.appendChild(box);
+      const b = st.right ? st.right.summary : null;
+      if (!b) { box.appendChild(h(doc, 'p', 'mk-meta', 'Evening summary: not read yet.')); return; }
+      if (b.state === 'error') {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Evening summary not read (${b.reason}${b.detail ? `: ${b.detail}` : ''})${b.date ? `, ${b.date}` : ''}.`));
+        return;
+      }
+      if (b.state === 'none') {
+        box.appendChild(h(doc, 'p', 'mk-meta', `No evening summary in the vault's Mako/Summaries folder in the last ${b.days} days. Mako writes it at 10:00 PM while it runs.`));
+        return;
+      }
+      const at = b.ranAt ? b.ranAt.slice(11).split(':').map(Number) : null;
+      const when = at ? `, as of ${clock12(at[0], at[1])}` : '';
+      const t = new Date(now());
+      const yesterday = localDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1, 12).getTime());
+      const label = b.date === localDay(now()) ? `Tonight's summary${when}` : b.date === yesterday ? `Last night's summary, ${b.date}${when}` : `The latest summary, ${b.date}${when}`;
+      box.appendChild(h(doc, 'p', 'mk-meta', label, { id: 'makoSummaryAsOf' }));
+      for (const line of b.head) box.appendChild(h(doc, 'p', 'mk-right-line', line));
+      if (!b.rest.length) return;
+      const remaining = b.rest.length + b.cut;
+      const more = h(doc, 'button', 'mk-btn mk-right-more', st.summaryOpen ? 'Show less' : `Show the whole summary (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoSummaryMore', 'data-action': 'summaryMore', 'aria-expanded': st.summaryOpen ? 'true' : 'false', 'aria-controls': 'makoSummaryRest' });
+      more.addEventListener('click', () => { st.summaryOpen = !st.summaryOpen; render(); });
+      box.appendChild(more);
+      if (!st.summaryOpen) return;
+      const rest = h(doc, 'div', 'mk-right-rest', null, { id: 'makoSummaryRest' });
+      for (const line of b.rest) rest.appendChild(h(doc, 'p', 'mk-right-line', line));
+      if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Summaries/${b.date}.md).`));
+      box.appendChild(rest);
+      summaryRestEl = rest;
     }
 
     // Past 7:30 with no note for today, the brief is missing, not still coming.
@@ -1471,6 +1863,16 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S18, brief 4.1 item 7: "Runner", whether the agent account is pushing (brain-right.js fromActivity).
+    function renderRunner() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Runner'));
+      const box = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightRunner' });
+      for (const l of runnerWords(st.right ? st.right.runner : null, now())) {
+        box.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text, { 'data-runner': l.key }));
+      }
+      right.appendChild(box);
     }
 
     // S18: the week's merges per day as a small line, its words beside it (never the line alone).
@@ -1590,9 +1992,18 @@
       pauseBtn.setAttribute('aria-pressed', st.paused ? 'true' : 'false');
       const c = counts(st.tasks);
       countsLine.textContent = `Waiting on you ${c.waiting} · On agents ${c.onAgents} · Ready ${c.ready}`;
-      flow.inbox.textContent = String(c.queued);
-      flow.running.textContent = String(c.onAgents + c.waiting);
-      flow.output.textContent = String(c.ready);
+      const inbox = inboxWords(st.right && st.right.plan, now());
+      flow.inbox.textContent = inbox.count;
+      inboxNote.textContent = inbox.note;
+      inboxNote.className = inbox.error ? 'mk-meta mk-flow-note mk-shark-error' : 'mk-meta mk-flow-note';
+      flowBtn.inbox.setAttribute('title', inbox.title);
+      for (const id of Object.keys(FLOW_BOXES)) {
+        flowBtn[id].setAttribute('aria-pressed', flowShown() === id ? 'true' : 'false');
+        if (id === 'inbox') continue; // its count, note and hover are the plan's, above
+        const n = st.tasks.filter((x) => FLOW_BOXES[id].states.includes(x.state)).length;
+        flow[id].textContent = String(n);
+        flowBtn[id].setAttribute('title', `${FLOW_BOXES[id].label}: ${n} ${n === 1 ? 'task' : 'tasks'}. Click to list ${n === 1 ? 'it' : 'them'} in the right panel.`);
+      }
 
       // Nodes, and the lines from the shark to them (brief 4.2; pending Blue's visual check,
       // question 3): solid faint blue = tracking, dashed red = waiting on Blue, none = queued.
@@ -1824,21 +2235,39 @@
         if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      // S18: the right panel's brief and merges (brain-right.js read). A malformed answer is refused
-      // (false) and shown as an error in both sections, never dropped.
+      // S18: the right panel's brief, merges and Runner line (brain-right.js read). A malformed answer
+      // is refused (false) and shown as an error in every section, never dropped.
       setRight: (data) => {
         const next = rightModel(data);
         const valid = next !== null;
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
+          summary: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
           ready: { ok: false, at: null, total: 0, items: [], reason: 'right-malformed' },
+          plan: { ok: false, total: 0, items: [], reason: 'right-malformed' },
+          runner: { ok: false, at: null, reason: 'right-malformed' },
         };
+        // A failed read with no numbers of its own (app.js's refusal when the read itself failed)
+        // keeps the last numbers the Runner line had, with this failure and its time.
+        const prev = st.right && st.right.runner;
+        if (shown.runner && shown.runner.ok === false && shown.runner.pushesLastHour === undefined && prev && prev.pushesLastHour !== undefined) {
+          shown.runner = Object.assign({}, prev, { ok: false, reason: shown.runner.reason, at: prev.at });
+        }
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
       noteActivity,
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, activity: st.activity.map((a) => Object.assign({}, a)) }),
+      // S18: S11's usage read for Right now's bars (usageRows). Redrawn only when what it shows
+      // changes (a window passing its reset time counts), so the 30-second read moves no focus.
+      setUsage: (result) => {
+        const next = usageRows(result === undefined ? { ok: false, reason: 'usage-read-failed' } : result, now());
+        if (JSON.stringify(next) !== JSON.stringify(st.usage)) { st.usage = next; if (!st.paused && !st.focusId) render(); }
+        return next;
+      },
+      // S18: the voice engine's status, for the brief's Read it aloud (true when it was this tab's read).
+      setVoice: (v) => voiceStatus(v),
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, activity: st.activity.map((a) => Object.assign({}, a)), usage: st.usage }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
@@ -1855,6 +2284,9 @@
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
+    usageRows, USAGE_WARN_PERCENT, USAGE_STALE_MS,
+    planModel, inboxWords,
+    runnerWords, RUNNER_QUIET_MS,
     READY_SHOWN,
   };
 });

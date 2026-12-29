@@ -2620,6 +2620,10 @@ function startBrainStage() {
         : { ok: false, reason: 'bad-pr-number' }),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
+      // S18: the morning brief's "Read it aloud" and its Stop (brainReadAloud, defined with the
+      // voice controls below, so this surface names no voice module itself).
+      onSpeak: (text) => brainReadAloud(text),
+      onStopSpeak: () => brainReadAloudStop(),
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
       // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
       // save it. A shark not started yet takes it when it starts (startShark).
@@ -2699,16 +2703,19 @@ function brainDailyRefresh() {
     .finally(() => { brainDailyBusy = false; });
 }
 
-// S18: the brief's own words and this week's merges in "Right now", from brain-right-read (main's
-// brain-right.js: the vault's brief note, git and, at most every 30 minutes, GitHub's public API).
-// A failed read is an error in both sections, never an empty panel.
+// S18: the brief's and the evening summary's own words, this week's merges and the Runner line in "Right now", from
+// brain-right-read (main's brain-right.js: the vault's brief and summary notes, git and GitHub's public API).
+// A failed read is an error in every section, never an empty panel; the Runner line keeps its last
+// numbers with the failure (brain-stage.js setRight).
 let brainRightBusy = false;
 let brainRightMalformedLogged = false;
 function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
+    summary: { state: 'error', reason, detail: '' },
     merges: { ok: false, reason, total: 0, items: [], sources: {} },
+    runner: { ok: false, at: null, reason },
     ready: { ok: false, at: null, total: 0, items: [], reason } });
   if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
   brainRightBusy = true;
@@ -3100,10 +3107,13 @@ try {
   stallWatch = null;
   appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall, and the brain tab stalls a pane on 20 silent minutes only\n');
 }
-if (stallWatch) {
+// The same 30-second read feeds the brain tab's Right now usage bars (S18, brain-stage.js
+// setUsage), so it runs even when the stall watch didn't start. The stall watch and the stage
+// each have their own catch, so one failing never silences the other.
+{
   let stallBusy = false;
   let usageFailLogged = false;
-  setInterval(async () => {
+  const usageTick = async () => {
     if (stallBusy) return;
     stallBusy = true;
     try {
@@ -3111,10 +3121,18 @@ if (stallWatch) {
       try { usage = await cc.usageRead(); }
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
-      stallWatch.setUsage(usage);
-      stallWatch.tick();
+      if (stallWatch) {
+        try { stallWatch.setUsage(usage); stallWatch.tick(); }
+        catch (err) { appendLog(`[stall-watch] REFUSED: the usage tick failed (${refusalKind(err, 'tick-failed')})\n`); }
+      }
+      if (brainStage && typeof brainStage.setUsage === 'function') {
+        try { brainStage.setUsage(usage === null ? { ok: false, reason: 'usage-read-failed' } : usage); }
+        catch (err) { appendLog(`[brain] REFUSED: the usage bars could not be drawn (${refusalKind(err, 'usage-draw-failed')})\n`); }
+      }
     } finally { stallBusy = false; }
-  }, 30000);
+  };
+  setInterval(usageTick, 30000);
+  setTimeout(usageTick, 1500); // the bars at start-up, not 30 s later
 }
 // S19: the right panel: S66's In-focus card for the selected pane. Open pane and Terminal focus it;
 // Interrupt sends one Esc to that pane through cc.ptyWrite (process control); nothing is killed.
@@ -3410,6 +3428,22 @@ function setupSTTControls() {
   });
 }
 
+// S18: the brain tab's "Read it aloud" goes through the panes' one voice path (tts.js). A voice
+// engine that hasn't started is refused by name; a failure after the start reaches the stage through
+// the tts.onStatus handler below (brainStage.setVoice).
+function brainReadAloud(text) {
+  if (!window.ccTTS) {
+    const m = audioModules.get('tts');
+    appendLog(`[tts] voice engine unavailable: ${m && m.phase === 'failed' ? m.detail : 'module is still starting'}\n`);
+    throw new Error(m && m.phase === 'failed' ? 'voice-engine-failed' : 'voice-engine-starting');
+  }
+  return window.ccTTS.speak(text);
+}
+function brainReadAloudStop() {
+  if (!window.ccTTS) throw new Error('voice-engine-starting');
+  window.ccTTS.stop();
+}
+
 // Populate + wire the Kokoro TTS controls (voice, speed, stop, status) once the module is up.
 function setupTTSControls() {
   const tts = window.ccTTS; if (!tts) return;
@@ -3444,6 +3478,12 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    // S18: the brain tab's Read it aloud hears the same status, so a failure after the start shows there.
+    // Its redraw failing never keeps the status from the shark.
+    if (brainStage) {
+      try { brainStage.setVoice({ state: st, detail }); }
+      catch (err) { appendLog(`[brain] REFUSED: the read-aloud state could not be drawn (${refusalKind(err, 'voice-draw-failed')})\n`); }
+    }
     sharkVoiceStatus(st);
   });
 }
