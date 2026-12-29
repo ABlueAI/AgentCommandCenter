@@ -241,6 +241,18 @@ const doc = { createElement: () => makeEl() };
       `"${state}" points at the manual recovery document`);
   }
 
+  // An id file Windows held at start-up has its own help: restart Mako, change nothing by hand. The
+  // general "unreadable" text sends Blue to the recovery document, which edits files by hand.
+  {
+    const { ID_UNREADABLE } = require('../pane-status-install-id');
+    const d = badgeMod.describeSetup({ state: 'malformed', detail: ID_UNREADABLE });
+    assert(/Restart Mako/.test(d.title) && /by hand/.test(d.title), 'an unreadable install id says to restart Mako and change nothing by hand');
+    assert(d.title.indexOf('RECOVERY-pane-status-hooks.md') === -1, 'and does not send Blue to the hand-recovery document');
+    assert(d.title.indexOf(ID_UNREADABLE) !== -1 && d.label === 'Claude status: unreadable', 'it keeps the label and the quotable detail');
+    assert(badgeMod.describeSetup({ state: 'malformed', detail: 'hooks-not-an-object' }).title.indexOf('RECOVERY-pane-status-hooks.md') !== -1,
+      'any other unreadable detail still points at the recovery document');
+  }
+
   // a bounded detail constant is surfaced so a person can quote it
   assert(badgeMod.describeSetup({ state: 'locked', detail: 'lock-held-by-another-process' })
     .title.indexOf('lock-held-by-another-process') !== -1, 'a bounded detail constant is shown to the user');
