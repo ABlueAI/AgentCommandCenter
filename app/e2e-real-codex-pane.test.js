@@ -77,7 +77,7 @@ async function main() {
     && /^sha512-/.test(p.integrity) && p.resolved.startsWith('https://registry.npmjs.org/@openai/codex/')), 'the lockfile holds only Codex at that version, from npm\'s registry, each with its checksum');
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'real-codex-pane.yml'), 'utf8');
   assert(/npm ci --ignore-scripts/.test(workflow) && /node e2e\/real-codex-pane\.js/.test(workflow), 'CI installs it with no install script run, and runs the check');
-  assert(/runas \/trustlevel:0x20000/.test(workflow), 'and runs it without administrator rights, which Codex\'s background server refuses');
+  assert(/-Credential \$login/.test(workflow) && /-match 'S-1-5-32-544'\) \{ throw/.test(workflow), 'and runs it as an ordinary user, never an administrator, whom Codex\'s background server refuses');
   assert(!/secrets\./.test(workflow) && /^permissions:\r?\n  contents: read\s*$/m.test(workflow), 'and that workflow uses no secret and can only read');
 
   process.stdout.write(`\ne2e-real-codex-pane: ${passed} passed, ${failed} failed\n`);

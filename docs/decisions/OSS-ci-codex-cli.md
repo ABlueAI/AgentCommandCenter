@@ -36,7 +36,9 @@ exits on `--no-daemon`. `codex exec` doesn't use the server. (Verified by runnin
 
 The server refuses to start for an administrator, and GitHub's Windows machine works as one, so an
 ordinary run there never meets the question (it printed "start the Windows daemon from a non-elevated
-terminal"). The workflow therefore starts the check without administrator rights.
+terminal"). The workflow therefore runs the check as an ordinary Windows user
+made for that run. Dropping the rights with `runas /trustlevel` was not enough: the server still
+didn't start.
 
 ## When it is out of date
 

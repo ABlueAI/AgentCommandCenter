@@ -40,33 +40,45 @@ jobs:
         timeout-minutes: 5
         run: npm ci --ignore-scripts --no-audit --no-fund
       # GitHub's machine works as administrator, and Codex's shared background server refuses to start for
-      # one. Mako doesn't run as administrator on Blue's PC, so neither does this: runas drops the rights.
-      # It can't pass on the program's output or its exit code, so both go through files.
-      - name: Open a Codex pane, with a real Codex CLI
+      # one (dropping the rights with `runas /trustlevel` was not enough, 2026-12-29). Mako doesn't run as
+      # administrator on Blue's PC, so the check runs as an ordinary Windows user made for this run, with a
+      # password nobody sees; the machine is thrown away afterwards. Output goes through files.
+      - name: Open a Codex pane, with a real Codex CLI, as an ordinary user
         working-directory: app
         timeout-minutes: 12
         shell: pwsh
         run: |
-          $out = Join-Path $env:TEMP 'real-codex-pane'
-          New-Item -ItemType Directory $out | Out-Null
-          Set-Content "$out\run.cmd" -Encoding ascii -Value @(
+          $root = 'C:\mako-check'
+          New-Item -ItemType Directory $root, "$root\tmp", "$root\home" | Out-Null
+          $password = [Security.Cryptography.RandomNumberGenerator]::GetHexString(40) + 'aA1!'
+          $secret = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser mako-check -Password $secret | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member mako-check
+          icacls $root /grant 'mako-check:(OI)(CI)M' /Q
+          if ($LASTEXITCODE -ne 0) { throw 'could not give the user its folder' }
+          icacls $env:GITHUB_WORKSPACE /grant 'mako-check:(OI)(CI)RX' /Q
+          if ($LASTEXITCODE -ne 0) { throw 'could not let the user read the checkout' }
+          Set-Content "$root\run.cmd" -Encoding ascii -Value @(
             '@echo off'
+            "set `"PATH=$env:PATH`""
+            "set `"TEMP=$root\tmp`""
+            "set `"TMP=$root\tmp`""
+            "set `"USERPROFILE=$root\home`""
+            'set "GITHUB_ACTIONS=true"'
             "cd /d `"$PWD`""
-            "whoami /groups > `"$out\groups.txt`" 2>&1"
-            "node e2e/real-codex-pane.js --artifacts `"$out\pictures`" > `"$out\log.txt`" 2>&1"
-            "echo %errorlevel%> `"$out\code.tmp`""
-            "move /y `"$out\code.tmp`" `"$out\code.txt`" > nul"
+            "whoami /groups > `"$root\groups.txt`" 2>&1"
+            "node e2e/real-codex-pane.js --artifacts `"$root\pictures`" > `"$root\log.txt`" 2>&1"
+            "(echo %errorlevel%)> `"$root\code.txt`""
           )
-          runas /trustlevel:0x20000 /machine:amd64 "cmd /c $out\run.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "runas could not start the check (exit code $LASTEXITCODE)" }
-          $until = (Get-Date).AddMinutes(10)
-          while (-not (Test-Path "$out\code.txt") -and (Get-Date) -lt $until) { Start-Sleep 2 }
-          if (Test-Path "$out\log.txt") { Get-Content "$out\log.txt" -Encoding utf8 } else { Write-Host 'the check wrote nothing' }
-          if (Test-Path "$out\pictures") { Copy-Item "$out\pictures" e2e-artifacts -Recurse }
-          if (-not (Test-Path "$out\code.txt")) { throw 'the check did not end within 10 minutes' }
-          $admin = Select-String 'S-1-5-32-544' "$out\groups.txt"
-          if (-not $admin -or $admin.Line -notmatch 'deny only') { throw "the check still ran as administrator, or that could not be read: $($admin.Line)" }
-          $code = (Get-Content "$out\code.txt" -Raw).Trim()
+          $login = [pscredential]::new('mako-check', $secret)
+          $run = Start-Process cmd.exe -ArgumentList '/d', '/c', "$root\run.cmd" -Credential $login -LoadUserProfile -WorkingDirectory $root -PassThru
+          $ended = $run.WaitForExit(600000)
+          if (Test-Path "$root\log.txt") { Get-Content "$root\log.txt" -Encoding utf8 } else { Write-Host 'the check wrote nothing' }
+          if (Test-Path "$root\pictures") { Copy-Item "$root\pictures" e2e-artifacts -Recurse }
+          if (-not $ended) { throw 'the check did not end within 10 minutes' }
+          $groups = Get-Content "$root\groups.txt" -Raw
+          if ($groups -notmatch 'S-1-5-32-545' -or $groups -match 'S-1-5-32-544') { throw 'the check did not run as an ordinary user, or that could not be read' }
+          $code = (Get-Content "$root\code.txt" -Raw).Trim()
           if ($code -ne '0') { throw "the check failed (exit code $code)" }
       # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
       - name: Keep the pictures

@@ -19,7 +19,7 @@
 // on a free port, answers only requests that carry this run's made-up login, and ends with it.
 //
 // The background server refuses to start for an administrator, and GitHub's Windows machine works as one,
-// so CI starts this whole run without those rights (.github/workflows/real-codex-pane.yml), as Mako runs
+// so CI starts this whole run as an ordinary user (.github/workflows/real-codex-pane.yml), as Mako runs
 // on Blue's PC. Run as an administrator, step 2 fails, and says so.
 //
 // On Windows the pane starts exactly as Blue's does. Elsewhere PowerShell 7 (`pwsh`, on PATH) stands in
@@ -227,7 +227,9 @@ async function drive(ctx, service, codex, codexHome) {
   await m.page.click('#newTermShell');
   ctx.check('2: a + Shell pane opened', await shows('PS '), await screen());
   await type(`cd '${work}'; codex ${CODEX_APPS_OFF_ARGS[0]} '${CODEX_APPS_OFF_ARGS[1]}'`);
-  ctx.check('2: with the apps-off option alone, Codex stops at its question about the background server', await shows(QUESTION), await screen());
+  const asked = await shows(QUESTION);
+  if (!asked) { await m.page.keyboard.press('F2'); await sleep(1500); } // Codex's warnings say why it runs without the server
+  ctx.check('2: with the apps-off option alone, Codex stops at its question about the background server', asked, await screen());
   const pidFile = path.join(codexHome, 'app-server-daemon', 'daemon.pid');
   const pid = () => { try { return fs.readFileSync(pidFile, 'utf8'); } catch (e) { return `unreadable: ${oneLine(e)}`; } };
   const serverBefore = pid();
