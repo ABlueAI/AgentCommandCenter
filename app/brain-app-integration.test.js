@@ -309,7 +309,7 @@ process.stdout.write('\nS80: the Composer pane\'s raw terminal, off and on, with
   eq(W.hiddenWhileOff, true, 'with the Composer pane off nothing of it shows');
   eq(W.hiddenWhileOn, false, 'with it on the button comes by itself, at the tab\'s next look');
   const text = W.text || '';
-  assert(/old line 1\n/.test(text) && /old line 40\n/.test(text) && /the last words\n/.test(text), 'one click shows all of the old pane, its last screen included, though the new pane cleared the screen');
+  assert(/old line 1\n/.test(text) && /old line 40\n/.test(text) && /the last words\n/.test(text), 'one click shows all of the old pane, its last screen included, though the new pane cleared the screen and the history');
   assert(/started again here\]/.test(text) && text.indexOf('started again here') < text.indexOf('new pane x'), 'the new pane follows below the line that says so');
   eq(W.sideways, { fits: true, endShown: true }, 'a line as wide as the pane can be scrolled to its end');
   assert(/read only/.test(W.note || ''), `it says it is to read only (got ${JSON.stringify(W.note)})`);

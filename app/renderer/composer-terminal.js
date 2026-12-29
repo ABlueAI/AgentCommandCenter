@@ -14,8 +14,8 @@
 //     log(line)       Logs; never receives the terminal's words
 //   -> { refresh(), toggle(), isOpen() }
 //
-// While the Composer pane is off (the default) nothing shows, the button included. refresh() is the
-// brain tab's own 5-second redraw. While it is open, new output is read every READ_MS. The terminal
+// While the Composer pane is off (the default) nothing shows, the button included. app.js calls refresh()
+// every 5 seconds and when the tab is shown, on its own timer. While it is open, new output is read every READ_MS. The terminal
 // has the pane's fixed size and scrolls inside its box, so opening it never resizes the pane.
 
 (function (root) {
@@ -74,6 +74,7 @@
     function fault(kind, e) {
       const name = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? `: ${e.name}` : '';
       wrap.hidden = false;
+      held = 0;
       say('The raw terminal can\'t be shown right now. The reason is in Logs.');
       if (failed !== kind) o.log(`[composer] REFUSED: the raw terminal could not be shown (${kind}${name})\n`);
       failed = kind;
@@ -92,6 +93,8 @@
       try {
         box.hidden = false; // xterm measures its box when it opens
         t.open(screen);
+        // "Clear the history" (ESC[3J) is not obeyed: older output is what this view is for.
+        t.parser.registerCsiHandler({ final: 'J' }, (params) => params[0] === 3);
         // Every key is left to the window, so Tab still moves on; Ctrl+C copies a selection.
         t.attachCustomKeyEventHandler((e) => {
           if (e.type === 'keydown' && e.ctrlKey && e.code === 'KeyC' && t.getSelection()) {
@@ -160,6 +163,7 @@
 
     function toggle() {
       open = !open;
+      held = 0;
       if (timer !== null) { clearTimer(timer); timer = null; }
       if (open) say('');
       draw();

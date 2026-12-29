@@ -632,6 +632,26 @@ const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, 
 
 // S18, the Activity list while Blue is elsewhere: Mako opens on the control room, a pane asks and is
 // answered there, and only then the brain tab is shown. Each change must be listed with its own time.
+async function scenarioAway() {
+  await open('away', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'control' });
+  const out = {};
+  const [id] = await openPanes(1);
+  out.sent = [];
+  for (const state of ['working', 'attention', 'working']) {
+    await sleep(700);
+    out.sent.push(Date.now());
+    send('pane-status-view', { paneId: id, state });
+  }
+  await sleep(700);
+  out.tabHidden = await run(`document.getElementById('makoPanel-brain').hidden || !brainTabShowing()`);
+  out.shownAt = Date.now();
+  await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => document.querySelectorAll('#makoActivity .mk-activity-item').length >= 1)`);
+  await sleep(200);
+  out.entries = await run(`(brainStage.state().activity || []).map((a) => ({ word: a.word, at: a.at }))`);
+  out.lines = await run(`Array.from(document.querySelectorAll('#makoActivity .mk-activity-item')).map((n) => n.textContent)`);
+  await park();
+  return out;
+}
 // S80: the Composer pane's raw terminal (composer-terminal.js), in the real app with real clicks.
 const composerRaw = { state: 'off', out: null };
 composerRaw.out = require('./composer/composer-output').createComposerOutput({ status: () => ({ state: composerRaw.state }) });
@@ -645,7 +665,7 @@ async function scenarioRawTerminal() {
   for (let i = 1; i <= 40; i++) composerRaw.out.add('pty1', `old line ${i}\r\n`);
   composerRaw.out.add('pty1', 'the last words');
   // The pane that starts after a crash clears its screen first, as Claude Code's does on Windows.
-  composerRaw.out.add('pty2', `\x1b[2J\x1b[H\x1b[cnew pane ${'x'.repeat(110)}E\r\n`);
+  composerRaw.out.add('pty2', `\x1b[2J\x1b[3J\x1b[H\x1b[cnew pane ${'x'.repeat(110)}E\r\n`);
   await run(`window.__t.waitFor(() => !document.querySelector('.mk-raw').hidden, 8000)`); // its own 5-second look
   out.hiddenWhileOn = await run(hidden);
   await realClick('.mk-raw-toggle');
@@ -667,26 +687,6 @@ async function scenarioRawTerminal() {
   await realClick('.mk-raw-toggle');
   out.closed = await run(`getComputedStyle(document.querySelector('.mk-raw-box')).display`);
   composerRaw.state = 'off';
-  return out;
-}
-async function scenarioAway() {
-  await open('away', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'control' });
-  const out = {};
-  const [id] = await openPanes(1);
-  out.sent = [];
-  for (const state of ['working', 'attention', 'working']) {
-    await sleep(700);
-    out.sent.push(Date.now());
-    send('pane-status-view', { paneId: id, state });
-  }
-  await sleep(700);
-  out.tabHidden = await run(`document.getElementById('makoPanel-brain').hidden || !brainTabShowing()`);
-  out.shownAt = Date.now();
-  await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => document.querySelectorAll('#makoActivity .mk-activity-item').length >= 1)`);
-  await sleep(200);
-  out.entries = await run(`(brainStage.state().activity || []).map((a) => ({ word: a.word, at: a.at }))`);
-  out.lines = await run(`Array.from(document.querySelectorAll('#makoActivity .mk-activity-item')).map((n) => n.textContent)`);
-  await park();
   return out;
 }
 async function scenarioKnows() {

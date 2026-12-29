@@ -34,7 +34,7 @@ function setup(over) {
     read: async (since) => { s.reads.push(since); if (s.readFails) return s.readFails(); return s.out.read(since); },
     makeTerminal: (size) => {
       if (over && over.noTerminal) throw new TypeError('C:\\secret');
-      const t = { size, lines: 32, get buffer() { return { normal: { length: t.lines } }; }, disposed: false, dispose() { t.disposed = true; }, screen: '', opened: null, selection: '', open(b) { assert.equal(s.box.hidden, false); t.opened = b; if (over && over.openThrows) { b.appendChild(el('div')); throw new RangeError('C:\\secret'); } }, write(x) { t.screen += x; }, reset() { t.screen = ''; },
+      const t = { size, lines: 32, get buffer() { return { normal: { length: t.lines } }; }, parser: { registerCsiHandler: (id, f) => { t.csi = { id, f }; } }, disposed: false, dispose() { t.disposed = true; }, screen: '', opened: null, selection: '', open(b) { assert.equal(s.box.hidden, false); t.opened = b; if (over && over.openThrows) { b.appendChild(el('div')); throw new RangeError('C:\\secret'); } }, write(x) { t.screen += x; }, reset() { t.screen = ''; },
         getSelection: () => t.selection, attachCustomKeyEventHandler(f) { t.key = f; } };
       s.terms.push(t);
       return t;
@@ -228,6 +228,12 @@ function setup(over) {
     await settle();
     assert.ok(!/Not copied/.test(s.note.textContent));
     s.copyOk = false;
+    key('KeyC', true);
+    await settle();
+    await s.click();
+    await s.click();
+    assert.match(s.note.textContent, /read only/); // closed and opened again: the note is the terminal's own
+    assert.deepEqual([t.csi.id, t.csi.f([3]), t.csi.f([2]), t.csi.f([])], [{ final: 'J' }, true, false, false]);
     key('KeyC', true);
     await settle();
     assert.match(s.note.textContent, /Not copied/);
