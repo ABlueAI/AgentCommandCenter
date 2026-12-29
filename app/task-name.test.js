@@ -155,6 +155,8 @@ async function testRendererLaunch() {
     videoSubmission: null, resetCreateAgentTiming: async () => {},
     // S19: createAgent's Pause all gate; off here, as when nothing is paused.
     pauseAll: null,
+    // Worker F item 2: the New agent window's refusal line, cleared at each Create & Launch.
+    showModalRefusal: () => {}, PAUSED_START_REFUSAL: '',
     cc: {
       tlogReset() {}, newAgent(req) { calls.push(req); return { ok: false }; },
       verifyFence(req) { fences.push(req); return { ok: false, error: 'fixture' }; },
