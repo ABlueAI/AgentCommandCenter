@@ -129,9 +129,9 @@ async function drive(win) {
   }
 
   // ---- 4. a lot of output at once, then Blue comes back ----
-  const works = Math.max(...[...sent.values()].map((p) => p.step));
   fs.writeFileSync(`${log}.burst`, '');
-  if (!await until(() => [...sent.values()].some((p) => p.step > works + 5 && !/made-up build line/.test(p.tail)))) throw new Error('the burst did not end');
+  // Main has sent the whole burst once a step follows it: the stand-in prints none while it lasts.
+  if (!await until(() => [...sent.values()].some((p) => /made-up build line \d+ x+[^]*step \d+ of the made-up work/.test(p.tail)))) throw new Error('the burst did not end');
   note(`after a burst of output, still minimized: ${await behind()} steps behind`);
   const back = Date.now();
   if (windows) win.restore(); else win.show();
