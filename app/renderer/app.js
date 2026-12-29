@@ -2294,6 +2294,31 @@ function brainConvoRefresh() {
     })
     .finally(() => { brainConvoBusy = false; });
 }
+// S97: "Workers' own words" (held-words-card.js), under the conversation: which held words there are
+// comes from `cc.composerHeldRead`; Blue's click on Read fetches one with `cc.composerOpenHeld`.
+let brainHeldCard = null;
+let brainHeldBusy = false;
+let brainHeldLogged = '';
+function brainHeldLogOnce(what) {
+  if (brainHeldLogged === what) return;
+  brainHeldLogged = what;
+  appendLog(`[brain] REFUSED: the list of workers' held words could not be shown (${what})\n`);
+}
+function brainHeldRefresh() {
+  const log = brainStage && brainStage.convoLogHost;
+  if (!log || !log.parentNode || brainHeldBusy) return;
+  const mod = window.ccHeldWordsCard;
+  const conv = window.ccBrainConversation;
+  if (!mod || !conv || typeof cc.composerHeldRead !== 'function' || typeof cc.composerOpenHeld !== 'function') { brainHeldLogOnce('module-missing'); return; }
+  if (!brainHeldCard) brainHeldCard = mod.createHeldWordsCard(document, { open: (a) => cc.composerOpenHeld(a), isBlueClick: conv.isBlueClick, log: appendLog });
+  if (!brainHeldCard.el.isConnected) log.parentNode.insertBefore(brainHeldCard.el, log.nextSibling);
+  brainHeldBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerHeldRead())
+    .then((res) => { if (brainHeldCard.update(res)) brainHeldLogged = ''; else brainHeldLogOnce('bad-answer'); })
+    .catch((e) => { brainHeldLogOnce(brainConvoErrorKind(e)); brainHeldCard.fail(); })
+    .finally(() => { brainHeldBusy = false; });
+}
 // S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by
 // knows-panel.js as text only over the right side of the brain tab. Opening a line, searching,
 // choosing the vault folder and a topic phrase all act on Blue's own click or submit (the panel
@@ -2682,6 +2707,8 @@ function startBrainStage() {
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  setInterval(() => { if (brainStageOnScreen()) brainHeldRefresh(); }, 5000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainHeldRefresh(); });
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();

@@ -228,6 +228,7 @@ const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
+const { createHeldCards } = require('./composer/held-cards');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
 const { createSecretMasker } = require('./composer/llm-guard/secrets');
 const { createLlmGuard } = require('./composer/llm-guard/guard');
@@ -3571,6 +3572,8 @@ function laneReceiptStore() {
   }
   return laneReceiptStoreInstance;
 }
+// S97: which held words Blue can open on the brain tab's card (composer/held-cards.js): references only.
+const composerHeldCards = createHeldCards();
 const composerApp = createComposerApp({
   net: nodeNet,
   platform: process.platform,
@@ -3593,7 +3596,10 @@ const composerApp = createComposerApp({
   // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.
   notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
-  onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
+  onEvent: (event) => {
+    tlog(`[composer] event: ${composerEventKind(event)}`);
+    try { composerHeldCards.note(event); } catch (e) { tlog(`[composer] held words could not be listed on the card (${(e && e.name) || 'Error'})`, 'error'); }
+  },
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
   // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
   // runs; unref'd, so it never keeps Mako open.
@@ -3607,6 +3613,11 @@ const composerApp = createComposerApp({
 // label, not a channel). Neither takes an argument from the renderer.
 handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
 handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
+// S97: Blue opens a worker's held words on the card, its own fixed IPC call (sender checked first).
+// composerApp.openHeld checks both fields; the words go to this window only, never to the Composer.
+handleTrustedIpc('composer-open-held', (input) => composerApp.openHeld(input));
+// S97: the list the card draws, newest first: references and lanes, no words; no argument from the window.
+handleTrustedIpc('composer-held-read', () => composerHeldCards.read());
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
