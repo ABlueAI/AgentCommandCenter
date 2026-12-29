@@ -67,7 +67,7 @@ function rig(opts) {
   const core = createDispatchCore({ unguardedAdaptersForTests: true,
     log,
     adapters: { claude: adapter },
-    repos: () => ['AgentCommandCenter'],
+    repos: () => o.repos || ['AgentCommandCenter'],
     sendPath,
     sleep: async (ms) => { clock += ms; if (o.onSleep) o.onSleep(live); },
     now: () => new Date(clock),
@@ -105,6 +105,11 @@ async function main() {
     assert(launches.length === 0, 'proposing starts nothing');
     assert(refused(await core.handle('composer-1', 'start_pane', { plan_id: r.ok.plan_id, lane_id: 'l1' }), 'lane_conflict'), 'a plan whose lane check failed starts nothing');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE()], { repo: 'SomeoneElse' })), 'unknown_repo'), 'a repo not on the rail is refused');
+    assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE()], { repo: 'My Project' })), 'unknown_repo'), 'one with a space in its name is refused only for not being on the rail (issue #974)');
+    const spaced = rig({ repos: ['My Project'] });
+    const spacedId = await plan(spaced.core, 'composer-1', [LANE()], { repo: 'My Project' });
+    const spacedStart = await spaced.core.handle('composer-1', 'start_pane', { plan_id: spacedId, lane_id: 'l1' });
+    assert(spacedStart.ok && spaced.launches[0].repo === 'My Project' && spaced.records().some((x) => x.kind === 'intent' && x.repo === 'My Project'), 'and one that is on the rail is planned, started and recorded under its name');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ model: 'haiku-5.5' })])), 'model_not_allowed'), 'a plan with Haiku is refused');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ model: 'fable-5.2' })])), 'model_not_allowed'), 'a plan with Fable is refused');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ tier: 2, files: ['.claude/settings.json'] })])), 'launcher_guard_denied'), 'a Tier 2 lane writing .claude/ is refused at the plan');
