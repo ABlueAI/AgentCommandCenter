@@ -99,6 +99,15 @@ eq(S.oldCommandOnNewCard, false, 'and not the answered request above it on the s
 eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its state');
 eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
+{
+  // Issue #1153: a command Blue allowed late, on real Claude Code screens.
+  const L = S.lateAllow || {};
+  eq(L.asked, { status: 'attention', state: 'needs', word: 'Needs you', card: 'permission' }, 'a real permission request needs Blue');
+  eq(L.running, { status: 'attention', state: 'working', word: 'Working', card: 'working' }, 'once allowed and running, the node and its card say Working, though the status never moved');
+  eq(L.writes, [{ mine: true, data: '\u001b' }], 'Interrupt sends that pane one Esc, though its spinner printed while the button was held down');
+  eq(L.stopped, { status: 'attention', state: 'needs', word: 'Needs you', card: 'question' }, 'stopped by Esc, it waits on Blue again');
+  eq(L.askedAgain, { status: 'attention', state: 'needs', word: 'Needs you', card: 'permission' }, 'and a new request is a red card again');
+}
 assert(S.rightNow === true, 'Back to Right now shows the counts');
 // S18: the finished card's Open PR, by real clicks in the running app.
 eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');

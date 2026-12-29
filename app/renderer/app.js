@@ -2041,10 +2041,15 @@ function brainScreenLines(t) {
 function brainNoteStatus(view) {
   if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
   // A stale unknown keeps the working history; another unknown reason drops it (nextStatus).
+  const prev = brainStatus.get(view.paneId);
   const next = window.ccBrainStage.nextStatus(brainStatus.get(view.paneId), view);
   if (next) {
     const state = next.state;
-    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom });
+    // An attention straight after a turn ended (audit fix (b)) also keeps the turn's end, which
+    // buildTask uses as the time only when it reads the attention as Claude's idle reminder.
+    const afterEndSince = next.afterEnd === true && prev && typeof prev.since === 'number' ? prev.since : null;
+    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom,
+      afterEnd: next.afterEnd === true, afterEndFrom: next.afterEndFrom || '', afterEndSince });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
@@ -2095,25 +2100,46 @@ function brainInput(id, opts) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    afterEnd: !!(s && s.afterEnd), afterEndFrom: s && s.afterEndFrom ? s.afterEndFrom : '', afterEndSince: s ? s.afterEndSince : null,
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
-    lines: screen.lines, linesTruncated: screen.truncated,
+    lines: screen.lines, linesTruncated: screen.truncated, inputAt: screen.inputAt,
+    running: screen.running === true, // #1153: at work again after an answer, though its status still waits
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
 // so a pane that waits on Blue refreshes the stage once its output is on screen, at most every 100 ms.
+// #1153: a pane drawn as running (Blue answered it) prints its spinner several times a second. A
+// redraw replaces the card, and with it a button Blue is pressing, so while such a pane still runs
+// its output redraws nothing; the 5-second timer moves its clock, as for any working pane.
 let brainOutputTimer = null;
+const brainOutputIds = new Set();
+const brainDrawnRunning = new Set(); // panes the last redraw read as running
 function brainOutputParsed(id) {
-  if (!brainStage || brainOutputTimer !== null) return;
+  if (!brainStage) return;
   const s = brainStatus.get(id);
   if (!s || s.state !== 'attention') return;
-  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefreshSoon(); }, 100);
+  brainOutputIds.add(id);
+  if (brainOutputTimer !== null) return;
+  brainOutputTimer = setTimeout(() => {
+    brainOutputTimer = null;
+    const ids = [...brainOutputIds];
+    brainOutputIds.clear();
+    const same = (x) => brainDrawnRunning.has(x) && terms.has(x) && brainScreenLines(terms.get(x)).running === true;
+    if (!brainStageOnScreen() || !ids.every(same)) brainRefreshSoon(); // hidden: only marked out of date
+  }, 100);
 }
 function brainInputs() {
   const out = [];
-  for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
+  brainDrawnRunning.clear();
+  for (const id of terms.keys()) {
+    const p = brainInput(id);
+    if (!p) continue;
+    out.push(p);
+    if (p.running) brainDrawnRunning.add(id);
+  }
   return out;
 }
 // A redraw reads up to 400 screen rows per pane, so it runs only while the brain tab is on screen.
