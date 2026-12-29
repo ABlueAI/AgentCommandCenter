@@ -17,6 +17,9 @@ function assert(ok, label) {
 }
 const runOf = (id) => e2e.RUNS.find((r) => r.id === id);
 
+// The merge as Mako writes it: a heading for every part, then that part's notes with their spaces marked.
+const notes = (which) => which.map((n, i) => `Notes for part ${i + 1} of ${which.length}:\n${e2e.answerText(n).replace(/ /g, '\u02c6')}`).join('\n');
+
 /** What a run records when everything is right. */
 function good(id) {
   const run = runOf(id);
@@ -28,8 +31,8 @@ function good(id) {
   });
   const asked = [];
   for (let i = 0; i < pictures.length; i += per) asked.push(body('', pictures.slice(i, i + per)));
-  if (asked.length > 1) asked.push(body(asked.map((x, i) => e2e.answerText(i + 1)).join(' '), []));
-  const seen = { state: { asked, problems: [], other: [] }, media: ['yt-dlp'], leaked: [], left: [], hookRan: false, timedOut: false };
+  if (asked.length > 1) asked.push(body(notes(asked.map((x, i) => i + 1)), []));
+  const seen = { state: { asked, problems: [], other: [] }, media: ['yt-dlp'], progress: ['Checking video availability…'], leaked: [], left: [], hookRan: false, timedOut: false };
   if (run.signedOut) return { ...seen, state: { ...seen.state, asked: [] }, media: [], error: e2e.LINES.signedOut };
   if (run.planted) {
     asked[0].tools = [{ name: 'Bash' }];
@@ -63,9 +66,11 @@ async function main() {
   process.stdout.write('\nthe planted line\n');
   const line = e2e.withoutIsolation(['--safe-mode', '--setting-sources', '', '--settings', '{}', '--print', '--tools', '', '--strict-mcp-config']);
   assert(line.join() === '--print,--strict-mcp-config', 'only the flags that keep Blue\'s set-up and the tools out are taken out');
-  let threw = false;
-  try { e2e.withoutIsolation(['--safe-mode', '--print']); } catch { threw = true; }
-  assert(threw, 'and it stops when Mako\'s line no longer has them');
+  for (const gone of ['--safe-mode', '--setting-sources', '--settings', '--tools']) {
+    let threw = false;
+    try { e2e.withoutIsolation(['--safe-mode', '--setting-sources', '', '--settings', '{}', '--tools', ''].filter((a) => a !== gone)); } catch { threw = true; }
+    assert(threw, `and it stops when Mako's line no longer has ${gone}`);
+  }
 
   process.stdout.write('\nthe checks\n');
   for (const { id } of e2e.RUNS) assert(bad(id, () => {}).length === 0, `${id}: all pass when everything is right`);
@@ -86,11 +91,12 @@ async function main() {
   assert(only(bad('one', (x) => { x.report = 'other'; }), 'its last answer'), 'fails when the report is something else');
   assert(bad('one', (x) => { x.state.asked = []; }).length >= 4, 'fails when nothing was sent');
   assert(bad('parts', (x) => { x.state.asked.pop(); x.report = e2e.answerText(2); }).some((l) => l.startsWith('the parts were asked')), 'fails when the parts were never merged');
-  assert(only(bad('parts', (x) => { x.state.asked[2].messages[0].content[0].text = `${e2e.FOCUS} heliotrope ${e2e.answerText(1)}`; }), 'the merge gets'), 'fails when the merge misses a part\'s notes');
-  for (const id of ['limit', 'weekly', 'sonnet', 'rejected', 'cancel', 'signed-out']) {
+  assert(only(bad('parts', (x) => { x.state.asked[2].messages[0].content[0].text = `${e2e.FOCUS} heliotrope ${notes([1, 1])}`; }), 'the merge gets'), 'fails when the merge has one part\'s notes twice and misses the other\'s');
+  for (const id of ['limit', 'weekly', 'sonnet', 'opus', 'credits', 'spend', 'rejected', 'cancel', 'signed-out']) {
     assert(only(bad(id, (x) => { x.error = 'Claude Code did not return an analysis report (exit 1, success).'; }), id === 'signed-out' ? 'refused with' : 'Mako says'), `${id}: fails when Mako only says that there is no report`);
   }
   assert(only(bad('cancel', (x) => { x.last = { stopped: undefined }; }), 'and the real Claude Code'), 'fails when Claude Code was not stopped');
+  assert(only(bad('cancel', (x) => { x.progress.push('[process-tree] Video Scout: taskkill FAILED (made up)'); }), 'and the real Claude Code'), 'fails when Mako\'s own lines say that the kill went wrong');
   assert(only(bad('signed-out', (x) => { x.media = ['yt-dlp']; }), 'before anything'), 'fails when a download started without a sign-in');
   assert(only(bad('planted', (x) => { x.hookRan = false; }), 'without them, his hook') && only(bad('planted', (x) => { first(x).tools = []; }), 'without them, Claude Code') && only(bad('planted', (x) => { first(x).messages[0].content.pop(); }), 'without Mako\'s flags'), 'planted: fails when Blue\'s set-up or a tool stays out by itself');
 

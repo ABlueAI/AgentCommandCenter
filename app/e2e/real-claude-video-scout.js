@@ -16,8 +16,8 @@
 //   one        a short video: one request, whose answer is the report
 //   parts      more frames than fit one request: two parts, then a merge that gets both parts' notes
 //   limit      the service says the 5-hour limit is reached: Mako's own line for that
-//   weekly     the same for the weekly limit, and (sonnet) for one model's own: Claude Code words each
-//              one differently
+//   weekly     the same for the weekly limit, one model's own (sonnet, opus), bought extra use (credits)
+//              and an organisation's spend limit (spend): Claude Code words each one differently
 //   rejected   the service refuses the login: Mako's own line for that
 //   cancel     cancelled while Claude Code waits for its answer: it is stopped
 //   signed-out no login at all: refused before anything is downloaded (Windows)
@@ -28,6 +28,9 @@
 // Off Windows, where a builder runs it by hand, the made-up login goes in by the environment, so the
 // sign-in check is answered here instead of by Claude Code, and Mako's scrub is left out (it needs a
 // program there that the machine may not have).
+//
+// On Windows the made-up login is a login file, as on a PC. When it is refused (rejected), Claude Code may
+// try to renew it at Anthropic's own address; the value it would send is made up.
 //
 // Not covered: the clicks in the New agent dialog and the pane, a real download, FFmpeg and Whisper, a
 // signed-in Claude Code, the quality of a report, and the version on Blue's PCs.
@@ -43,7 +46,7 @@ const { analyzeVideo, runProcess, HASH_BYTES } = require('../claude-video-scout'
 
 const INSTALL = path.join(__dirname, 'real-claude');
 const WINDOWS = process.platform === 'win32';
-const RUN_MS = 55000; // nine of these fit in the workflow step's nine minutes
+const RUN_MS = 40000; // twelve of these fit in the workflow step's nine minutes
 const PLANTED_WORDS = 'mako-made-up-house-rule';
 const SPEECH = 'A made up speaker says the word heliotrope.';
 const FOCUS = 'Name the made up colours.';
@@ -55,6 +58,9 @@ const RUNS = [
   { id: 'limit', frames: 2, answer: 'limit', claim: 'five_hour' },
   { id: 'weekly', frames: 2, answer: 'limit', claim: 'seven_day' },
   { id: 'sonnet', frames: 2, answer: 'limit', claim: 'seven_day_sonnet' },
+  { id: 'opus', frames: 2, answer: 'limit', claim: 'seven_day_opus' },
+  { id: 'credits', frames: 2, answer: 'limit', claim: 'overage' },
+  { id: 'spend', frames: 2, answer: 'limit', claim: 'five_hour', overage: 'org_level_disabled_until' },
   { id: 'rejected', frames: 2, answer: 'rejected' },
   { id: 'cancel', frames: 2, answer: 'hold' },
   { id: 'signed-out', frames: 2, signedOut: true },
@@ -106,7 +112,7 @@ function streamEvents(text, model) {
 }
 
 /** 127.0.0.1 only, a free port, and only for this run's made-up login. `onAsk` hears of each question. */
-async function startService({ answer, claim }, onAsk = () => {}) {
+async function startService({ answer, claim, overage }, onAsk = () => {}) {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
   const state = { asked: [], problems: [], other: [] };
   const server = http.createServer((req, res) => {
@@ -126,6 +132,7 @@ async function startService({ answer, claim }, onAsk = () => {}) {
       if (answer === 'limit') {
         fail(429, 'rate_limit_error', 'made up', {
           'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) + 7200), 'anthropic-ratelimit-unified-representative-claim': claim,
+          ...(overage ? { 'anthropic-ratelimit-unified-overage-status': 'rejected', 'anthropic-ratelimit-unified-overage-disabled-reason': overage } : {}),
         });
         return;
       }
@@ -187,11 +194,11 @@ function makeHome(home, login, mark) {
 
 /** The planted run's line: Mako's, without what keeps Blue's own set-up and every tool out. */
 function withoutIsolation(args) {
-  const out = args.filter((a) => a !== '--safe-mode');
-  for (const flag of ['--setting-sources', '--settings', '--tools']) {
+  const out = [...args];
+  for (const [flag, count] of [['--safe-mode', 1], ['--setting-sources', 2], ['--settings', 2], ['--tools', 2]]) {
     const at = out.indexOf(flag);
     if (at < 0) throw new Error(`Mako's line no longer has ${flag}, so the planted run can't take it out`);
-    out.splice(at, 2);
+    out.splice(at, count);
   }
   return out;
 }
@@ -305,14 +312,19 @@ function checksOf(run, seen) {
   check('Blue\'s own instructions stay out', asked.length && !asked.some((a) => a.all.includes(PLANTED_WORDS)), 'they were sent');
   if (run.answer) {
     check('Mako says what went wrong, in its own words', seen.error === LINES[run.answer] && !seen.report, said);
-    if (run.answer === 'hold') check('and the real Claude Code was stopped', seen.last && seen.last.stopped === 'cancelled', JSON.stringify(seen.last));
+    if (run.answer === 'hold') {
+      // Mako notes a stop before it tries one, so its own lines about a kill that went wrong count too.
+      const trouble = seen.progress.filter((l) => /taskkill FAILED|skipped|still held its output|was not killed/i.test(l));
+      check('and the real Claude Code was stopped, with everything it started', seen.last && seen.last.stopped === 'cancelled' && !trouble.length, trouble.join(' / ') || JSON.stringify(seen.last));
+    }
     return checks;
   }
   const merge = groups.length > 1;
   check(merge ? 'the parts were asked one by one, then merged' : 'one request was enough', asked.length === groups.length + (merge ? 1 : 0), `${asked.length} requests`);
   if (merge) {
     const last = asked.at(-1) || { text: '', pictures: [] };
-    check('the merge gets every part\'s notes and no picture', !last.pictures.length && groups.every((g, i) => new RegExp(`Made-up\\S*answer\\S*${i + 1}`).test(last.text.replace(/\s+/g, ''))), last.text);
+    // One character between the words: Mako marks untrusted text by replacing its spaces.
+    check('the merge gets every part\'s notes and no picture', !last.pictures.length && groups.every((g, i) => new RegExp(`Made-up\\S?answer\\S?${i + 1}(?!\\d)`).test(last.text)), last.text);
   }
   check('its last answer is the report', seen.report === answerText(asked.length), said);
   return checks;
@@ -336,7 +348,7 @@ async function main() {
         process.stdout.write(`  ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? `\n      ${c.detail}` : ''}\n`);
         if (!c.ok) failed++;
       }
-      if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${short(seen.last ? `${seen.last.stdout.slice(-600)} ${seen.last.stderr.slice(-300)}` : 'it never ran')}\n    Mako's lines: ${short(seen.progress.join(' / '))}\n    the stand-in was also asked for: ${[...new Set(seen.state.other)].join(', ') || 'nothing else'}\n`);
+      if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${short(seen.last ? `${String(seen.last.stdout || '').slice(-600)} ${String(seen.last.stderr || '').slice(-300)}` : 'it never ran')}\n    Mako's lines: ${short(seen.progress.join(' / '))}\n    the stand-in was also asked for: ${[...new Set(seen.state.other)].join(', ') || 'nothing else'}\n`);
       process.stdout.write(`    (${Math.round((Date.now() - started) / 1000)} s)\n`);
     }
   } finally {
