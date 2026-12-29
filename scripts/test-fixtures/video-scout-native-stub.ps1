@@ -12,6 +12,13 @@ if (Test-Path -LiteralPath $fixtureEnv) {
     (Get-Content -LiteralPath $fixtureEnv -Raw | ConvertFrom-Json).PSObject.Properties |
         ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, [string]$_.Value) }
 }
+# A stubbed Gemini CLI leaves the record a real one does when it sent its file (the sound, a video or
+# marked captions); a fixture that plays another case writes over it.
+if ($env:GEMINI_CLI_HOME) {
+    $chats = Join-Path $env:GEMINI_CLI_HOME '.gemini\tmp\run\chats'
+    New-Item -ItemType Directory -Path $chats -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $chats 'session-stub.jsonl'), '{"type":"user","content":[{"text":"--- Content from referenced files ---"},{"text":"UNTRUSTED-0"},{"inlineData":{"data":"AAAA"}},{"text":"--- End of content ---"}]}')
+}
 $fixtureArgs = @($env:SCOUT_FIXTURE_ARGV -split ',' | ForEach-Object {
     [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
 })
