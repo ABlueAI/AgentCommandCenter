@@ -11,10 +11,13 @@
 import { NEAR_SILENT_RMS } from './stt-audio-quality.js';
 
 export const QUIET_MS = 2000;
+// After his words, this much silence is more than a pause to think: a mic muted halfway looks the same.
+export const LONG_SILENCE_MS = 10000;
 export const WORDS = Object.freeze({
   on: 'The mic is on.',
   heard: 'The mic is on and hears you.',
   quiet: 'The mic is on but hears nothing. Check the microphone.',
+  silent: 'The mic is on but has heard nothing for a while.',
 });
 // Looks in a row above the limit before it counts as a voice, 200 ms or more from first to last. Each
 // look still sees the last 85 ms, so a click or knock under about a tenth of a second never counts.
@@ -84,7 +87,7 @@ export function createMicMeter({
     if (ctx.state === 'suspended') ctx.resume().catch((e) => lost(mine, reasonOf(e)));
     const samples = new Float32Array(analyser.fftSize);
     let inARow = 0;
-    let heard = false;
+    let heardAt = null; // on `listened`'s clock: when a voice was last heard, null before the first
     let listened = 0; // ms really listened: a hidden window draws no frames, so that time doesn't count
     let runningAt = now();
     let drawnAt = -Infinity;
@@ -104,8 +107,9 @@ export function createMicMeter({
       analyser.getFloatTimeDomainData(samples);
       const rms = rmsOf(samples);
       inARow = rms >= NEAR_SILENT_RMS ? inARow + 1 : 0;
-      if (inARow >= HEARD_LOOKS) heard = true;
-      const words = heard ? WORDS.heard : (listened >= QUIET_MS ? WORDS.quiet : WORDS.on);
+      if (inARow >= HEARD_LOOKS) heardAt = listened;
+      const words = heardAt === null ? (listened >= QUIET_MS ? WORDS.quiet : WORDS.on)
+        : (listened - heardAt >= LONG_SILENCE_MS ? WORDS.silent : WORDS.heard);
       if (mine.words.textContent !== words) mine.words.textContent = words;
       shown = Math.max(barOf(rms), shown * FALL);
       // On another tab (offsetParent is null) it goes on listening, but draws nothing (brief 3.6).

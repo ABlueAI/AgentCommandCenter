@@ -73,6 +73,14 @@ async function rules() {
   assert(a.bar() > 0 && a.bar() < 0.8, 'the bar sinks, it does not drop');
   a.run(5000);
   assert(a.words() === M.WORDS.heard && a.bar() < 0.01, 'a long pause after words is no warning, and the bar is empty');
+  a.t += 20000; a.run(100);
+  assert(a.words() === M.WORDS.heard, 'time with the window hidden does not count toward the long silence either');
+  a.run(6000);
+  assert(a.words() === M.WORDS.silent, '10 seconds of silence after words: it no longer says it hears him (a mic muted halfway)');
+  a.level = 0.5; a.run(145); a.level = 0; a.run(200);
+  assert(a.words() === M.WORDS.silent, 'a knock does not bring "hears you" back');
+  a.level = 0.05; a.run(400);
+  assert(a.words() === M.WORDS.heard, 'his next words do');
   a.meter.stop(); await 0; await 0;
   assert(a.line.textContent === OWN && a.next === null && a.closed === 1, 'stop: the line has its own words back, nothing keeps running');
   a.meter.stop(); await 0; await 0;
