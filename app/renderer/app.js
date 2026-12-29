@@ -2346,7 +2346,27 @@ function knowsShow(node) {
   if (!brainStage || !brainStage.knowsHost) return;
   // Keep the search results and the typed phrase while the panel stays open: redraw only on open
   // or after an action, not on the 5-second refresh.
-  brainStage.knowsHost.replaceChildren(node);
+  const host = brainStage.knowsHost;
+  const hadKeyboard = host.contains(document.activeElement);
+  // A half-typed topic phrase is Blue's words: it is there again when the panel is next drawn.
+  const typed = host.querySelector('.mk-topic-input');
+  const words = typed ? typed.value : '';
+  host.replaceChildren(node);
+  const topic = host.querySelector('.mk-topic-input');
+  if (topic && words) topic.value = words;
+  if (hadKeyboard && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
+}
+// Esc closes the panel, from anywhere in it (design brief 3.6 asks this of dialogs; this panel is no
+// dialog, so the keyboard isn't trapped in it). In the search box with words in it, Esc clears them
+// first, as in every search box. It is read on the way down (window, capture), before a pane left maximized in the hidden control room
+// takes the key.
+function knowsKeydown(e) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+  if (!knowsOpen || !brainStage || !brainStage.knowsHost.contains(e.target)) return;
+  e.stopPropagation();
+  if (e.target.type === 'search' && e.target.value) return;
+  e.preventDefault();
+  knowsToggle(false);
 }
 function knowsRefresh() {
   if (!knowsOpen || knowsBusy || !brainStage || !brainStage.knowsHost) return;
@@ -2366,8 +2386,16 @@ function knowsRefresh() {
 }
 function knowsToggle(force) {
   if (!brainStage || !brainStage.knowsHost) return;
+  const host = brainStage.knowsHost;
+  const wasOpen = knowsOpen;
+  const hadKeyboard = host.contains(document.activeElement);
   knowsOpen = typeof force === 'boolean' ? force : !knowsOpen;
-  brainStage.knowsHost.hidden = !knowsOpen;
+  host.hidden = !knowsOpen;
+  // The keyboard goes into the panel as it opens, so the next Tab is its Close button and not the
+  // stage behind it, and to the Mako button as the panel closes (a click on the shark opens it too).
+  if (knowsOpen && !wasOpen) { host.tabIndex = -1; window.addEventListener('keydown', knowsKeydown, true); host.focus({ preventScroll: true }); }
+  const makoButton = document.getElementById('makoShark');
+  if (!knowsOpen && hadKeyboard && makoButton) makoButton.focus({ preventScroll: true });
   if (knowsOpen) knowsRefresh();
 }
 // S82: the control room's Topics list and dispatch log (V5), in its Logs view. The dispatch log is
