@@ -9,8 +9,12 @@
 //   compute(input)      the rules alone, on what was read
 //
 // Both answer one of:
-//   { ok: true, read_at, main_sha, ready: [number], not_ready: [{ number, why: [text] }], order, lines, text }
+//   { ok: true, read_at, main_sha, ready: [number], last_look_no: [number], not_ready: [{ number, why: [text] }],
+//     order, lines, text }
 //   { ok: false, code, text: 'merge list unavailable (<code>)', detail }
+//
+// `last_look_no` names the ready PRs that a worker's last look says NO to. AGENTS.md has no rule on last looks, so
+// they stay ready; their line says it.
 //
 // The second form is given whenever anything needed could not be read, whichever PR it is about, and it
 // carries no list: an empty or an older list is never shown in its place. `code` is one of
@@ -44,6 +48,8 @@ const SECOND = /^[#*_>\s]*Independent review \(Opus\), second review \d+ of 2 \(
 // A comment of its own only. In a review's comment one verdict line can't say which head the check read, so a
 // check named in that heading doesn't count.
 const SECURITY = /^[#*_>\s]*Final security check/i;
+const LOOK = /^[#*_>\s]*Last look\b/i;
+const LOOK_NO = /^[#*_>\s]*Last look \([^)\n]*\) on ([0-9a-f]{40}):[\s*_]*NO\b/i;
 const ASK = /^[#*_>\s]*@ABlueAI needs Blue:/i;
 const QUOTA = /^\s*You have reached your Codex usage limits for code reviews/i;
 const NO_ISSUES = /\b(?:didn['\u2019]t|did not) find any major issues\b|\bfound no major issues\b/i;
@@ -98,6 +104,8 @@ function failure(e) {
  *   prs                   every open, non-draft PR from this repository
  *   codex_last_word_at    when Codex last posted a review, findings, a pass or a thumbs-up on any PR in
  *                         this repository, its usage-limit notices left out; null when it never has
+ *   blue_elsewhere        what Blue wrote on any other PR or issue of this repository, closed ones included, since
+ *                         the oldest change among these PRs arrived: [{ on, at, edited_at, body }], on its number
  *   merges                { main_sha, with_main: [{ number, head_sha, clean }],
  *                           pairs: [{ a, b, a_sha, b_sha, clean }] }: AGENTS.md "Merge order"'s test-merges,
  *                         with a pair for every two PRs that are clean with main and not `waits-for-merge`
@@ -110,6 +118,7 @@ function compute(input) {
     const prs = list(i.prs, 'the PRs').map(checked).sort((a, b) => a.number - b.number);
     need(new Set(prs.map((p) => p.number)).size === prs.length, 'a PR is listed twice');
     need(i.codex_last_word_at !== undefined, 'when Codex last spoke');
+    for (const c of list(i.blue_elsewhere, 'what Blue wrote on other PRs')) { need(c && isNum(c.on) && typeof c.body === 'string' && (c.edited_at === null || isStr(c.edited_at)), 'a comment of Blue\'s on another PR'); touched(c); }
     const m = readMerges(i.merges, i.main_sha, prs);
     const codexSpoke = max([i.codex_last_word_at === null ? -Infinity : time(i.codex_last_word_at, 'when Codex last spoke'),
       ...prs.map(codexLastWord)]);
@@ -118,7 +127,7 @@ function compute(input) {
     const passing = [];
     const notReady = [];
     for (const p of prs) {
-      const why = reasons(p, { now, codexSpoke, open });
+      const why = reasons(p, { now, codexSpoke, open, elsewhere: i.blue_elsewhere });
       if (!m.withMain.get(p.number)) why.push('it conflicts with main, which must be merged in first');
       if (why.length) notReady.push({ number: p.number, why });
       else passing.push(p);
@@ -132,10 +141,11 @@ function compute(input) {
     for (const [number, before] of order.waits) notReady.push({ number, why: [`it waits for ${before.map((x) => `#${x}`).join(' and ')}, which it conflicts with`] });
     notReady.sort((a, b) => a.number - b.number);
     const needsMain = prs.filter((p) => !m.withMain.get(p.number)).map((p) => `#${p.number} needs a \`main\` merge`);
-    const lines = [...ready.map((p) => `READY TO MERGE: #${p.number}`),
+    const lookNo = ready.filter(lastLookNo).map((p) => p.number);
+    const lines = [...ready.map((p) => `READY TO MERGE: #${p.number}${lookNo.includes(p.number) ? ' (a last look says NO)' : ''}`),
       ...notReady.map((p) => `NOT READY: #${p.number}: ${p.why.join('; ')}`)];
     const orderLine = [`Merge order: ${order.text}`, ...order.notes, ...needsMain].join('; ');
-    return { ok: true, read_at: i.read_at, main_sha: i.main_sha, ready: ready.map((p) => p.number), not_ready: notReady,
+    return { ok: true, read_at: i.read_at, main_sha: i.main_sha, ready: ready.map((p) => p.number), last_look_no: lookNo, not_ready: notReady,
       order: { chains: order.chains, any: order.any, line: orderLine }, lines,
       text: [ready.length ? null : 'Nothing is ready to merge.', ...lines, orderLine].filter(Boolean).join('\n') };
   } catch (e) {
@@ -254,7 +264,7 @@ function reasons(p, ctx) {
   else no(sensitive ? verdictProblem(p, newestBy(p, SECURITY), 'conflict', 'the final security check') : openIn(p, SECURITY, 'the final security check'));
   // A Dependabot PR has no builder and no TLDR; its reviews and Codex's pass decide.
   if (!dependabot) no(tldrProblem(p, ctx.open));
-  no(blueProblem(p));
+  no(blueProblem(p, ctx.elsewhere));
   return why;
 }
 
@@ -457,7 +467,17 @@ function tldrProblem(p, open) {
   return waits.length ? `its own "Ready to merge" line says it waits for ${waits.map((n) => `#${n}`).join(' and ')}` : null;
 }
 
-function blueProblem(p) {
+// Whether a text names this PR of this repository: "#12", its long form, its address, or "PR 12".
+const names = (text, n) => new RegExp(`(?:(?<![\\w/#-])(?:${REPO})?#|github\\.com/${REPO}/(?:pull|issues)/|\\bPRs?\\s+)${n}(?!\\w)`, 'i').test(text);
+
+// A worker's last look at this change that says NO. Another worker's YES doesn't undo it: the two disagree, and
+// Blue should know. A new change does, and so does its own author's correction.
+function lastLookNo(p) {
+  const heads = coveredHeads(p, 'conflict_sensitive').map((h) => h.sha);
+  return p.comments.some((c) => { const m = isAgentLogin(c.author) && LOOK_NO.exec(opening(c.body)); return m && heads.includes(m[1].toLowerCase()); });
+}
+
+function blueProblem(p, elsewhere) {
   const blues = p.comments.filter((c) => sameLogin(c.author, BLUE));
   // "Only a comment by ABlueAI that no one else has edited counts as his answer."
   const answered = max(blues.filter(untouched).map((c) => time(c.at, 'a comment\'s time')));
@@ -469,15 +489,17 @@ function blueProblem(p) {
   if (states.length && states[at.lastIndexOf(max(at))].state === 'CHANGES_REQUESTED') return 'Blue requested changes';
   // His words are never interpreted. Anything he wrote after the change may ask for something, so a person or
   // an agent reads it first. A push of a change shows someone did; so does an agent's reply: in the thread he
-  // wrote in, or, to a comment or a review of his, a comment that is no review report. A lasting hold is the
-  // label's.
+  // wrote in, or, to a comment or a review of his, a comment that is no review report and no last look. A
+  // lasting hold is the label's.
   const since = changeArrived(p);
   const unanswered = (his, theirs) => max(his) > Math.max(since, max(theirs));
   const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim()).map((r) => Date.parse(r.at))];
-  const comments = p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))).map((c) => Date.parse(c.at));
+  const comments = p.comments.filter((c) => isAgentLogin(c.author) && ![REVIEW, SECURITY, LOOK].some((x) => x.test(opening(c.body)))).map((c) => Date.parse(c.at));
   const inThread = (t, who) => [t, ...t.replies].filter((x) => who(x.author)).map((x) => Date.parse(x.at));
-  return unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))
-    ? 'Blue wrote on it after its latest change, and no agent has answered him' : null;
+  if (unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))) return 'Blue wrote on it after its latest change, and no agent has answered him';
+  // The same for "Hold #12" written on another PR: an agent answers it on this one.
+  const other = elsewhere.find((c) => c.on !== p.number && names(c.body, p.number) && unanswered([touched(c)], comments));
+  return other ? `Blue named it in a comment on #${other.on} after its latest change, and no agent has answered him on it` : null;
 }
 
 // ---------- AGENTS.md "Merge order": the line ----------

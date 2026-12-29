@@ -127,6 +127,7 @@ function github(prs, o = {}) {
     throw new Error(`not asked for: ${url}`);
   }
   function graph({ query, variables: v }) {
+    if (query === QUERIES.blue) return o.noBlue ? null : { issueComments: paged([...(o.blue || [])].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)), v.after, 50) };
     if (v.owner !== 'ABlueAI' || v.name !== 'AgentCommandCenter') throw new Error('another repository');
     if (query === QUERIES.reviewed) return { pullRequests: paged(o.reviewed || [], v.after, 50) };
     const p = prs.find((x) => x.number === v.number);
@@ -141,7 +142,7 @@ function github(prs, o = {}) {
     asked.push(`${options.method || 'GET'} ${url}`);
     const odd = o.odd && o.odd(url, options);
     if (odd) { if (odd.throws) throw new Error('secret words'); return answer(odd.status || 200, odd.data, odd.headers); }
-    return answer(200, url === 'https://api.github.com/graphql' ? { data: { repository: graph(JSON.parse(options.body)) } } : rest(url));
+    return answer(200, url === 'https://api.github.com/graphql' ? { data: { [JSON.parse(options.body).query === QUERIES.blue ? 'user' : 'repository']: graph(JSON.parse(options.body)) } } : rest(url));
   } };
 }
 
@@ -210,6 +211,29 @@ const only = (got, n) => got.input && got.input.prs.find((p) => p.number === n);
     assert(p.reviews.length === 1 && p.threads[0].at === at(25) && p.threads[0].replies.length === 1, 'what was written but not sent isn\'t read', p.threads);
     assert(p.marked_ready_at === null, 'a PR that was opened ready was never marked ready');
     assert(p.ci.runs[0].name !== 'App tests' && /required check has not passed/.test(JSON.stringify(r.list.not_ready)), 'another app\'s check with a required name is not that check', p.ci);
+  }
+
+  // ---------- what Blue wrote on another PR or issue ----------
+  {
+    const his = (min, body, o) => ({ body, createdAt: at(min), lastEditedAt: null, updatedAt: at(min), issue: { number: 770 }, repository: { nameWithOwner: REPO }, ...o });
+    const blue = async (all, prs = [pull(1)]) => { const r = await read(prs, { blue: all }); r.pages = r.asked.length - (await read(prs)).asked.length; return r; };
+    const r = await blue([his(45, 'Hold #1'), his(46, 'Hold #1', { repository: { nameWithOwner: 'ABlueAI/Other' } })]);
+    assert(r.input && JSON.stringify(r.input.blue_elsewhere) === JSON.stringify([{ on: 770, at: at(45), edited_at: null, body: 'Hold #1' }]), 'his words on another PR are read, those in another repository left out', r.input && r.input.blue_elsewhere);
+    assert(r.list.ok && !r.list.ready.length && /Blue named it in a comment on #770/.test(r.list.text), 'and hold the PR they name', r.list);
+    const old = await blue([his(3, 'Hold #1', { lastEditedAt: at(44), updatedAt: at(44) }), his(4, 'Hold #1')]);
+    assert(old.input.blue_elsewhere.length === 1 && old.input.blue_elsewhere[0].edited_at === at(44), 'only what he wrote or edited since the oldest change', old.input.blue_elsewhere);
+    const many = Array.from({ length: 200 }, (x, n) => his(n < 60 ? 45 : 1, `note ${n}`));
+    const long = await blue(many);
+    assert(long.input.blue_elsewhere.length === 60 && long.pages === 1, 'read to the page where they are older than every change, and no further', [long.input.blue_elsewhere.length, long.pages]);
+    const early = await blue([his(7, 'Hold #2')], [pull(1), pull(2, { pushes: [{ after: HEAD[2], timestamp: at(10), actor: { login: 'ABlueAgent' } }, { after: shaOf(p2), timestamp: at(5), actor: { login: 'ABlueAgent' } }] })]);
+    assert(early.input.blue_elsewhere.length === 1 && /#2: Blue named it/.test(early.list.text), 'a change from before a merge of main counts from its own push', early.list);
+    const none = await read([pull(1)], { noBlue: true });
+    assert(!none.list.ok && none.list.code === 'bad-response', 'an account GitHub does not give means no list', none.list);
+    const endless = await blue(Array.from({ length: 1100 }, (x, n) => his(45, `note ${n}`)));
+    assert(!endless.list.ok && /longer than Mako reads/.test(endless.reason), 'more than Mako reads means no list', endless.reason);
+    const odd = await blue([his(45, 'x', { issue: null })]);
+    assert(!odd.list.ok, 'a comment without its place means no list', odd.list);
+    assert(!(await read([])).asked.some((a) => /graphql/.test(a)), 'with no finished PR they are not read');
   }
 
   // ---------- anything not read whole: no list ----------

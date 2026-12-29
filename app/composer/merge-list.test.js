@@ -51,7 +51,7 @@ function merges(prs, { main = [], conflicts = [] } = {}) {
     clean: !conflicts.some(([x, y]) => (x === a.number && y === b.number) || (x === b.number && y === a.number)) })));
   return { main_sha: MAIN, with_main: prs.map((p) => ({ number: p.number, head_sha: p.head_sha, clean: !main.includes(p.number) })), pairs };
 }
-const input = (prs, o = {}) => ({ read_at: at(100), main_sha: MAIN, prs, codex_last_word_at: null, merges: merges(prs, o), ...(o.over || {}) });
+const input = (prs, o = {}) => ({ read_at: at(100), main_sha: MAIN, prs, codex_last_word_at: null, blue_elsewhere: [], merges: merges(prs, o), ...(o.over || {}) });
 const run = (...prs) => compute(input(prs));
 
 function isReady(label, p) { const r = run(p); assert(r.ok && r.ready.length === 1 && !r.not_ready.length, label, r); }
@@ -244,6 +244,41 @@ isReady('Blue approved after he requested changes', pr(1, { reviews: [blueReview
 isNot('Blue approved with words nobody has read', pr(1, { reviews: [blueReview('APPROVED', 'ok but wait for #9', 50)] }), /no agent has answered him/);
 isReady('Blue approved with words an agent answered', pr(1, { reviews: [blueReview('APPROVED', 'ok but wait for #9', 50)], comments: [review(H), said(AGENT, 55, '#9 is merged.')] }));
 
+// What he wrote on another PR or issue and names this one in, as "Hold #1109" on #770.
+const elsewhere = (min, words, o) => ({ over: { blue_elsewhere: [{ on: 770, at: at(min), edited_at: null, body: words, ...o }] } });
+const named = /^Blue named it in a comment on #770 after its latest change, and no agent has answered him on it$/;
+const isHeld = (label, words, o) => isNot(label, pr(1), named, elsewhere(45, words, o).over);
+const isFree = (label, p, over) => { const r = compute(input([p], { over })); assert(r.ok && r.ready.join() === '1', label, r); };
+for (const w of ['Hold #1', 'hold #12, #1 and #3', `Hold https://github.com/ABlueAI/AgentCommandCenter/pull/1`, `Hold ABlueAI/AgentCommandCenter#1.`, '**#1**: not yet']) isHeld(`Blue's words elsewhere: ${w}`, w);
+for (const w of ['Hold #12', 'Hold #10 and #21', 'Do it 1 more time', 'https://github.com/ABlueAI/Other/pull/1', 'https://github.com/ABlueAI/AgentCommandCenter/pull/12', 'Other/thing#1']) isFree(`not about #1: ${w}`, pr(1), elsewhere(45, w).over);
+isFree('his words elsewhere from before the change', pr(1), elsewhere(5, 'Hold #1').over);
+isHeld('the same, edited after the change', 'Hold #1', { at: at(5), edited_at: at(45) });
+isFree('his words elsewhere, answered on the PR', pr(1, { comments: [review(H), reply(46)] }), elsewhere(45, 'Hold #1').over);
+isNot('a review report answers nothing he wrote elsewhere either', pr(1, { comments: [review(H, 46)] }), named, elsewhere(45, 'Hold #1').over);
+
+// ---------- the last look ----------
+const look = (min, says, head = H, o) => said(AGENT, min, `Last look (worker B) on ${head}: ${says}\n\n- x`, o);
+isNot('a last look answers nothing Blue wrote', pr(1, { comments: [review(H), said(BLUE, 45, 'Hold this'), look(46, 'YES')] }), hold);
+const looks = (...c) => run(pr(1, { comments: [review(H), ...c] }));
+const says = (label, r, text) => assert(r.ok && r.ready.join() === '1' && r.lines.join() === `READY TO MERGE: #1${text}`, label, r);
+const NO = ' (a last look says NO)';
+says('a last look that says NO is said beside the PR', looks(look(46, 'NO')), NO);
+says('with a heading mark, bold, and words after it', looks(look(46, '**NO** (fix built by worker E)'), said(AGENT, 47, 'x')), NO);
+says('a heading of two marks', looks({ ...look(46, 'NO'), body: `## ${look(46, 'NO').body}` }), NO);
+says('another worker\'s YES does not hide it', looks(look(46, 'NO'), look(47, 'YES')), NO);
+says('a YES says nothing', looks(look(46, 'YES')), '');
+says('a NO on an earlier change is over', looks(look(5, 'NO', OLD)), '');
+says('a NO by a stranger', looks({ ...look(46, 'NO'), author: 'someone' }), '');
+says('a word that only starts with NO', looks(look(46, 'NOTHING found')), '');
+says('a NO corrected to YES by its own author', looks(look(46, 'YES', H, { edited_at: at(50), editors: [AGENT] })), '');
+{
+  const r = run(pr(1, { ...merged('clean'), comments: [review(OLD), look(46, 'NO', OLD)] }));
+  says('a NO still stands after a merge of main', r, NO);
+  const off = run(pr(1, { labels: ['hold'], comments: [review(H), look(46, 'NO')] }));
+  assert(off.ok && off.not_ready[0].why.length === 1 && off.lines[0] === 'NOT READY: #1: it carries the label hold', 'a PR off the list for another reason keeps its own line', off);
+  assert(run(pr(1, { comments: [review(H), look(46, 'NO')] })).last_look_no.join() === '1' && run(pr(1)).last_look_no.length === 0, 'and by number, for the places that show the list');
+}
+
 // ---------- Dependabot ----------
 const bot = (o) => pr(1, { author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', files: [{ path: 'app/package.json', previous: null }], comments: [review(H), security(H)].map((c) => ({ ...c, body: c.body + byline })), ...o });
 isReady('a Dependabot PR needs no TLDR, but its reviews and Codex\'s pass', bot());
@@ -320,6 +355,9 @@ const noList = (r, code) => r.ok === false && r.code === code && r.text === `mer
   bad('a file with no word on its old path', (i) => { delete i.prs[0].files[0].previous; });
   bad('a thread that does not say whether it is resolved', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), replies: [] }]; });
   bad('a thread with no replies given', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), resolved: false }]; });
+  bad('Blue\'s words elsewhere not read', (i) => { delete i.blue_elsewhere; });
+  bad('one of them without its place', (i) => { i.blue_elsewhere = [{ at: at(45), edited_at: null, body: 'x' }]; });
+  bad('one of them without its time', (i) => { i.blue_elsewhere = [{ on: 770, at: null, edited_at: null, body: 'x' }]; });
   bad('a review with no state', (i) => { i.prs[0].reviews = [{ author: BLUE, at: at(30), body: '' }]; });
   bad('two answers for one pair', (i) => { i.merges.pairs.push({ ...i.merges.pairs[0], clean: false }); });
   bad('two answers for one PR with main', (i) => { i.merges.with_main.push({ ...i.merges.with_main[0], clean: false }); });

@@ -61,6 +61,9 @@ const QUERIES = Object.freeze({
   reviewed: `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
     pullRequests(first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) { ${PAGE} nodes { updatedAt
       reviews(last: 50) { pageInfo { hasPreviousPage } nodes { author ${WHO} submittedAt } } } } } }`,
+  // Blue's own comments anywhere on GitHub that the token can see, the latest changed first.
+  blue: `query($after: String) { user(login: "ABlueAI") { issueComments(first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    ${PAGE} nodes { body createdAt lastEditedAt updatedAt issue { number } repository { nameWithOwner } } } } }`,
 });
 
 // ---------- one thing GitHub said ----------
@@ -124,13 +127,13 @@ function createMergeListReader(deps) {
     need(data && typeof data === 'object', SHAPE);
     return { data, headers };
   }
-  async function graphql(query, variables) {
+  async function graphql(query, variables, root = 'repository') {
     const { data, headers } = await ask(GRAPHQL, { query, variables: { owner: OWNER, name: NAME, ...variables } });
     const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
     // GraphQL names a limit with a 200. Its words for it aren't certain, so its type and its message both count.
     if (errors.some((e) => [e.type, e.message].some((w) => /rate[ _-]?limit|abuse/i.test(String(w))))) throw new ReadError('rate-limited', 200, rateLimitReset({ headers }, clock()));
-    need(!errors.length && data.data && data.data.repository, SHAPE);
-    return data.data.repository;
+    need(!errors.length && data.data && data.data[root], SHAPE);
+    return data.data[root];
   }
   async function rest(name, first, number) {
     const all = [];
@@ -323,6 +326,29 @@ function createMergeListReader(deps) {
     return last;
   }
 
+  // What Blue wrote on another PR or issue, down to the oldest change among these PRs. What he wrote in another
+  // repository is dropped here.
+  async function blueElsewhere(prs) {
+    if (!prs.length) return [];
+    const from = Math.min(...prs.map((p) => Date.parse(p.heads.at(-1).pushed_at)));
+    const all = [];
+    for (let after = null, n = 0; ; n++) {
+      need(n < MAX_PAGES, 'a list is longer than Mako reads');
+      const { issueComments: page } = await graphql(QUERIES.blue, { after }, 'user');
+      for (const c of nodesOf(page)) {
+        need(isStr(c.updatedAt) && isStr(c.createdAt) && c.lastEditedAt !== undefined && c.repository && isStr(c.repository.nameWithOwner), SHAPE);
+        if (Date.parse(c.updatedAt) < from) return all;
+        if (c.repository.nameWithOwner !== REPO) continue;
+        need(typeof c.body === 'string' && c.issue && Number.isInteger(c.issue.number), SHAPE);
+        all.push({ on: c.issue.number, at: c.createdAt, edited_at: c.lastEditedAt, body: c.body });
+      }
+      need(page.pageInfo && typeof page.pageInfo.hasNextPage === 'boolean', SHAPE);
+      if (!page.pageInfo.hasNextPage) return all;
+      need(isStr(page.pageInfo.endCursor), SHAPE);
+      after = page.pageInfo.endCursor;
+    }
+  }
+
   return {
     fetch: d.fetch,
     async details(rows) {
@@ -333,12 +359,13 @@ function createMergeListReader(deps) {
       await run(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', 'origin', main_sha, ...new Set(rows.map((r) => r.head.sha))]);
       const prs = await pool(rows, AT_ONCE, (r) => onePr(r, main_sha, required));
       const codex_last_word_at = await codexLastWord(prs);
+      const blue_elsewhere = await blueElsewhere(prs);
       const merges = await mergesOf(prs, main_sha);
       // The list is about one moment: still the same `main`, and the same PRs on the same heads.
       need(await mainNow() === main_sha, '`main` moved while it was read');
       const now = new Map((await getAll(d.fetch, `${API}/pulls?state=open`)).map((p) => [p && p.number, p]));
       for (const r of rows) { const p = now.get(r.number); need(p && p.draft === false && p.head && p.head.sha === r.head.sha, `#${r.number} changed while it was read`); }
-      return { read_at, main_sha, prs, codex_last_word_at, merges };
+      return { read_at, main_sha, prs, codex_last_word_at, blue_elsewhere, merges };
     },
   };
 }
