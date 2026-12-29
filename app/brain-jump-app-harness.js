@@ -146,6 +146,9 @@ async function scenario(out) {
   await freeze();
   out.failedFrozen = await f8();
   out.failedFrozenSaid = await line();
+  await status(a, 'attention'); await run('brainRefresh(); true');
+  out.lineOnceAsked = await line(); // still frozen
+  await status(a, 'working'); await f8();
   await freeze();
   await run('brainRefresh(); true');
   out.lineAfterResume = await line();

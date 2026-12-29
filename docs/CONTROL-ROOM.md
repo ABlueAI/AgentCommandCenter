@@ -8,7 +8,7 @@ each piece does, and the signals it reads:
 | Piece | What it does | Reads | Code |
 |---|---|---|---|
 | Needs you strip | One chip per pane waiting on you, oldest first, above the panes; a click focuses the pane | pane status `attention` | `app/renderer/needs-you-strip.js` |
-| F8 jump key | Focuses the next waiting pane, oldest first; consumed before the terminal sees it. On the brain tab it goes to the next red node instead (asking, failed or stalled) and opens its card, unless that view is paused | the strip; on the brain tab, the stage's nodes | same, `jumpToRed` in `app/renderer/brain-stage.js`, and S66's shortcut list |
+| F8 jump key | Focuses the next waiting pane, oldest first; consumed before the terminal sees it | the strip | same, and S66's shortcut list |
 | Taskbar badge | A red dot on Mako's taskbar button while any pane waits; its description gives the count (Windows only) | pane status in main | `app/needs-you-taskbar.js` |
 | Toasts | Silent; held during quiet hours and shown when they end if the pane still waits | pane status, `uiQuietSince` | `app/pane-status/pane-status-notifications.js` |
 | Pause all | One Esc to each working pane, once; nothing killed; waiting, idle and status-less panes untouched; new panes refused until Resume all, which sends nothing | pane status, S66's paused state | `app/renderer/pause-all.js` |
@@ -22,6 +22,9 @@ Builder's reading of the signals (no Blue decision behind them):
 - "Needs you" is the pane status `attention` (Claude Code's `Notification` hook). Mako can't tell a
   permission prompt from another question (docs/NEEDS-YOU-ALERTS.md), so the right panel shows the
   question card for both.
+- On the brain tab, F8 goes to the next red node instead of a pane (`jumpToRed` in
+  `app/renderer/brain-stage.js`): one that asks, has failed or has stalled, oldest first, and opens
+  its card. While that view is paused, F8 focuses the waiting pane, as in the table.
 - A "failed try" is a `failed` status (Claude Code's `StopFailure` hook). The count goes back to 0
   when a turn ends normally or the pane is idle.
 - A pane with failed tries that is still `working`, and fresh, more than 3 minutes after its retry

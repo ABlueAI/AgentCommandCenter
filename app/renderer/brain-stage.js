@@ -1674,15 +1674,12 @@
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
       recordActivity(built, t);
       for (const b of built) st.history.set(b.id, b);
+      endNobody(built);
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
-      if (st.nobody && (st.nobody !== NOBODY_WAITS || st.tasks.some((x) => x.state === 'needs'))) {
-        if (findStatus.textContent === st.nobody) findStatus.textContent = '';
-        st.nobody = '';
-      }
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
@@ -1780,6 +1777,13 @@
     function sayNobodyWaits(sure) {
       notice(sure ? NOBODY_WAITS : `No pane is asking you anything, but ${st.paused ? 'this view is paused: press Resume' : 'the stage could not update: see Logs'} to check for stalled or failed agents.`);
       st.nobody = st.notice;
+    }
+    function endNobody(tasks) {
+      if (!st.nobody) return;
+      if (tasks.some((x) => x.status === 'attention' || (x.state === 'needs' && !st.paused)) || (st.nobody !== NOBODY_WAITS && !st.paused)) {
+        if (findStatus.textContent === st.nobody) findStatus.textContent = '';
+        st.nobody = '';
+      }
     }
 
     findBox.addEventListener('input', () => find(findBox.value));

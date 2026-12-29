@@ -2147,8 +2147,8 @@ function brainRefresh(opts) {
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
   if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
   brainStageStale = false;
-  try { brainStage.update(brainInputs()); return true; }
-  catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); return false; }
+  try { brainStage.update(brainInputs()); }
+  catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
 function brainRefreshSoon() {
   if (!brainStage) return;
@@ -3167,9 +3167,10 @@ try {
 // out of date (its view is paused, or it could not update). null and false leave the key to the strip.
 function jumpToRedNode() {
   if (!brainStage || !brainTabShowing() || brainStage.state().paused) return false;
-  if (brainRefresh() !== true) return false; // a pane that turned red a moment ago is on the stage first
-  try { if (!brainStage.jumpToRed()) return null; }
-  catch { appendLog('[brain] REFUSED: F8 could not show the red node (jump-failed)\n'); return false; }
+  try {
+    brainStage.update(brainInputs()); // a pane that turned red a moment ago is on the stage first
+    if (!brainStage.jumpToRed()) return null;
+  } catch { appendLog('[brain] REFUSED: F8 could not show the red node (jump-failed)\n'); return false; }
   if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
   return true;
 }

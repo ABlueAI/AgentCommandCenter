@@ -63,7 +63,8 @@ eq([onPane(J.controlFrom), J.control], [['control', a], [['control', b], ['contr
 process.stdout.write('\nfailed and stalled agents, and faults\n');
 eq(J.failed, onNode(b), 'a failed agent is red, so F8 stops there');
 eq([J.failedFrozen && J.failedFrozen.tab, J.failedFrozenSaid], ['brain', 'No pane is asking you anything, but this view is paused: press Resume to check for stalled or failed agents.'], 'on a frozen view F8 does not claim that nothing waits');
-eq(J.lineAfterResume, '', 'and that line goes after Resume');
+eq(J.lineOnceAsked, '', 'and that line goes once a pane asks, frozen or not');
+eq(J.lineAfterResume, '', 'or after Resume');
 eq([J.broken && J.broken.focusId, J.brokenSaid], [null, 'No pane is asking you anything, but the stage could not update: see Logs to check for stalled or failed agents.'], 'a stage that could not update: no jump to an old node, and it says so');
 eq(onPane(J.jumpFailed), ['control', a], 'a jump that fails still opens the pane that asks');
 eq(J.kinds && J.kinds.few, ['stalled', 'failed', 'asks', 'stalled'], 'stalled, failed and asking alike, oldest first, and round again');
