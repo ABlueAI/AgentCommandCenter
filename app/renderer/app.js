@@ -656,6 +656,7 @@ async function openInAppTerminal(opts = {}) {
     cc.ptyRelease(id);
     return null;
   }
+  if (laneRequestId && pauseAll) pauseAll.noteComposerLane(id);
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';
@@ -2743,12 +2744,42 @@ function connectPauseAll() {
   pauseAll.setPaused(shell.getState().pausedSince, { restored: true });
   // #836: the hold follows the shell's own state, never the event's detail. Any code can dispatch a
   // 'mako-shell-change' event, and a forged one now lifts or sets nothing. Today only the shell's
-  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused;
+  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused,
+  // and showComposerPause below, which only ever turns the pause on;
   // shell.setPaused is public, so a new caller must check Blue's click itself.
   window.addEventListener('mako-shell-change', () => {
-    pauseAll.setPaused(shell.getState().pausedSince || null);
+    pauseAll.setPaused(shell.getState().pausedSince || null, pauseShownAs || undefined);
   });
   shell.enableSwitch('pause');
+  connectComposerPause();
+}
+
+// S80 part 3: the Composer and Pause all are one pause (app/composer/pause-link.js). A pause the
+// Composer made, or was in when Mako stopped, turns the shell's banner on, so Resume all is there.
+let pauseShownAs = null; // how pause-all.js takes the shell change showComposerPause makes
+function showComposerPause(since, opts) {
+  pauseShownAs = opts;
+  try { shell.setPaused(true, since); } finally { pauseShownAs = null; }
+}
+function connectComposerPause() {
+  if (typeof cc.composerPauseState !== 'function' || typeof cc.onComposerPaused !== 'function') {
+    appendLog('[pause-all] the preload bridge has no Composer pause: a pause the Composer makes can not be shown or lifted here\n');
+    return;
+  }
+  cc.onComposerPaused((s) => {
+    if (s && s.paused === true) showComposerPause(s.since, { fromComposer: true });
+    if (s && s.problem) shell.showNotice(`The Composer paused, but met a problem (see Logs): ${String(s.problem).slice(0, 100)}`, 0);
+  });
+  const asks = pauseAll.asks();
+  cc.composerPauseState()
+    .then((s) => window.ccPauseAll.matchComposer(s, {
+      overtaken: () => pauseAll.asks() !== asks, isPaused: () => pauseAll.isPaused(), show: showComposerPause, tellComposer: (on) => pauseAll.tellComposer(on),
+      log: appendLog, notify: (text, ms) => shell.showNotice(text, ms),
+    }))
+    .catch((e) => {
+      appendLog(`[pause-all] the Composer's pause could not be read (${brainConvoErrorKind(e)})\n`);
+      shell.showNotice('Mako could not read whether the Composer is paused (see Logs).', 0);
+    });
 }
 
 // S19: turn on the shell's Quiet hours switch. Its effect lives in main: while uiQuietSince is set,
@@ -2935,6 +2966,8 @@ async function boot() {
         livePanes: () => [...terms.keys()],
         log: appendLog,
         notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
+        composerPause: typeof cc.composerPauseSet === 'function' ? (on) => cc.composerPauseSet(on) : undefined,
+        showPaused: (since) => showComposerPause(since, { restored: true }),
       })
     : null;
   if (!pauseAll) appendLog('[pause-all] pause-all.js is missing; the Pause all button stays off\n');

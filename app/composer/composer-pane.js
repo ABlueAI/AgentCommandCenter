@@ -13,7 +13,9 @@
 //                                  rule the dispatch tools need
 //   createComposerPane(deps)       start(), onExit(paneId, code), stop(), status(): starts the one
 //                                  Composer pane and starts it again after a crash, at most
-//                                  MAX_RESTARTS times in RESTART_WINDOW_MS, then stops and says so
+//                                  MAX_RESTARTS times in RESTART_WINDOW_MS, then stops and says so.
+//                                  Pause all holds a start and a restart (V10: "Mako starts nothing
+//                                  new"); resumed() starts the held pane after Blue's Resume all
 //
 // Each start is a fresh pane id, a fresh dispatch token (composer-wiring.js openPane) and a fresh
 // session id; the role file's <on_start> makes the Composer read the vault and STATUS.md again, so
@@ -105,13 +107,14 @@ function isOn(settings) {
  *   startPane({ paneId, args, env, cwd })   main's PTY start; resolves { ok } or { ok: false, reason }
  *   endPane(paneId)           main's end of a pane that started while stop() ran (optional; without
  *                             it that pane's token is still revoked and Logs say so)
+ *   isPaused()                Pause all is on (pause-link.js); a throw or any answer but false holds the start
  *   log(line)                 the app's error log; never receives a token
  *   info(line)                optional: the app's ordinary log, for the "started" line
  *   now(), setTimer(fn, ms), clearTimer(h)   clock and timers (tests)
  */
 function createComposerPane(deps) {
   const d = deps || {};
-  for (const k of ['readSettings', 'reservePaneId', 'mintSessionId', 'prepare', 'startPane', 'log']) {
+  for (const k of ['readSettings', 'reservePaneId', 'mintSessionId', 'prepare', 'startPane', 'isPaused', 'log']) {
     if (typeof d[k] !== 'function') throw new TypeError(`composer-pane: ${k} is required`);
   }
   if (!d.composerApp || typeof d.composerApp.start !== 'function') throw new TypeError('composer-pane: composerApp is required');
@@ -123,7 +126,7 @@ function createComposerPane(deps) {
   const errText = (e) => (e && e.message) || String(e || 'error');
   const closeQuietly = (id) => { try { d.composerApp.closePane(id); } catch (e) { log(`[composer] the Composer pane's token could not be revoked (${errText(e)})`); } };
 
-  let state = 'off'; // 'off' | 'starting' | 'running' | 'waiting-to-restart' | 'stopped' | 'failed'
+  let state = 'off'; // 'off' | 'starting' | 'running' | 'waiting-to-restart' | 'paused' | 'stopped' | 'failed'
   let reason = 'the setting is off';
   let paneId = null;
   let starting = null;
@@ -153,6 +156,21 @@ function createComposerPane(deps) {
     return { ok: false, reason: 'stopped' };
   }
 
+  // Pause all holds a start: read before anything is made and again after the waits, since Blue may
+  // press it meanwhile. A pause that can't be read holds it too.
+  function heldByPause() {
+    let why = null;
+    try {
+      const paused = d.isPaused();
+      if (paused === false) return null;
+      if (paused !== true) why = 'no answer';
+    } catch (e) { why = errText(e); }
+    state = 'paused';
+    reason = `${why ? `Pause all could not be read (${why})` : 'Pause all is on'}; it starts at Resume all`;
+    (why ? log : info)(`[composer] the Composer pane was not started: ${reason}`);
+    return { ok: false, reason: 'paused' };
+  }
+
   async function launch() {
     const gen = generation;
     let id = null;
@@ -160,6 +178,7 @@ function createComposerPane(deps) {
       let settings;
       try { settings = d.readSettings(); } catch (e) { return fail(`settings.json could not be read (${errText(e)})`); }
       if (!isOn(settings)) { state = 'off'; reason = 'the setting is off'; return { ok: false, reason: 'off' }; }
+      const p1 = heldByPause(); if (p1) return p1;
       state = 'starting';
       const app = await d.composerApp.start();
       const s1 = stopped(gen, null, false); if (s1) return s1;
@@ -167,6 +186,7 @@ function createComposerPane(deps) {
       let prep;
       try { prep = await d.prepare(); } catch (e) { return fail(`its files could not be prepared (${errText(e)})`); }
       const s2 = stopped(gen, null, false); if (s2) return s2;
+      const p2 = heldByPause(); if (p2) return p2;
       const newId = d.reservePaneId();
       const opened = d.composerApp.openPane(newId);
       if (!opened || opened.ok !== true) {
@@ -222,6 +242,12 @@ function createComposerPane(deps) {
     return runLaunch();
   }
 
+  // Blue's Resume all: a pane Pause all held starts now; its earlier crashes still count.
+  function resumed() {
+    if (starting) return starting.then(() => (state === 'paused' ? runLaunch() : null));
+    return Promise.resolve(state === 'paused' ? runLaunch() : null);
+  }
+
   // main calls this when any pane exits; only the Composer's own pane is acted on.
   function onExit(id, code) {
     if (id !== null && id === pendingId) { earlyExit = { code }; closeQuietly(id); return true; }
@@ -262,7 +288,7 @@ function createComposerPane(deps) {
 
   function status() { return { state, reason, paneId, restarts: exits.length }; }
 
-  return { start, onExit, stop, status };
+  return { start, resumed, onExit, stop, status };
 }
 
 module.exports = {
