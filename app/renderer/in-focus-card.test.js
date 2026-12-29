@@ -103,5 +103,12 @@ for (const bad of ['<bad id>', 7, '']) {
   assert(refused, `an unusable answer id (${JSON.stringify(bad)}) is refused, not dropped quietly`);
 }
 
+// #1046: a question card marked archivable (the idle reminder after a finished turn) adds Archive.
+const acts = (c) => buttons(c).map((b) => b.getAttribute('data-action'));
+eq(acts(C.buildInFocusCard(doc, { state: 'question', archivable: true }, {})).filter((a) => a === 'archive').length, 1, 'an archivable question card has one Archive');
+eq(acts(C.buildInFocusCard(doc, { state: 'question' }, {})).includes('archive'), false, 'a plain question card has no Archive');
+eq(acts(C.buildInFocusCard(doc, { state: 'permission', archivable: true }, {})).includes('archive'), false, 'archivable never adds Archive to a permission card');
+eq(acts(C.buildInFocusCard(doc, { state: 'question', archivable: 'yes' }, {})).includes('archive'), false, 'only archivable true counts');
+
 process.stdout.write(`\nin-focus-card: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

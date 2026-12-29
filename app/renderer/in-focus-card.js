@@ -63,6 +63,7 @@
    * Build the card for one task.
    * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
    *         queued?: true with state 'working' for a pane that is not working (#872), word?: its chip word,
+   *         archivable?: true with state 'question' for Claude Code's idle reminder after a finished turn (#1046),
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
    * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
    * click event is passed on so a caller can check it was Blue's own click (S81).
@@ -119,6 +120,9 @@
       }
     }
     ACTIONS[t.state].forEach(([id, label], i) => actions.appendChild(button(id, label, t.state === 'permission' && i === 0)));
+    // #1046: a question card that is only Claude Code's idle reminder after a finished turn (the
+    // caller sets archivable, never for a prompt on screen) offers Archive too.
+    if (t.state === 'question' && t.archivable === true) actions.appendChild(button('archive', 'Archive', false));
     card.appendChild(actions);
 
     const footer = h(doc, 'div', 'mk-card-footer');
