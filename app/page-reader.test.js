@@ -331,6 +331,16 @@ section('3. Tripwire: the same literals everywhere');
   assert(Object.keys(policy.ROLE_MCP_TOOLS).join() === 'page-reader', 'no other role has an MCP grant');
   const role = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n'); // CRLF on a Windows checkout
   assert(role.indexOf('tools: Read, Write, ' + pr.MCP_TOOLS.join(', ') + '\n') !== -1, 'the role file declares exactly Read, Write and the two tools');
+  // Mako worker D, item 0 (c): Claude Code cuts a very long snapshot in place (pty-env.js, issue
+  // #985) and ends it with its "[OUTPUT TRUNCATED - exceeded N token limit]" notice (the form
+  // pty-env.test.js measures). The role must tell Blue the report holds only part of the page.
+  const method = role.slice(role.indexOf('Method:'), role.indexOf('Rules:'));
+  assert(method.includes('`[OUTPUT TRUNCATED`'), 'the method names the notice Claude Code adds to a cut snapshot');
+  assert(method.includes('"This page was cut: the report holds only its first part."'), 'a cut page puts that line in the report');
+  assert(/first in the report, above the URL/.test(method), 'the cut line comes first, before the URL');
+  assert(/If the page was cut, say so in the same message\./.test(method), 'the ready message in the pane says the page was cut');
+  assert(fs.readFileSync(path.join(__dirname, 'pty-env.test.js'), 'utf8').includes("'\\n\\n[OUTPUT TRUNCATED - exceeded '"),
+    'the notice the role names is the one the long-page test measures');
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   assert(pkg.dependencies['@playwright/mcp'] === pr.PLAYWRIGHT_MCP_VERSION, 'package.json pins @playwright/mcp exactly to ' + pr.PLAYWRIGHT_MCP_VERSION);
   const lock = JSON.parse(fs.readFileSync(path.join(__dirname, 'package-lock.json'), 'utf8'));

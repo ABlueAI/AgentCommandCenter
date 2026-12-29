@@ -184,13 +184,13 @@ $script:SrLoneCrBytes = ConvertTo-SrBytes "---`nname: cr`n---`n$($script:SrMarke
 Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleBytes)' {
 
     $expected = [ordered]@{
-        'builder'        = @(2616, '63CAAC674D39328FD6D87D41592F8DF4BC4D640568F9C369854E8C1A1098DE27')
+        'builder'        = @(2639, 'B264261194D144FBAC6BE3AB5CC79522798268D1E77E0C77717408315BAF07CC')
         'reviewer'       = @(1221, '0BAF2B5391D9AD9E828A76CE92375118210A8ECE803EE9B8C7CC369938212580')
         'codebase-scout' = @(755,  '2A15AD0BD8C8BAD38767FA51E27BB3C44FDE76645C4FF1B35CC480427913FD12')
         'web-scout'      = @(1810, 'EE9334F940752FAEA7B13D13CF51FD067452FBF07327FB5416D93E0E89EC824E')
         'operator'       = @(1513, '06419ADB1FA1C8937B5BF27DA2A692A9C70C0CC63AFB63DAE849CC491583623A')
         'source-scout'   = @(1664, '7D4987B20E17CDDC2E29678760895B0427F1F8D2565AFEA62CA6D1B14BEB849E')
-        'page-reader'    = @(2564, 'FB042965C42D6A39274546ACFB2FCAB62890789827BD1DDA1D6E254B850D5F38')
+        'page-reader'    = @(2963, 'B0903DBF91A6F2E87EDE01FF0E629E63235CAB53136D77CC02A6D57B249619F2')
     }
     foreach ($role in $expected.Keys) {
         It "real role $role produces its pinned identity from working-tree, LF and CRLF sources" {

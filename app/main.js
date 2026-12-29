@@ -479,6 +479,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
+  // #750 follow-up: a Codex pane starts with Codex's own connected apps off too. Each pair from
+  // connector-launch is `--config '<key>=<value>'`, the value single-quoted for the PowerShell line.
+  if (bare === AGENT_CMD.codex) return bare + connectorLaunch.CODEX_APPS_OFF_ARGS.map((arg, i) => (i % 2 ? " '" + arg + "'" : ' ' + arg)).join('');
   return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + appsOffArgs(null) + sessionArg : bare;
 }
 
@@ -3575,6 +3578,11 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S80 part 2c (d): a worker's questions (composer/worker-wiring.js) and Blue's answer, each its own
+// fixed IPC call (sender checked first). The question is the worker's text: data for the card, never
+// logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).
+handleTrustedIpc('composer-questions-read', () => composerApp.workers.questions());
+handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answer(input));
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
@@ -4116,6 +4124,9 @@ function startPtyPane(e, opts, id, lane) {
       ? sessionMemoryCall(() => sessionMemory().recordResume({ sessionId: claudeSessionId, paneId: id }))
       : sessionMemoryCall(() => sessionMemory().recordStart({
         sessionId: claudeSessionId, paneId: id, role: launch.role, cli: 'claude', worktree: cwd,
+        // The "Hard task" model and effort (already checked by ptyLaunchInputRefusal), so Resume and
+        // Start fresh start this pane the same way.
+        model: opts.model, effort: opts.effort,
       }));
     if (resumeSessionId) tlog(`pty-start: resumed a recorded Claude session (record ${rec.ok ? 'reopened' : 'not reopened'})`);
     if (rec.ok) preparedReviewerDirs.delete(cwd);

@@ -21,6 +21,7 @@ Each record has:
 | `worktree` | The folder the pane started in. |
 | `startedAt`, `stoppedAt` | UTC times. `stoppedAt` is `null` while the pane runs. |
 | `stopReason` | `exited` (the pane's shell exited; quitting Claude alone leaves the shell running, so the record stays open), `closed` (you closed the pane), `mako-closed` (Mako shut down with it open) or `unknown` (Mako found it still open at its next start, after a crash or a forced kill). |
+| `model`, `effort` | The model and effort the pane was started with, such as `opus` and `xhigh` for a "Hard task" pane, or `null` when it started on the defaults. Optional, so older files stay valid, and an older copy of Mako ignores them. A value outside pty-start's lists (`VALID_MODELS`, `VALID_EFFORTS` in `app/main.js`) makes the whole file invalid, as for every other field (see below). |
 
 ## Where it lives
 
@@ -56,11 +57,11 @@ records stopped as `mako-closed` (you closed Mako) or `unknown` (Mako stopped un
 there are any, the top of **Terminals** (under **Control room** in the three-tab layout) lists them,
 one row each, with the role, the folder and when Mako closed:
 
-- **Resume** opens the same role in the same folder and runs `claude --resume <sessionId>`, so the
+- **Resume** opens the same role in the same folder, with the same model and effort it started with, and runs `claude --resume <sessionId>`, so the
   conversation continues where it was. The pane starts at the authority level picked now. At
   Maximum, Resume does nothing and says so in the Logs tab, because Maximum starts no local Claude
   pane.
-- **Start fresh** opens the same role in the same folder with a new conversation.
+- **Start fresh** opens the same role in the same folder, with the same model and effort, and a new conversation.
 - **Not now** (or **Dismiss**, on a row whose folder is gone) stops offering them.
 
 So the offer isn't missed on another screen, a banner at the top of every screen and tab ("Mako
