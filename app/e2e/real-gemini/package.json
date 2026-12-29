@@ -1,0 +1,8 @@
+{
+  "name": "mako-e2e-real-gemini",
+  "private": true,
+  "description": "The Gemini CLI that app/e2e/real-gemini-video-scout.js runs in CI (S74). Never installed on Blue's PCs, never shipped with Mako.",
+  "dependencies": {
+    "@google/gemini-cli": "0.73.0"
+  }
+}
