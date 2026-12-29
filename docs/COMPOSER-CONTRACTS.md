@@ -371,6 +371,31 @@ as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no c
 opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
 `composer-detector-status`).
 
+### One pause (S80 part 3, V10)
+
+Blue's Pause all button and the core's own pause are one. `composer/pause-link.js` joins them in main,
+and `renderer/pause-all.js` does the window's half:
+
+- **Blue's click** goes to main over its own fixed IPC call (`composer-pause-set`, true or false only,
+  sender checked) and to the core's `pauseAll` or `resumeAll`. The core sends its lanes' Esc; the window
+  sends the other working panes theirs. A lane in a long tool call, whose status has aged out, counts by
+  its last known state (`lane-pane-calls.js` `lastState`). The window leaves the lanes alone, unless the Composer isn't running or
+  the call fails. A Resume all the core didn't take puts the banner back and says so.
+- **A pause the Composer makes** (`pause_all`) goes to the window (`composer-paused`): the banner shows
+  since when, Blue's working panes get their Esc, nothing new starts, and Resume all lifts it. A lane
+  gets one Esc per pause, however many pause calls come. Only
+  Blue's click resumes.
+- **After a restart** the core starts as the event log's last `pause` or `resume` says, or paused when
+  Blue's button was left on. A log that can't be read, or a damaged line after that last record, starts
+  it paused, and the window says why. The window reads the real state as it opens
+  (`composer-pause-state`).
+- **The Composer pane** (`composer-pane.js`) asks Pause all before a start, before a restart after a
+  crash, and again before its token is made. Held, its state is `paused`, and Resume all starts it. A
+  running Composer pane gets no Esc: its dispatch calls that start work are refused instead.
+
+With the Composer's setting off the window hears `on: false`, nothing is written to the log, and Pause
+all works as before.
+
 ## Receipts, ask and the lane watch (S78)
 
 Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
