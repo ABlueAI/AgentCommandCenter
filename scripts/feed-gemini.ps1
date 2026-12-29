@@ -193,6 +193,8 @@ $ProbeTimeoutSec = 60   # (?) hard cap on the metadata probe; a hung/slow probe 
 . (Join-Path $PSScriptRoot 'lib\write-video-scout-report.ps1')
 # The fixed, repository-owned policy denies model tools on both Gemini CLI launch paths.
 . (Join-Path $PSScriptRoot 'lib\get-video-scout-gemini-policy.ps1')
+# Whether the Gemini CLI asks the model Blue chose: checked by version first, then in its own record.
+. (Join-Path $PSScriptRoot 'lib\get-gemini-answer-model.ps1')
 # V5c2a: automatic successful-run media cleanup. ONLY after a run is durably completed with a persisted
 # report does this delete that run's OWN manifest-owned media (from the validated manifest, never a
 # scan). It is TOTAL (never throws) and non-destructive to reports/manifests/directories/history.
@@ -537,6 +539,7 @@ $outTemplate = Join-Path $runDir "%(title)s.%(ext)s"
 # failure into a silent continue).
 try {
     if (-not $NoFeed) { $policyPath = Get-VideoScoutGeminiPolicyPath }
+    if ($gemini -and -not $NoFeed) { Assert-GeminiCliKeepsModel -Gemini $gemini -Model $Model }
     # --- Duration guard (download/CLI path) ----------------------------------------
     # Reached only for transcript / audio / non-YouTube video / -NoFeed (the SDK route returned above).
     # A range NEVER reaches here (it always routes to SDK), so HasRange:$false. This runs BEFORE the
@@ -815,6 +818,13 @@ try {
             throw $cliManifest.reason
         }
         else {
+            # An answer by another model than the chosen one is refused here, never saved as a report.
+            $modelNote = Assert-GeminiAnswerModel -GeminiHome $geminiHome -Model $Model
+            if ($modelNote) {
+                Write-Host $modelNote -ForegroundColor Yellow
+                # The note ends the report; 600 characters stay free for it and the lines the report opens with.
+                $report.Text = (Get-SurrogateSafePrefix $report.Text ($script:BoundedReportDefaultLimit - 600)).TrimEnd() + "`n`n$modelNote`n"
+            }
             if ($report.Truncated) {
                 Write-Warning "Report truncated: persisted $($report.PersistedChars) of $($report.TotalChars) characters (kept the beginning; the full analysis streamed above)."
             }
