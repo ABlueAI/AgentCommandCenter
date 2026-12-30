@@ -254,7 +254,8 @@ async function drive(ctx, service, program, how, S, servers) {
   });
   const screen = () => m.page.evaluate(() => { const r = document.querySelector('.xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ').slice(-250) : 'no terminal'; })
     .catch((e) => `the screen can't be read: ${oneLine(e)}`);
-  const shows = (re) => m.waitFor((src) => { const r = document.querySelector('.xterm-rows'); return !!r && new RegExp(src).test(r.textContent.replace(/\s+/g, ' ')); }, re.source, `${re} in the pane`, STEP_MS)
+  // Any of these words, as they are.
+  const shows = (...words) => m.waitFor((list) => { const r = document.querySelector('.xterm-rows'); const text = r ? r.textContent.replace(/\s+/g, ' ') : ''; return list.some((w) => text.includes(w)); }, words, `"${words.join('" or "')}" in the pane`, STEP_MS)
     .then(() => true, (e) => { process.stdout.write(`    (not seen: ${oneLine(e)})\n`); return false; });
   const step = async (label, ok) => {
     const seen = ok ? undefined : `answers: ${service.answers.join(', ') || 'none'} | ${service.problems.join(', ') || 'no problems'} | ${await screen()}`;
@@ -270,18 +271,18 @@ async function drive(ctx, service, program, how, S, servers) {
   await m.page.click('#agentGrid [data-act="claude"]');
   await m.page.click('.tab[data-tab="terminals"]');
   // Its input box's last line, whichever of its forms this version draws.
-  await step('a real Claude Code started in the pane and is waiting for a prompt', await shows(/\? for shortcuts|shift\+tab to cycle|mode on/));
+  await step('a real Claude Code started in the pane and is waiting for a prompt', await shows('? for shortcuts', 'shift+tab to cycle', 'mode on'));
   for (const kind of KINDS) {
     await m.page.click('.xterm-screen');
     await m.page.keyboard.type(PROMPTS[kind]);
     await sleep(500);
     await m.page.keyboard.press('Enter');
-    await step(`${kind}: Claude Code asks for permission to start the server`, await shows(/Do you want to proceed\?/));
+    await step(`${kind}: Claude Code asks for permission to start the server`, await shows('Do you want to proceed?'));
     await sleep(2000); // Claude Code takes no answer in the first moment a question is up
     await m.page.keyboard.press('1');
     await step(`${kind}: allowed in the pane, the server starts`, await until(() => serverOf(work, kind)));
     servers.push(serverOf(work, kind));
-    await step(`${kind}: and Claude Code goes on`, await shows(new RegExp(DONE[kind].replace(/\./g, '\\.'))));
+    await step(`${kind}: and Claude Code goes on`, await shows(DONE[kind]));
   }
   await sleep(3000); // the shell that let go of its server has ended by now
   const alive = [];
