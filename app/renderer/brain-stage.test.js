@@ -1280,7 +1280,7 @@ process.stdout.write('\nPause on the working card: one Esc, and the node says "P
   const staleSilent = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', lastOutputAt: early + 1000, statusSince: NOW - 2 * MIN, lastWorkingAt: NOW - 40 * MIN }), NOW), { at: early });
   eq([staleSilent.keep, staleSilent.task.state, staleSilent.task.word], [true, 'idle', B.PAUSE_SENT_WORD], 'the Esc left the status working, aged into stale unknown, 20+ minutes silent: still "Pause sent", never a false Needs you');
   const stale = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', statusSince: NOW }), NOW), { at });
-  eq([stale.keep, stale.task.word], [true, B.PAUSE_SENT_WORD], 'a stale unknown from working, not yet silent long: "Pause sent"');
+  eq([stale.keep, stale.task.state, stale.task.word], [true, 'working', B.PAUSE_SENT_WORD], 'a stale unknown from working, not yet silent long: Working, "Pause sent"');
   const tries = B.pauseMark(B.buildTask(pane('p1', 'working', { failedTries: 5 }), NOW), { at });
   eq([tries.keep, tries.task.state, tries.task.word], [false, 'needs', 'Stalled'], 'a stall on failed tries shows Stalled, and the mark goes');
   const failedTurn = B.pauseMark(B.buildTask(pane('p1', 'turn ended', { statusSince: NOW, receiptOutcome: 'failed' }), NOW), { at });
@@ -1337,6 +1337,12 @@ process.stdout.write('\nDOM: the In-focus Pause sends Esc only on Blue\'s own cl
     live.w1 = pane('w1', 'turn ended', { title: 'Build the stage', statusSince: t });
     stage.update(Object.values(live));
     eq([stage.state().tasks.find((x) => x.id === 'w1').state, word('w1')], ['idle', B.PAUSED_WORD], 'once its turn stops: grey "Paused by you"');
+    // The Activity list notes each pane's own state, in update() as in noteActivity(), so a paused pane
+    // read by both in turn adds no line, and its Pause words stay on the node only.
+    const actsBefore = stage.state().activity.length;
+    stage.noteActivity(Object.values(live)); stage.update(Object.values(live)); stage.noteActivity(Object.values(live)); stage.update(Object.values(live));
+    eq(stage.state().activity.length, actsBefore, 'a paused pane read in turn by update() and noteActivity() adds no Activity line');
+    assert(!stage.state().activity.some((a) => a.word === B.PAUSE_SENT_WORD || a.word === B.PAUSED_WORD), 'and the Activity list never shows a Pause word');
     assert(!byId(host, 'makoStageLines').children.some((l) => l.attrs['data-line'] === 'ended'), 'a paused node gets no line from the shark');
     nodeOf('w1').click();
     const chip = byId(host, 'makoBrainRight').all((n) => /mk-chip/.test(n.className))[0];

@@ -380,7 +380,6 @@
     if (task.receiptFailed || /^Waiting for reset/.test(task.word)) return { task, keep: false };
     if (task.state === 'held') return { task, keep: true };
     if (task.state === 'working') return { task: Object.assign({}, task, { word: PAUSE_SENT_WORD }), keep: true };
-    if (task.staleWorking) return grey(PAUSE_SENT_WORD);
     if (task.status === 'turn ended' || task.status === 'idle') return grey(PAUSED_WORD);
     return { task, keep: false };
   }
