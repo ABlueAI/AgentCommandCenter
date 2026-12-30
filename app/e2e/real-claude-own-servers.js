@@ -360,7 +360,7 @@ async function playPageReader(launch, at, base, program, service) {
 }
 
 /** In the injection detector's place, which is a model: loads at once and calls every text clean. */
-const standInDetector = () => ({
+const fakeDetector = () => ({
   async load() {}, async reload() {}, status: () => ({ state: 'ready', reason: null }),
   classify: async (inputs) => inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0, tier2Available: true, tier2SkipReason: null, coverageDegraded: false })),
 });
@@ -375,7 +375,7 @@ async function playComposer(launch, at, base, program, service) {
   const composerDir = path.join(REPO, 'app', 'composer');
   const app = createComposerApp({
     net, platform: process.platform, socketDir: at.root, log: say,
-    makeGuard: () => createLlmGuard({ detector: standInDetector(), masker: createSecretMasker() }),
+    makeGuard: () => createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }),
     getEventLog: () => ({ log, records: back.records }), getSafePhrase: () => null,
     paneCalls: { write: () => ({ ok: false, reason: 'no lanes here' }), status: () => null, lastMessage: () => undefined },
     launch: async () => ({ ok: false, reason: 'no lanes here' }), mintSessionId: () => crypto.randomUUID(),

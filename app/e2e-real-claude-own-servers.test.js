@@ -75,6 +75,17 @@ async function main() {
 
   const code = e2e.mainLaunchCode();
   assert(code.FENCED_ROLES.has('page-reader') && typeof code.buildAgentCommand === 'function' && typeof code.appsOffDefinition === 'function', 'main.js\'s own launch code can still be read here');
+  // The check carries a detector that calls every text clean, so Mako itself may never load it
+  // (composer/inspector-rig.test.js keeps the Composer's rig out the same way).
+  const loaders = [];
+  (function walk(dir) {
+    for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (f.isDirectory()) { if (!['node_modules', '.git', '.worktrees', 'dist', 'source-material'].includes(f.name)) walk(path.join(dir, f.name)); continue; }
+      if (!f.name.endsWith('.js') || f.name.endsWith('.test.js')) continue;
+      if (/(require|import)\b[^;\n]*['"`/]real-claude-own-servers/.test(fs.readFileSync(path.join(dir, f.name), 'utf8'))) loaders.push(f.name);
+    }
+  })(__dirname);
+  assert(loaders.length === 0 && !Object.keys(e2e).some((k) => /detector/i.test(k)), `no app file loads this check, and it doesn't hand out its stand-in detector (${loaders.join(', ') || 'none'})`);
 
   process.stdout.write('\nthe checks\n');
   for (const l of e2e.LAUNCHES) assert(bad(l.id, () => {}).length === 0, `${l.id}: all pass when everything is right`);
