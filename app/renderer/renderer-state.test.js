@@ -122,6 +122,7 @@ function setup(overrides = {}, windowExtras = {}) {
   const window = {
     addEventListener: noop,
     ccAgentTokenView: require('./agent-token-view'),
+    ccClickRefusal: require('./click-refusal'),
     ccAudioModuleHealth: require('./audio-module-health'),
     ccAuthorityChoice: require('./authority-choice'),
     ccClipboardConsumer: require('./clipboard-consumer'),
