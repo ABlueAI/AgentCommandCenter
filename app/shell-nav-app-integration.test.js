@@ -316,6 +316,11 @@ assert(pa.refusalLogged === true, 'and the refusal is in Logs');
 eq(pa.writesOnResume, 0, 'Resume all sends nothing');
 assert(pa.bannerAfterResume === false, 'and the banner goes');
 eq([pa.keyboardPaused, pa.keyboardResumed, pa.keyboardRefusals], [true, true, 0], '#834: Enter on the focused Pause all, then on Resume all, still pauses and resumes, with no refusal');
+eq(pa.composerClicks, [true, false, true, false], 'S80 part 3: each Pause all and Resume all click is passed on to the Composer once');
+eq([pa.composerBanner, pa.composerSince], [true, '2026-12-28T08:30:00Z'], 'a pause the Composer makes shows the banner, with the Composer\'s own time');
+eq(pa.composerWrites, [[pa.working, '\u001b']], 'and sends one Esc to Blue\'s working pane');
+assert(pa.composerStuck === true, 'a Composer that will not resume puts the banner back and says so');
+eq([pa.composerResumed, pa.composerCalls], [true, [false, false]], 'and Resume all lifts it, with no pause told back');
 eq([pa.panel && pa.panel.state, pa.panel && pa.panel.hasInterrupt], ['working', true], 'S19: selecting a working pane puts its In-focus card in the right panel');
 assert(pa.panel && pa.panel.shown === pa.panel.wide, `the panel shows on a window at least 1280 px wide, and is hidden on a narrower one (wide: ${pa.panel && pa.panel.wide}, shown: ${pa.panel && pa.panel.shown})`);
 eq(pa.interruptSyntheticWrites, [], 'a click from page code (isTrusted false) sends no Esc (#827 item 6)');
@@ -323,6 +328,10 @@ assert(pa.interruptSyntheticLogged === true, 'and its refusal (not-blue-click) i
 eq(pa.interruptWrites, [[pa.working, '\u001b']], 'Blue\'s own click on Interrupt sends exactly one Esc, to that pane');
 eq(pa.interruptKills, [], 'and kills nothing');
 eq(pa.stallTag, ['stalled · 5 failed tries|status'], 'S19: five failed turns put "stalled" in that pane\'s real header');
+
+const co = S.composerPausedOpen || {};
+eq([co.banner, co.calls, co.writes], [true, [], []], 'S80 part 3: Mako opened with the Composer paused shows the banner and why, sends no Esc and tells nothing back');
+eq(co.told, [true], 'and a saved pause the Composer does not know is passed on to it');
 
 process.stdout.write('\nS19: a restored pause and the Resume offer\n');
 const pr = S.pausedResume || {};
