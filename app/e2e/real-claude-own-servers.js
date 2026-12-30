@@ -46,7 +46,6 @@ const { createComposerPaneHost } = require('../composer/composer-pane-host');
 const { PANE_REF_ENV } = require('../composer/composer-wiring');
 const { SERVER_NAME } = require('../composer/dispatch-server');
 const { createEventLog } = require('../composer/event-log');
-const { standInDetector } = require('../composer/inspector-rig');
 const { createLlmGuard } = require('../composer/llm-guard/guard');
 const { createSecretMasker } = require('../composer/llm-guard/secrets');
 const connectorLaunch = require('../connector-launch');
@@ -359,6 +358,12 @@ async function playPageReader(launch, at, base, program, service) {
   for (const k of [ROLE_ARG_ENV, ROLE_SETTINGS_ENV]) if (env[k]) env[k] = env[k].replace(/(\\*)"/g, (m, b) => `${b.slice(0, (b.length - 1) / 2)}"`);
   return run('/bin/sh', ['-c', `exec ${command.replace(/\$env:([A-Z_]+)/g, '"$$$1"')}`], at.dir, env, service);
 }
+
+/** In the injection detector's place, which is a model: loads at once and calls every text clean. */
+const standInDetector = () => ({
+  async load() {}, async reload() {}, status: () => ({ state: 'ready', reason: null }),
+  classify: async (inputs) => inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0, tier2Available: true, tier2SkipReason: null, coverageDegraded: false })),
+});
 
 /** The Composer pane as main.js wires it, with a program started without a terminal in the PTY's place. */
 async function playComposer(launch, at, base, program, service) {
