@@ -46,7 +46,7 @@
     return { column: first % cols, row: Math.floor(first / cols), length: last - first + 1 };
   }
 
-  function installMouseTrackingSelectionFallback({ term, element, remember, onCapture }) {
+  function installMouseTrackingSelectionFallback({ term, element, remember, onCapture, onKeptPress }) {
     if (!term || !element || typeof element.addEventListener !== 'function') {
       throw new Error('TTS mouse-selection fallback requires a terminal and element');
     }
@@ -55,6 +55,7 @@
       throw new Error('TTS mouse-selection fallback requires an owner document');
     }
     let dragStart = null;
+    let disposed = false;
 
     const currentCell = (event) => {
       const screen = term.element && term.element.querySelector('.xterm-screen');
@@ -63,7 +64,23 @@
       return pointerToBufferCell(event, screen.getBoundingClientRect(), term.cols, term.rows, viewportY);
     };
 
+    // S74: xterm reports the mouse to a program that asked for it (Claude Code does), and every report
+    // clears xterm's selection. So while text is selected, a hover and a right press stay in Mako: the
+    // text can be copied with Ctrl+C or a right-click. A left press, the wheel or a key ends the selection.
+    const keepsSelection = (event) => {
+      const mode = term.modes && term.modes.mouseTrackingMode;
+      return !!mode && mode !== 'none' && !!event && !!term.getSelection()
+        && (event.type === 'mousemove' ? event.buttons === 0 : event.button === 2);
+    };
+    const onMouseMove = (event) => { if (keepsSelection(event)) event.stopPropagation(); };
+
     const onMouseDown = (event) => {
+      if (keepsSelection(event)) {
+        event.stopPropagation();
+        // The pane's own mousedown handler, which makes it the active pane, no longer sees this press.
+        if (typeof onKeptPress === 'function') onKeptPress();
+        return;
+      }
       dragStart = null;
       const mode = term.modes && term.modes.mouseTrackingMode;
       if (!event || event.button !== 0 || event.shiftKey || !mode || mode === 'none') return;
@@ -81,17 +98,22 @@
       if (typeof term.getSelection === 'function' && term.getSelection()) return;
       const range = resolveDragSelection(start, currentCell(event), term.cols);
       if (!range) return; // same-cell click: preserve normal agent-TUI interaction
-      term.select(range.column, range.row, range.length);
-      const text = term.getSelection();
+      const take = () => { term.select(range.column, range.row, range.length); return term.getSelection(); };
+      const text = take();
       if (typeof remember === 'function') remember(text);
       if (typeof onCapture === 'function') onCapture(text.length);
+      // This listener runs before xterm's, which reports the same release and so clears the selection.
+      setTimeout(() => { if (!disposed && !dragStart && !term.getSelection()) take(); }, 0);
     };
 
     element.addEventListener('mousedown', onMouseDown, true);
+    element.addEventListener('mousemove', onMouseMove, true);
     doc.addEventListener('mouseup', onMouseUp, true);
     return {
       dispose() {
+        disposed = true;
         element.removeEventListener('mousedown', onMouseDown, true);
+        element.removeEventListener('mousemove', onMouseMove, true);
         doc.removeEventListener('mouseup', onMouseUp, true);
         dragStart = null;
       },

@@ -828,11 +828,13 @@ async function openInAppTerminal(opts = {}) {
   // PowerShell and agent panes now use the same pane-local handoff.
   const selectionDisposable = term.onSelectionChange(rememberSpeakSelection);
   termBody.addEventListener('pointerdown', () => speakSelectionMemory.clear(), true);
+  const makeActivePane = () => { activeTermId = id; term.focus(); if (controlFocus) controlFocus.select(id); };
   const mouseSelectionFallback = window.ccTTSSelection.installMouseTrackingSelectionFallback({
     term,
     element: termBody,
     remember: (text) => speakSelectionMemory.remember(text),
     onCapture: (charCount) => appendLog(`[tts] mouse-mode selection captured: pane=${id} role=${role || 'shell'} chars=${charCount}\n`),
+    onKeptPress: makeActivePane,
   });
   pane.addEventListener('mouseup', rememberSpeakSelection);
   speakBtn.addEventListener('pointerdown', (event) => {
@@ -1050,8 +1052,7 @@ async function openInAppTerminal(opts = {}) {
   pane.querySelector('.x').onclick = closeThisPane;
   pane.addEventListener('mousedown', (event) => {
     if (event.target.closest('.spk, .copy-out, .max')) return;
-    activeTermId = id; term.focus();
-    if (controlFocus) controlFocus.select(id);
+    makeActivePane();
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
