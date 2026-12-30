@@ -77,15 +77,18 @@ function createLaneTokens(deps) {
     let bytes = 0;
     let files = 0;
 
-    function add(line) {
+    function add(line, other) {
       if (!line.trim()) return;
       const u = usageOf(line);
       if (!u) return;
+      if (other) throw new Unknown('unexpected-file');
       const had = replies.get(u.id);
       replies.set(u.id, had ? had.map((n, i) => Math.max(n, u.counts[i])) : u.counts);
     }
 
-    async function readFile(file) {
+    // other: a file under a name not known here. Without a reply in it (a workflow's journal.jsonl) it is no
+    // session record and changes nothing; with one, a part would be left out unseen, so: no number.
+    async function readFile(file, other) {
       if (++files > max.files) throw new Unknown('too-many-files');
       const h = await fsp.open(file, 'r');
       try {
@@ -101,7 +104,7 @@ function createLaneTokens(deps) {
           let from = 0;
           for (let nl = buf.indexOf(10); nl !== -1 && nl < bytesRead; nl = buf.indexOf(10, from)) {
             const piece = buf.subarray(from, nl);
-            add((parts.length ? Buffer.concat([...parts, piece]) : piece).toString('utf8'));
+            add((parts.length ? Buffer.concat([...parts, piece]) : piece).toString('utf8'), other);
             parts = [];
             held = 0;
             from = nl + 1;
@@ -112,12 +115,12 @@ function createLaneTokens(deps) {
             parts.push(Buffer.from(buf.subarray(from, bytesRead)));
           }
         }
-        if (parts.length) add(Buffer.concat(parts).toString('utf8'));
+        if (parts.length) add(Buffer.concat(parts).toString('utf8'), other);
       } finally { await h.close(); }
     }
 
-    // Links are never followed: a worker can write here, and only this session's own files count. A link,
-    // or a record under a name not known here, would leave a part out unseen, so it means no number.
+    // Links are never followed: a worker can write here, and only this session's own files count. A link
+    // could hide a part of the record, so it means no number.
     const is = async (p, kind) => {
       inTime();
       let st;
@@ -131,7 +134,8 @@ function createLaneTokens(deps) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) await readAgents(p, depth + 1);
         else if (e.isFile() && AGENT_FILE.test(e.name)) await readFile(p);
-        else if (!e.isFile() || e.name.endsWith('.jsonl')) throw new Unknown('unexpected-file');
+        else if (!e.isFile()) throw new Unknown('unexpected-file');
+        else if (e.name.endsWith('.jsonl')) await readFile(p, true);
       }
     }
 

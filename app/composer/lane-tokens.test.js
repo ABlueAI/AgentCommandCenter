@@ -70,12 +70,13 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
       [MAIN]: lines(reply('msg_1', usage(1, 1, 1, 1))),
       [`${AGENTS}/agent-a1.jsonl`]: agent,
       [`${AGENTS}/workflows/wf_1/agent-b2.jsonl`]: lines(reply('msg_b', usage(100, 0, 0, 0))),
+      [`${AGENTS}/workflows/wf_1/journal.jsonl`]: lines({ type: 'started', key: 'a' }, { type: 'result', key: 'a', result: { usage: { input_tokens: 5000 } } }),
       [`${AGENTS}/agent-a1.meta.json`]: '{"not":"counted"}',
       [`C--work-lane-1/${SID}/tool-results/x.txt`]: 'x',
       [`C--work-lane-1/${OTHER}.jsonl`]: lines(reply('msg_o', usage(5000, 0, 0, 0))),
       [`C--work-lane-1/${OTHER}/subagents/agent-c3.jsonl`]: lines(reply('msg_c', usage(5000, 0, 0, 0))),
     }));
-    assert(r.ok && r.tokens === 133 && r.cached === 11, 'subagents count, a reply copied into one counts once, another session does not count', r);
+    assert(r.ok && r.tokens === 133 && r.cached === 11, 'subagents count, a workflow\'s journal does not, a reply copied into one counts once, another session does not count', r);
     const two = await read(projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), [`C--other/${SID}.jsonl`]: lines(reply('msg_1', usage(1, 0, 0, 0)), reply('msg_2', usage(5, 0, 0, 0))) }));
     assert(two.ok && two.tokens === 6, 'a session kept in two folders is added up without counting a reply twice', two);
     const dir = projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), 'elsewhere/agent-z.jsonl': lines(reply('msg_z', usage(900, 0, 0, 0))) });
@@ -96,7 +97,7 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
     const outside = await read(top);
     assert(!outside.ok && outside.reason === 'no-record', 'nor a linked project folder', outside);
     const renamed = await read(projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), [`${AGENTS}/helper-a.jsonl`]: lines(reply('msg_a', usage(1, 0, 0, 0))) }));
-    assert(unexpected(renamed), 'a record under a name not known here means no number', renamed);
+    assert(unexpected(renamed), 'replies in a file under a name not known here mean no number', renamed);
   }
 
   process.stdout.write('\nNo number unless the whole record was read\n');
