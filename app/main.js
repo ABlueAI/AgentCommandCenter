@@ -1513,6 +1513,9 @@ handleTrustedIpc('crew-presets-list', () => {
   if (!crewPresets) crewPresets = createCrewPresets({ settingsDir: app.getPath('userData') });
   return crewPresets.list();
 });
+// S74: true when another Mako holds this profile (opened twice, or the last one is still closing).
+// The renderer asks once the Resume offer was refused, so Blue sees it on screen, not only in Logs.
+handleTrustedIpc('profile-in-use', () => sessionMemoryLease?.reason === sessionMemoryMod.REASON.PROFILE_BUSY);
 // Build identity for the Terminals bar and window title (build-info.js): this checkout's version,
 // branch and commit, read once on first request. Non-sensitive by construction.
 let buildInfoPromise = null;
