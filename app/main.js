@@ -2727,15 +2727,29 @@ ipcMain.handle('review-diff', async (e, req) => {
   // The diff starts at the newest commit this checkout shares with the base branch, here or on origin
   // as last fetched, not at the base's tip: work merged there after the agent started would otherwise
   // show as undone by the agent, and a base this PC hasn't pulled yet as the agent's own work.
-  let diff;
+  const gitRead = (args) => runHelper('git', ['-C', dir.dir, ...args], { env: gitEnv, windowsHide: true });
+  // In the middle of a merge, HEAD doesn't hold what the files already do, so the merged work would
+  // show as the agent's own. Git answers 1 when there is no merge.
+  try {
+    await gitRead(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
+    return refuse('This agent is in the middle of a merge. Let it finish, then press Review again.');
+  } catch (error) {
+    if (!error || error.code !== 1) return refuse('git-merge-check-failed', helperError(error) + helperDetail(error));
+  }
+  let start;
   try {
     const known = [`refs/heads/${base}`, `refs/remotes/origin/${base}`];
-    const refs = (await runHelper('git', ['-C', dir.dir, 'for-each-ref', '--format=%(refname)', ...known],
-      { env: gitEnv, windowsHide: true })).split(/\r?\n/).filter((name) => known.includes(name));
+    const refs = (await gitRead(['for-each-ref', '--format=%(refname)', ...known])).split(/\r?\n/).filter((name) => known.includes(name));
     if (!refs.length) return refuse('git-diff-failed', `no branch ${base}`);
-    const start = (await runHelper('git', ['-C', dir.dir, 'merge-base', '--end-of-options', 'HEAD', ...refs],
-      { env: gitEnv, windowsHide: true })).trim();
-    if (!/^[0-9a-f]{40,64}$/.test(start)) return refuse('git-diff-failed', 'git named no shared commit');
+    start = (await gitRead(['merge-base', '--end-of-options', 'HEAD', ...refs])).trim();
+  } catch (error) {
+    // merge-base answers 1, with no words, when the two share no commit.
+    if (error && error.code === 1) return refuse('git-diff-failed', `no commit shared with ${base}`);
+    return refuse('git-diff-failed', `start of the change set: ${helperError(error)}${helperDetail(error)}`);
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(start)) return refuse('git-diff-failed', 'git named no shared commit');
+  let diff;
+  try {
     diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
       start, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {

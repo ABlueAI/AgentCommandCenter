@@ -71,6 +71,8 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
       // An array gives one answer per run, in order (the config is listed before and after, #809).
       const answer = Array.isArray(stdout[operation]) ? stdout[operation].shift() : stdout[operation];
       if (answer instanceof Error) throw answer;
+      // No merge is under way unless a test says so: git then answers 1.
+      if (operation === 'rev-parse' && answer === undefined) throw Object.assign(new Error('no MERGE_HEAD'), { code: 1 });
       return answer ?? { config: BASE_LISTING, 'for-each-ref': 'refs/heads/main\n', 'merge-base': START + '\n' }[operation] ?? '';
     },
     fs: { writeFileSync(file, text, encoding) {
@@ -85,16 +87,17 @@ for (const [operation, expected, commands] of [
   ['check-ref-format', 'git-ref-check-failed', ['check-ref-format']],
   ['config', 'git-config-check-failed', ['check-ref-format', 'config']],
   ['ls-files', 'git-untracked-check-failed', ['check-ref-format', 'config', 'ls-files']],
-  ['for-each-ref', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'for-each-ref']],
-  ['merge-base', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'for-each-ref', 'merge-base']],
-  ['diff', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'for-each-ref', 'merge-base', 'diff']],
+  ['rev-parse', 'git-merge-check-failed', ['check-ref-format', 'config', 'ls-files', 'rev-parse']],
+  ['for-each-ref', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref']],
+  ['merge-base', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref', 'merge-base']],
+  ['diff', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref', 'merge-base', 'diff']],
 ]) {
   test('review-diff refuses a Git failure in ' + operation, async () => {
     const rig = reviewDiff({ failAt: operation, code: 'EIO' });
     const result = await rig.run();
     assert.equal(result.ok, false);
     assert.equal(result.error, expected);
-    assert.equal(result.detail, 'EIO');
+    assert.equal(result.detail, ['for-each-ref', 'merge-base'].includes(operation) ? 'start of the change set: EIO' : 'EIO');
     assert.deepEqual(rig.commands, commands);
     assert.deepEqual(rig.writes, []);
   });
@@ -102,6 +105,7 @@ for (const [operation, expected, commands] of [
 
 for (const [what, stdout, detail] of [
   ['the base branch is neither here nor on origin', { 'for-each-ref': '' }, 'no branch main'],
+  ['the branch shares no commit with main', { 'merge-base': Object.assign(new Error('exit 1'), { code: 1 }) }, 'no commit shared with main'],
   ['git names no shared commit', { 'merge-base': '\n' }, 'git named no shared commit'],
 ]) {
   test('review-diff refuses, and runs no diff, when ' + what, async () => {
@@ -129,7 +133,7 @@ test('review-diff ignores its own artifact and writes nothing for an empty diff'
   assert.equal(result.ok, true);
   assert.equal(result.empty, true);
   assert.equal(result.fileName, '.agent-review.diff');
-  assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'for-each-ref', 'merge-base', 'diff', 'config']);
+  assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref', 'merge-base', 'diff', 'config']);
   assert.deepEqual(rig.writes, []);
 });
 
@@ -152,7 +156,7 @@ test('review-diff runs every git with a minimal environment and the worktree dri
   });
   const result = await rig.run();
   assert.equal(result.ok, true);
-  assert.deepEqual(rig.runs.map((r) => r.operation), ['check-ref-format', 'config', 'ls-files', 'for-each-ref', 'merge-base', 'diff', 'config']);
+  assert.deepEqual(rig.runs.map((r) => r.operation), ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref', 'merge-base', 'diff', 'config']);
   for (const { operation, env } of rig.runs) {
     assert.ok(env, operation + ' gets an explicit environment');
     assert.equal(env.Path, 'C:\\fixture\\bin', operation + ' keeps the path git needs');
@@ -163,7 +167,7 @@ test('review-diff runs every git with a minimal environment and the worktree dri
       (_, i) => [env['GIT_CONFIG_KEY_' + i], env['GIT_CONFIG_VALUE_' + i]]));
     assert.equal(config.get('core.fsmonitor'), 'false', operation + ' turns off fsmonitor');
     assert.equal(config.get('protocol.allow'), 'never', operation + ' allows no transport');
-    const emptied = ['ls-files', 'for-each-ref', 'merge-base', 'diff'].includes(operation);
+    const emptied = ['ls-files', 'rev-parse', 'for-each-ref', 'merge-base', 'diff'].includes(operation);
     assert.equal(config.get('filter.lfs.clean'), emptied ? '' : undefined, operation + ': the listed filter');
     assert.equal(config.get('diff.word.textconv'), emptied ? '' : undefined, operation + ': the listed textconv');
     assert.equal(config.has('user.name'), false, operation + ' leaves other config alone');
@@ -182,7 +186,7 @@ test('review-diff refuses a diff when a program setting appeared in the config w
     const result = await rig.run();
     assert.equal(result.ok, false, added);
     assert.equal(result.error, 'git-config-changed', added);
-    assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'for-each-ref', 'merge-base', 'diff', 'config']);
+    assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'rev-parse', 'for-each-ref', 'merge-base', 'diff', 'config']);
     assert.deepEqual(rig.writes, [], 'no review file is written from that diff');
   }
   // A key that names no program, or one the first listing already had, changes nothing.

@@ -42,6 +42,55 @@ function loadHandler(registrar, channel, dependencies) {
   return handler;
 }
 
+test('review diff leaves out work already merged, and waits for a merge to end', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-handoff-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=Review Test', '-c', 'user.email=review@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
+  const save = (name, text) => { fs.writeFileSync(path.join(dir, name), text); git('add', name); git('commit', '-q', '-m', name); };
+  git('init', '-q', '-b', 'main');
+  save('shared.txt', 'start\n');
+  git('checkout', '-q', '-b', 'agent/x');
+  save('merged.txt', 'merged work\n');
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'Merge', 'agent/x');
+  save('shared.txt', 'by main\n');
+  git('checkout', '-q', 'agent/x');
+  save('later.txt', 'later work\n');
+
+  const handler = loadHandler('ipcMain.handle', 'review-diff', {
+    gitHardening: require('./git-hardening'),
+    spotlight: require('./spotlight'),
+    process,
+    launcherGate: { assess: () => ({ ok: true }) },
+    isLaunchRequest: () => true,
+    validBranchName,
+    launcherAuthorizer: { authorize: () => ({ ok: true, dir }) },
+    runHelper: async (name, args, options) => (await exec(name, args, options)).stdout,
+    refuseLaunch: (_launcher, reason, detail) => ({ ok: false, error: reason, detail }),
+    helperError: (error) => String(error.code),
+    helperDetail: () => '',
+  });
+  const artifact = path.join(dir, '.agent-review.diff');
+  const result = await handler({}, { worktree: dir });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const saved = fs.readFileSync(artifact, 'utf8');
+  assert.deepEqual([...saved.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]), ['later.txt'], 'only the work not merged yet');
+
+  git('merge', '-q', '--no-commit', '--no-ff', 'main');
+  const during = await handler({}, { worktree: dir });
+  assert.equal(during.ok, false);
+  assert.match(during.error, /in the middle of a merge/);
+  assert.equal(fs.readFileSync(artifact, 'utf8'), saved, 'and the earlier change set is untouched');
+  git('merge', '--abort');
+
+  git('checkout', '-q', '--orphan', 'unrelated');
+  git('commit', '-q', '-m', 'Unrelated');
+  const unrelated = await handler({}, { worktree: dir });
+  assert.equal(unrelated.error, 'git-diff-failed');
+  assert.equal(unrelated.detail, 'no commit shared with main');
+});
+
 test('review diff names untracked additions before claiming the checkout is empty or complete', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-handoff-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
