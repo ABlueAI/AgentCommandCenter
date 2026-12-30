@@ -12,6 +12,7 @@ const F = require('../scripts/lib/brain-format.js');
 const R = require('../scripts/lib/brain-recall.js');
 const check = require('../scripts/brain-check.js');
 const recall = require('../scripts/brain-recall.js');
+const C = require('../scripts/lib/brain-coverage.js');
 
 let passed = 0, failed = 0;
 function assert(condition, label) {
@@ -305,9 +306,238 @@ try {
   assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT]).code === 2, 'a run without the brain folder exits 2');
   assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', path.join(tmp, 'none')]).code === 2, 'a brain folder that doesn\'t exist exits 2');
 
+  process.stdout.write('\nno vault note dropped: the vault compared with the brain (--vault)\n');
+  // Written out here, never read from the code under test: the four made-up daily notes no brain
+  // note in the fixture cites.
+  const UNCITED = ['Daily/2026-10-10.md', 'Daily/2026-12-10.md', 'Daily/2026-12-14.md', 'Daily/2026-12-18.md'];
+  assert(C.monthsBefore('2026-12-24', 3) === '2026-09-24' && C.monthsBefore('2026-05-31', 3) === '2026-02-28' && C.monthsBefore('2026-02-15', 3) === '2025-11-15', 'three months back is counted in calendar months, the day clamped to a shorter month');
+  assert(C.targetKey('[[Daily/2026-10-10|the tenth]]') === 'daily/2026-10-10' && C.targetKey('[[2026-10-10#Morning]]') === '2026-10-10' && C.targetKey('Daily\\2026-10-10.MD') === 'daily/2026-10-10' && C.targetKey('./a.md') === 'a', 'a source names its note by link, link with folder, alias or heading, or path, in any case');
+  const cov = C.checkCoverage(VAULT, BRAIN, { since: '2026-09-01' });
+  assert(cov.inWindow === 29 && cov.accounted === 25 && cov.missing === 4 && JSON.stringify(cov.missingNotes) === JSON.stringify(UNCITED), 'each vault note no brain fact cites is named as missing, and only those');
+  const win = C.checkCoverage(VAULT, BRAIN, { since: '2026-09-24' });
+  assert(win.inWindow === 20 && win.outOfWindow === 9 && win.missing === 4, 'a note dated before the window is left out of it, and counted as left out');
+  // The pass files the four: one as an Unfiled note naming its original, the rest cited by a fact.
+  const full = copyBrain();
+  write(full, 'Unfiled/Tenth.md', '---\ntitle: "Tenth"\ntype: "brain-note"\nunfiled: "no-source"\noriginal: "Daily/2026-10-10.md"\n---\n\n# Tenth\n');
+  write(full, 'Archive/Boat/December.md', note({ title: 'December', type: 'brain-note', tier: 'archive', topic: 'Boat' },
+    '- [fact] Made-up fact one (source: [[2026-12-10]]; valid_at: 2026-12-10; trust: notes)\n- [fact] Made-up fact two (source: [[Daily/2026-12-14|the fourteenth]], Daily/2026-12-18.md; valid_at: 2026-12-14; trust: notes)'));
+  const all = C.checkCoverage(VAULT, full, { since: '2026-09-01' });
+  assert(all.missing === 0 && all.accounted === 29, 'an Unfiled note\'s original, a link with folder and alias, and a second source path each account for their note');
+  // An `original:` outside Unfiled/ doesn't count: only the pass's own unfiled notes name one.
+  const stray = copyBrain();
+  write(stray, 'Archive/Boat/Stray.md', note({ title: 'Stray', type: 'brain-note', tier: 'archive', topic: 'Boat', original: 'Daily/2026-10-10.md' }, '- [fact] Made-up (source: [[2026-09-01]]; valid_at: 2026-09-01; trust: notes)'));
+  assert(C.checkCoverage(VAULT, stray, { since: '2026-09-01' }).missingNotes.includes('Daily/2026-10-10.md'), 'an `original:` on a filed note accounts for nothing');
+  // A bare name two vault notes share points to neither; a path still does.
+  const twin = fs.mkdtempSync(path.join(tmp, 'twin-'));
+  write(twin, 'Work/Plan.md', '# Plan\n');
+  write(twin, 'Home/Plan.md', '# Plan\n');
+  write(twin, 'Loose.md', '---\ncreated: "2026-12-01"\n---\nMade-up.\n');
+  write(twin, 'Undated.md', 'Made-up, with no date.\n');
+  write(twin, 'Old.md', '---\ndate: "2026-01-05"\n---\nMade-up.\n');
+  const tb = fs.mkdtempSync(path.join(tmp, 'twinbrain-'));
+  write(tb, 'Archive/Plans/Plans.md', note({ title: 'Plans', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)\n- [fact] Made-up (source: Home/Plan.md; valid_at: 2026-12-01; trust: notes)'));
+  const tw = C.checkCoverage(twin, tb, { since: '2026-09-24' });
+  assert(JSON.stringify(tw.missingNotes) === JSON.stringify(['Loose.md', 'Undated.md', 'Work/Plan.md']), 'a shared bare name accounts for neither note; a path accounts for its own');
+  assert(tw.undated === 3 && tw.outOfWindow === 1 && tw.inWindow === 4, 'a note with no date in its name or front matter stays in the window (never dropped for lack of a date); a front-matter date before it leaves it out');
+  // A twin at the vault root: a bare link names neither it nor its twin; its path still names it.
+  const root = fs.mkdtempSync(path.join(tmp, 'root-'));
+  write(root, 'Plan.md', '# Plan\n');
+  write(root, 'Work/plan.md', '# Plan\n');
+  const rootB = fs.mkdtempSync(path.join(tmp, 'rootbrain-'));
+  write(rootB, 'Archive/Plans/Plans.md', note({ title: 'Plans', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(JSON.stringify(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missingNotes) === JSON.stringify(['Plan.md', 'Work/plan.md']), 'a bare link shared by a root note and a twin in a folder (names differing only in case) accounts for neither');
+  write(rootB, 'Archive/Plans/More.md', note({ title: 'More', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: Plan.md, [[work/PLAN]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missing === 0, 'a path, in any case, accounts for its own note');
+  // Codex on #988: a path means the note at that path, never one of the same name in a folder.
+  const one = fs.mkdtempSync(path.join(tmp, 'one-'));
+  write(one, 'Work/Plan.md', '# Plan\n');
+  const missingFor = (source) => {
+    const b = fs.mkdtempSync(path.join(tmp, 'oneb-'));
+    write(b, 'Archive/Plans/Plans.md', note({ title: 'Plans', type: 'brain-note', tier: 'archive', topic: 'Plans' }, `- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)`));
+    return C.checkCoverage(one, b, { since: '2026-09-24' }).missing;
+  };
+  assert(missingFor('Plan.md') === 1 && missingFor('[[Plan.md]]') === 0 && missingFor('[[Plan]]') === 0 && missingFor('Work/Plan.md') === 0, 'a path at the vault\'s top does not account for a note of that name in a folder; a link by its unique name, or its own path, does');
+  assert(missingFor('[[Plan|this/that]]') === 0 && missingFor('[[Plan#a/b]]') === 0, 'a slash in a link\'s alias or heading does not make it a path');
+  const orig = fs.mkdtempSync(path.join(tmp, 'orig-'));
+  write(orig, 'Unfiled/Plan.md', '---\ntitle: "Plan"\ntype: "brain-note"\nunfiled: "no-source"\noriginal: "Plan.md"\n---\n\n# Plan\n');
+  assert(C.checkCoverage(one, orig, { since: '2026-09-24' }).missing === 1, 'an `original:` path at the top does not account for it either');
+  // Codex on #988: only the pass's own notes account for one. A page Blue kept in the brain folder does not.
+  const own = fs.mkdtempSync(path.join(tmp, 'own-'));
+  const line = '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)\n';
+  write(own, 'My page.md', line);
+  write(own, 'Archive/Other.md', note({ title: 'Other', type: 'journal' }, line));
+  write(own, 'Unfiled/Other.md', '---\ntitle: "Other"\noriginal: "Work/Plan.md"\n---\n');
+  assert(C.checkCoverage(one, own, { since: '2026-09-24' }).missing === 1, 'a page that is not a brain note accounts for nothing');
+  assert(cli(check.main, [own, '--vault', one, '--since', '2026-09-24']).out.includes('missing: Work/Plan.md'), 'and the command names the note it would have hidden');
+  // A brain kept inside the vault is not counted as vault notes.
+  const inner = fs.mkdtempSync(path.join(tmp, 'inner-'));
+  fs.cpSync(VAULT, inner, { recursive: true });
+  fs.cpSync(full, path.join(inner, 'Brain'), { recursive: true });
+  const ic = C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' });
+  assert(ic.inWindow === 29 && ic.missing === 0, 'a brain folder inside the vault is left out of the vault\'s notes');
+  // Worker D's last look on #988 (2026-12-28): a page of Blue's own in a brain folder inside the vault is a vault note too.
+  write(inner, 'Brain/2026-12-20 idea.md', 'A made-up idea.\n');
+  const mine = C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' });
+  assert(mine.inWindow === 30 && JSON.stringify(mine.missingNotes) === JSON.stringify(['Brain/2026-12-20 idea.md']), 'a page of Blue\'s own inside the brain folder is named as missing until the brain cites it');
+  write(inner, 'Brain/Archive/Boat/Idea.md', note({ title: 'Idea', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[2026-12-20 idea]]; valid_at: 2026-12-20; trust: notes)'));
+  assert(C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' }).missing === 0, 'and is accounted for once a brain note cites it');
+  assert(C.checkCoverage(VAULT, own, { since: '2026-09-01' }).inWindow === 29, 'a brain folder outside the vault adds no notes to the vault');
+  // A wrong folder is refused, never "missing 0".
+  const same = cli(check.main, [BRAIN, '--vault', BRAIN]);
+  assert(same.code === 2 && same.out === '' && same.err.includes('the brain folder is the vault itself'), '--vault set to the brain folder itself exits 2 and says why');
+  const within = cli(check.main, [inner, '--vault', path.join(inner, 'Daily')]);
+  assert(within.code === 2 && within.out === '' && within.err.includes('the vault is inside the brain folder'), 'a vault inside the brain folder exits 2 and says why');
+  // An older note changed since the window's first day is named, but is not a failure.
+  const aged = fs.mkdtempSync(path.join(tmp, 'aged-'));
+  const stamp = (rel, day) => { write(aged, rel, 'Made-up.\n'); fs.utimesSync(path.join(aged, rel), new Date(`${day}T12:00:00Z`), new Date(`${day}T12:00:00Z`)); };
+  stamp('2026-01-05 kept.md', '2026-01-05'); stamp('2026-01-06 edited.md', '2026-12-20'); stamp('2026-01-07 cited.md', '2026-12-20');
+  const agedB = fs.mkdtempSync(path.join(tmp, 'agedbrain-'));
+  write(agedB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[2026-01-07 cited]]; valid_at: 2026-01-07; trust: notes)'));
+  const ag = C.checkCoverage(aged, agedB, { since: '2026-09-24' });
+  assert(ag.outOfWindow === 3 && ag.missing === 0 && JSON.stringify(ag.olderChangedNotes) === JSON.stringify(['2026-01-06 edited.md']), 'an older note whose file changed since, and that nothing cites, is named apart');
+  const agc = cli(check.main, [agedB, '--vault', aged, '--since', '2026-09-24']);
+  assert(agc.code === 0 && agc.out.includes('3 older left out, 1 of them changed since') && agc.out.includes('older, changed since 2026-09-24 (not a failure): 2026-01-06 edited.md'), 'the command lists it and still exits 0');
+  const agj = JSON.parse(cli(check.main, [agedB, '--vault', aged, '--since', '2026-09-24', '--json']).out);
+  assert(agj.vault.olderChanged === 1 && agj.vault.olderChangedNotes.length === 1, '--json carries it too');
+  // Review run 4 on #988: --only limits what is checked and printed; paths and unique names still come from the whole vault.
+  const only = C.checkCoverage(VAULT, full, { since: '2026-09-01', only: ['Daily'] });
+  const inDaily = F.listNotes(VAULT).filter((n) => n.startsWith('Daily/')).length;
+  assert(only.missing === 0 && only.inWindow === inDaily && only.notChecked === 29 - inDaily, 'with --only, notes cited or named by their path from the vault\'s top still count as kept, and the rest are counted as not checked');
+  const plans = C.checkCoverage(twin, tb, { since: '2026-09-24', only: ['work\\'] });
+  assert(JSON.stringify(plans.missingNotes) === JSON.stringify(['Work/Plan.md']) && plans.inWindow === 1, 'a name shared with a note outside --only still accounts for neither; only that folder\'s notes are printed');
+  const two = C.checkCoverage(twin, tb, { since: '2026-09-24', only: ['Work', 'Home'] });
+  assert(two.inWindow === 2 && two.missing === 1, '--only takes more than one folder');
+  fs.rmSync(path.join(inner, 'Brain', 'Archive', 'Boat', 'Idea.md'));
+  assert(JSON.stringify(C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01', only: ['Daily'] }).missingNotes) === JSON.stringify(['Brain/2026-12-20 idea.md']), 'a page of Blue\'s own in the brain folder is checked whatever --only says');
+  const oc = cli(check.main, [tb, '--vault', twin, '--since', '2026-09-24', '--only', 'Work', '--only', 'Home']);
+  assert(oc.code === 1 && oc.out.includes('missing: Work/Plan.md') && !oc.out.includes('Loose.md') && oc.out.includes('3 outside --only not checked'), 'the command takes --only twice and names nothing outside those folders');
+  for (const bad of ['None', '..', '.', 'Wor']) {
+    const b = cli(check.main, [tb, '--vault', twin, '--only', bad]);
+    assert(b.code === 2 && b.out === '' && b.err.includes('no note in the folder given to --only'), `--only ${bad}, which holds no note, exits 2, never "missing 0"`);
+  }
+  assert(cli(check.main, [BRAIN, '--only', 'Daily']).code === 2 && cli(check.main, [BRAIN, '--vault', VAULT, '--only']).code === 2, '--only without --vault, or without a folder, exits 2');
+  // A comma in a path, and an accent stored as one character or as two, still find their note.
+  const odd = fs.mkdtempSync(path.join(tmp, 'odd-'));
+  write(odd, 'Work/Boat, engine.md', 'Made-up.\n');
+  write(odd, 'Work/Cafe\u0301.md', 'Made-up.\n');
+  const oddB = fs.mkdtempSync(path.join(tmp, 'oddbrain-'));
+  write(oddB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: Work/Boat, engine.md; valid_at: 2026-12-01; trust: notes)\n- [fact] Made-up (source: [[Caf\u00e9]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missing === 0, 'a source path with a comma in it, and an accent stored another way, account for their notes');
+  // Codex on #988: a path with a comma is one source, so it can't account for the notes its pieces name.
+  write(odd, 'Work/Boat.md', 'Made-up.\n');
+  write(odd, 'engine.md', 'Made-up.\n');
+  assert(JSON.stringify(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missingNotes.sort()) === JSON.stringify(['Work/Boat.md', 'engine.md']), 'a path with a comma accounts for its own note only, never for notes named like its pieces');
+  fs.rmSync(path.join(odd, 'Work', 'Boat, engine.md'));
+  assert(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missing === 0, 'where no note has the whole path, the commas split a list of sources');
+  assert(JSON.stringify(C.splitSources('[[a, b]], c.md, [[d]]')) === JSON.stringify(['[[a, b]]', ' c.md', ' [[d]]']) && JSON.stringify(C.splitSources('[[a, b')) === JSON.stringify(['[[a', ' b']), 'a comma inside a link does not split it; one in a link never closed does');
+  const cm = fs.mkdtempSync(path.join(tmp, 'comma-'));
+  write(cm, 'Boat, engine.md', 'Made-up.\n'); write(cm, 'Work/Boat, engine.md', 'Made-up.\n');
+  const cmB = fs.mkdtempSync(path.join(tmp, 'commabrain-'));
+  write(cmB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[Boat, engine]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(cm, cmB, { since: '2026-09-24' }).missing === 2, 'a bare link with a comma, shared by two notes, still accounts for neither');
+  // Codex on #988 (2026-12-28): a web address with a comma, or an example fact in the front matter, accounts for no note.
+  const web = fs.mkdtempSync(path.join(tmp, 'web-'));
+  write(web, 'engine.md', 'Made-up.\n');
+  const webB = fs.mkdtempSync(path.join(tmp, 'webbrain-'));
+  const webFact = (source, extra = '') => write(webB, 'Core/Me.md', `---\ntitle: "Me"\ntype: "brain-note"\ntier: "core"\n${extra}---\n\n- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)\n`);
+  const webMissing = () => C.checkCoverage(web, webB, { since: '2026-09-24' }).missing;
+  for (const source of ['https://example.com/search?q=boat,engine.md', '[[Other]],HTTPS://example.com/a,engine.md,b']) {
+    webFact(source);
+    assert(webMissing() === 1, `a piece of a web address accounts for no note: ${source}`);
+  }
+  for (const source of ['https://example.com/a,b, engine.md', 'https://example.com/a,[[engine]]', 'engine.md,https://example.com/a,b', 'https://example.com/a , engine.md']) {
+    webFact(source);
+    assert(webMissing() === 0, `a note listed beside a web address still counts: ${source}`);
+  }
+  webFact('https://example.com', 'description: |\n  - [fact] An example (source: engine.md; valid_at: 2026-12-01; trust: notes)\n');
+  assert(webMissing() === 1, 'an example fact inside the front matter accounts for no note');
+  // A list of plain paths was slow with the first split (2.6 s for 40,000, growing with the square); links never closed are this one's own worst case.
+  const took = (s) => { const t0 = process.hrtime.bigint(); C.splitSources(s); return Number(process.hrtime.bigint() - t0) / 1e6; };
+  assert(took('a.md,'.repeat(200000)) < 1500 && took('[[x,'.repeat(200000)) < 1500 && took('a://b,'.repeat(200000)) < 1500 && took('a://b, '.repeat(200000)) < 1500 && took('a'.repeat(1000000)) < 1500 && took(`a://${','.repeat(1000000)}`) < 1500 && took(`a://${' '.repeat(1000000)}`) < 1500, 'a source of 200,000 commas, of 200,000 links never closed, or of as many web addresses, is split in one pass');
+  // A vault note that can't be read as text is still checked by name, and counted as unreadable.
+  const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
+  fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
+  fs.writeFileSync(path.join(badV, '2026-12-02.md'), Buffer.from([0xff, 0xfe, 0x00]));
+  const bb = fs.mkdtempSync(path.join(tmp, 'badbrain-'));
+  write(bb, 'Archive/Misc/Misc.md', note({ title: 'Misc', type: 'brain-note', tier: 'archive', topic: 'Misc' }, '- [fact] Made-up (source: [[Broken]]; valid_at: 2026-12-01; trust: notes)'));
+  const bc = C.checkCoverage(badV, bb, { since: '2026-09-24' });
+  assert(bc.inWindow === 2 && bc.unreadable === 2 && bc.undated === 1 && JSON.stringify(bc.missingNotes) === JSON.stringify(['2026-12-02.md']), 'an unreadable vault note stays in the window, is counted as unreadable, and is missing unless cited');
+  // Worker C's last look on #988 (2026-12-28), case 1: the brain's own note of that name makes a bare link unsure.
+  for (const inside of [true, false]) {
+    const ev = fs.mkdtempSync(path.join(tmp, 'engine-'));
+    write(ev, 'Work/Engine.md', 'Made-up.\n');
+    const eb = inside ? path.join(ev, 'Brain') : fs.mkdtempSync(path.join(tmp, 'enginebrain-'));
+    const cite = (source) => write(eb, 'Core/Me.md', note({ title: 'Me', type: 'brain-note', tier: 'core' }, `- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)`));
+    cite('[[Engine]]');
+    assert(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missing === 0, `brain ${inside ? 'inside' : 'outside'} the vault: a bare link names the one note of that name`);
+    write(eb, 'Archive/Boat/Engine.md', note({ title: 'Engine', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: https://example.com; valid_at: 2026-12-01; trust: notes)'));
+    assert(JSON.stringify(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missingNotes) === JSON.stringify(['Work/Engine.md']), 'and no longer does once the brain has its own note of that name');
+    cite('[[Work/Engine]]');
+    assert(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missing === 0, 'its path still does');
+  }
+  // Case 2: what is never read is named, and fails the run unless it is hidden from Obsidian too.
+  const over = fs.mkdtempSync(path.join(tmp, 'over-'));
+  const overB = fs.mkdtempSync(path.join(tmp, 'overbrain-'));
+  write(over, 'Work/Plan.md', 'Made-up.\n');
+  write(overB, 'Core/Me.md', note({ title: 'Me', type: 'brain-note', tier: 'core' }, '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)'));
+  write(over, '.obsidian/x.md', 'x\n'); write(over, '.trash/gone.md', 'x\n'); write(over, '.git/x.md', 'x\n'); write(over, '.empty/x.txt', 'x\n'); write(over, 'Work/photo.png', 'x');
+  const quiet = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(quiet.code === 0 && !quiet.out.includes('looked into') && !quiet.out.includes('hidden'), "Obsidian's and git's own folders, a hidden folder with no note and a picture are not named");
+  write(over, '.private/deep/note.md', 'Made-up.\n');
+  const hid = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(hid.code === 0 && hid.out.includes('; 1 hidden)') && hid.out.includes('hidden, not looked into (not a failure): .private\n'), 'a hidden folder that holds a note is named, and is not a failure');
+  write(over, 'Work/Old.markdown', 'Made-up.\n');
+  const away = fs.mkdtempSync(path.join(tmp, 'linked-'));
+  write(away, 'Secret.md', 'Made-up.\n');
+  fs.symlinkSync(away, path.join(over, 'Linked'), 'junction');
+  const gone = fs.mkdtempSync(path.join(tmp, 'gone-'));
+  fs.symlinkSync(gone, path.join(over, 'Gone'), 'junction');
+  fs.rmdirSync(gone);
+  const sk = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(sk.code === 1 && sk.out.includes('missing 0') && sk.out.includes('; 3 not looked into') && sk.out.includes('not looked into: Linked (a linked folder)\n') && sk.out.includes("not looked into: Gone (a link that can't be followed)\n") && sk.out.includes('not looked into: Work/Old.markdown (a .markdown file)\n'), 'a linked folder, a broken link and a .markdown file are each named, and the run exits 1');
+  assert(!sk.out.includes('Secret'), 'a linked folder is never read');
+  const skj = JSON.parse(cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--json']).out);
+  assert(skj.vault.skipped === 3 && skj.vault.skippedItems.length === 3 && skj.vault.hidden === 1 && skj.vault.hiddenItems[0] === '.private', '--json carries them');
+  const skc = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--counts']);
+  assert(skc.code === 1 && skc.out.includes('; 3 not looked into') && !skc.out.includes('Linked'), '--counts gives their number without a path');
+  const sko = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--only', 'Work']);
+  assert(sko.code === 1 && sko.out.includes('; 2 outside --only not checked; 1 not looked into') && !sko.out.includes('Linked') && !sko.out.includes('.private'), '--only names nothing outside its folder');
+  // Case 3: a vault folder with no note is refused, never "missing 0".
+  const none = fs.mkdtempSync(path.join(tmp, 'none-'));
+  const onlyBrain = fs.mkdtempSync(path.join(tmp, 'onlybrain-'));
+  fs.cpSync(overB, path.join(onlyBrain, 'Brain'), { recursive: true });
+  for (const [b, v, what] of [[overB, none, 'an empty vault folder'], [path.join(onlyBrain, 'Brain'), onlyBrain, 'a vault folder that holds only the brain']]) {
+    const e = cli(check.main, [b, '--vault', v]);
+    assert(e.code === 2 && e.out === '' && e.err.includes('the vault folder holds no note'), `${what} exits 2 and says why`);
+  }
+  // The exit code follows the vault check alone: a brain clean on its own fails on a missing note, and passes once every note is kept.
+  const cleanB = copyBrain();
+  fs.rmSync(path.join(cleanB, 'Unfiled'), { recursive: true, force: true });
+  assert(cli(check.main, [cleanB]).code === 0, 'the brain without its unfiled note passes the checker alone');
+  const m1 = cli(check.main, [cleanB, '--vault', VAULT, '--since', '2026-09-01']);
+  assert(m1.code === 1 && m1.out.includes('missing 4'), 'missing vault notes alone make the run exit 1');
+  write(cleanB, 'Archive/Boat/December.md', note({ title: 'December', type: 'brain-note', tier: 'archive', topic: 'Boat' },
+    '- [fact] Made-up one (source: [[2026-12-10]], [[2026-10-10]]; valid_at: 2026-12-10; trust: notes)\n- [fact] Made-up two (source: [[Daily/2026-12-14]], Daily/2026-12-18.md; valid_at: 2026-12-14; trust: notes)'));
+  const m0 = cli(check.main, [cleanB, '--vault', VAULT, '--since', '2026-09-01']);
+  assert(m0.code === 0 && m0.out.includes('missing 0'), 'with every vault note kept, the run exits 0');
+  // The command: counts, each missing path, exit 1; never a note's text.
+  const c1 = cli(check.main, [BRAIN, '--vault', VAULT, '--since', '2026-09-01']);
+  assert(c1.code === 1 && c1.out.includes('vault since 2026-09-01: 29 notes, accounted 25, missing 4') && UNCITED.every((r) => c1.out.includes(`missing: ${r}`)), 'brain-check --vault prints the counts and each missing note, and exits 1');
+  assert(!c1.out.includes('Coastway') && !c1.out.includes('outboard'), 'it prints no note\'s text');
+  const c2 = cli(check.main, [full, '--vault', VAULT, '--today', '2026-12-24', '--counts']);
+  assert(c2.out.includes('vault since 2026-09-24: 20 notes, accounted 20, missing 0') && !c2.out.includes('missing:'), '--today sets the 3-month window; --counts prints only the counts');
+  const c3 = cli(check.main, [full, '--vault', VAULT, '--since', '2026-09-01', '--json']);
+  const j3 = JSON.parse(c3.out);
+  assert(j3.vault && j3.vault.missing === 0 && Array.isArray(j3.vault.missingNotes), '--json carries the vault counts');
+  assert(cli(check.main, [BRAIN, '--since', '2026-09-01']).code === 2, '--since without --vault exits 2');
+  assert(cli(check.main, [BRAIN, '--vault', VAULT, '--since', '2026-13-01']).code === 2, 'a --since that isn\'t a date exits 2');
+  assert(cli(check.main, [BRAIN, '--vault']).code === 2, '--vault with no folder exits 2');
+  assert(cli(check.main, [BRAIN, '--vault', path.join(tmp, 'none')]).code === 2, 'a vault folder that doesn\'t exist exits 2');
+
   process.stdout.write('\nthe format note\n');
   const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'BRAIN-FORMAT.md'), 'utf8');
-  for (const word of [...F.TRUST_TIERS, ...F.UNFILED_REASONS, ...F.READ_FAILURES, 'valid_at', 'invalid_at', 'Brain/Core/', 'Brain/Archive/<topic>/', 'Brain/Unfiled/']) {
+  assert(/## What S89 still needs after this[\s\S]*--vault/.test(doc), "the pass's to-do list asks for the vault check");
+  for (const word of [...F.TRUST_TIERS, ...F.UNFILED_REASONS, ...F.READ_FAILURES, 'valid_at', 'invalid_at', 'Brain/Core/', 'Brain/Archive/<topic>/', 'Brain/Unfiled/', 'original:', '--vault']) {
     assert(doc.includes(word), `docs/BRAIN-FORMAT.md names ${word}`);
   }
 } finally {
