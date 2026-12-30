@@ -313,6 +313,31 @@ process.stdout.write('\nA damaged log\n');
   const m2 = laneMetrics({ state: 'ok', records: own, problems: [] });
   assert(m2.tasks.length === 40000 && m2.gaps.length === 0 && Date.now() - t2 < 5000, 'and as fast when every lane has a pane of its own', Date.now() - t2);
 }
+{
+  // A log full of refusals that all differ, alone and between starts. Comparing each with all the others took minutes.
+  const at = (i) => new Date(T0 + i * 100).toISOString();
+  const no = (i) => ({ ...refused('tier_needs_start', `lane l${i} is Tier 2: waits for Blue to say "start"`), at: at(i) });
+  const alone = Array.from({ length: 100000 }, (_, i) => no(i));
+  const mixed = alone.map((r, i) => (i % 2 ? { ...intent('start', 'z', { task_id: `t${i}`, tier: 2 }), at: at(i) } : r));
+  const held = alone.map((r, i) => (i % 2 ? { ...intent('send', 'one', { tier: 2 }), at: at(i) } : { ...refused('untrusted_needs_blue', `send_brief for lane one: ${i}`, { tool: 'send_brief', pane_id: 'p1' }), at: at(i) }));
+  const first = [{ ...intent('start', 'one'), at: at(0) }, { ...state('one', 'p1', 'starting'), at: at(0) }];
+  const t = Date.now();
+  const a = laneMetrics({ state: 'ok', records: alone, problems: [] });
+  const b = laneMetrics({ state: 'ok', records: mixed, problems: [] });
+  const c = laneMetrics({ state: 'ok', records: [...first, ...held], problems: [] });
+  const took = Date.now() - t;
+  assert(a.steps.approvals === 100000 && b.steps.approvals === 50000 && c.steps.approvals === 50000, 'every one of very many different refusals is counted', [a.steps, b.steps, c.steps]);
+  assert(took < 10000, 'and a log full of them doesn\'t hold Mako\'s window for minutes', took);
+}
+{
+  const records = [];
+  for (let i = 0; i < 150000; i++) {
+    const at = new Date(T0 + i * 10).toISOString();
+    records.push({ ...intent('start', `l${i}`), at }, { ...state(`l${i}`, `p${i}`, 'starting'), at }, { ...receipt(`p${i}`), at });
+  }
+  const m = laneMetrics({ state: 'ok', records, problems: [] });
+  assert(m.ok && m.tasks[0].ms === 149999 * 10, 'one task with very many reports still has its time', m.tasks[0]);
+}
 
 fs.rmSync(root, { recursive: true, force: true });
 process.stdout.write(`\nlane-metrics: ${passed} passed, ${failed} failed\n`);

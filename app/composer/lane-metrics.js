@@ -65,7 +65,7 @@ function laneMetrics(readBack, window) {
     const mine = byTask.get(t.task_id) || [];
     const ends = mine.map((l) => l.receiptAt).filter((x) => x !== null);
     const waiting = mine.filter((l) => l.owes && !l.ended).length;
-    const last = ends.length ? Math.max(...ends) : null;
+    const last = ends.length ? ends.reduce((a, b) => Math.max(a, b)) : null; // not a spread: that fails on very many
     const row = { task_id: t.task_id, started_at: iso(t.startedAt), last_receipt_at: iso(last), ms: null, waiting_lanes: waiting, steps: t.steps,
       unreadable_lanes: mine.filter((l) => l.owes && l.unreadable).length, ended_lanes: mine.filter((l) => l.owes && l.ended).length };
     if (t.startedAt === null) row.why = 'its start is not in this log';
@@ -99,7 +99,7 @@ function fold(records, gaps, from, to) {
   const byPane = new Map();
   const steps = { total: 0, needs_you: 0, approvals: 0, stalled: null, no_task: 0 };
   let inside = false; // whether this record is in the window
-  let asked = []; // refusals Blue has not answered yet: the same one, tried again, asks him once
+  const asked = openQuestions(); // refusals Blue has not answered yet: the same one, tried again, asks him once
   const taskOf = (id) => {
     if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false, active: false });
     if (inside) tasks.get(id).active = true;
@@ -135,17 +135,10 @@ function fold(records, gaps, from, to) {
         lane.owes = true;
         lane.unreadable = false;
         lane.ended = false;
-        const before = asked.length;
+        const before = asked.size();
         // A refused start names no task. So that another task's start doesn't use up its answer, a start answers
         // one such refusal at most, and only as its own task's first yes.
-        let used = task.allowed;
-        asked = asked.filter((a) => {
-          if (!answers(r, lane, a)) return true;
-          if (a.lane) { answered = true; return false; }
-          const keep = used;
-          used = true;
-          return keep;
-        });
+        answered = asked.answer(r, lane, !task.allowed);
         // The same yes can cover the task's other lanes, and a start that failed and is tried again.
         if (r.action === 'start' && needsHisWord(r)) {
           if (!task.allowed && before === 0) step('approvals', r.task_id);
@@ -181,8 +174,7 @@ function fold(records, gaps, from, to) {
       if (lane) lane.ended = true;
     } else if (r.kind === 'refusal' && ASKS_BLUE.has(r.code)) {
       const lane = touch(byPane.get(r.pane_id)) || null;
-      if (asked.some((a) => a.code === r.code && a.message === r.message && a.lane === lane)) continue;
-      asked.push({ code: r.code, message: r.message, lane });
+      if (!asked.add(r.code, r.message, lane)) continue;
       step('approvals', lane ? lane.task_id : null);
     } else if (r.kind === 'receipt') {
       if (r.receipt_state === 'none') continue; // it says there is no receipt
@@ -209,16 +201,59 @@ function fold(records, gaps, from, to) {
 const maxOpus = (r) => r.effort === 'max' && /^opus-/.test(r.model);
 const needsHisWord = (r) => r.tier === 2 || r.tier === 3 || maxOpus(r);
 
-// Whether this start, brief or resume shows that Blue answered a refusal, so that the same one after it is a
-// new question. Only work that could not go in without him does; when the log can't tell, it answers nothing,
-// and the count stays an "at least".
-function answers(r, lane, a) {
-  if (a.code === 'model_needs_ask') return r.action === 'start' && maxOpus(r);
-  if (r.tier === 1) return false; // it goes in by itself
-  // A brief with no outside text goes in by itself at any tier, and the log doesn't say which one this was.
-  if (a.lane) return a.lane === lane && !(a.code === 'untrusted_needs_blue' && r.action === 'send');
-  if (r.action !== 'start') return false;
-  return a.code === 'runtime_mode_escalation_denied' || new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`).test(a.message);
+// The refusals Blue has not answered yet, grouped by what can answer them: comparing each one with every
+// start and every other refusal would hold Mako's window for minutes on a log full of refusals.
+//
+// Only work that could not go in without him answers one, so that the same refusal after it is a new
+// question; when the log can't tell, it answers nothing, and the count stays an "at least".
+function openQuestions() {
+  const all = new Map(); // the refusal's own key -> it, so the same one is held once
+  const groups = new Map(); // what can answer it -> those refusals, oldest first
+  let seq = 0;
+  const groupsOf = (code, message, lane) => {
+    if (code === 'model_needs_ask') return [lane ? 'max, in a pane' : 'max'];
+    // A brief with no outside text goes in by itself at any tier, and the log doesn't say which one it was,
+    // so outside text is kept apart: a brief doesn't answer it.
+    if (lane) return [`${code === 'untrusted_needs_blue' ? 'outside text' : 'lane'} ${laneKey(lane.task_id, lane.lane_id)}`];
+    if (code === 'runtime_mode_escalation_denied') return ['after a receipt'];
+    // A refused start names its lane only in its words. A lookahead, so that "lane lane one" gives both names.
+    return [...new Set([...String(message).matchAll(/\blane (?=([a-z0-9_-]+))/g)].map((m) => `named ${m[1]}`))];
+  };
+  const close = (q) => {
+    all.delete(q.key);
+    for (const g of q.groups) { const set = groups.get(g); set.delete(q); if (!set.size) groups.delete(g); }
+  };
+  const closeAll = (g) => { const set = groups.get(g); for (const q of [...(set || [])]) close(q); return Boolean(set); };
+  return {
+    size: () => all.size,
+    // -> false when it is open already
+    add(code, message, lane) {
+      const key = JSON.stringify([code, message, lane ? [lane.task_id, lane.lane_id] : null]);
+      if (all.has(key)) return false;
+      const q = { key, seq: ++seq, groups: groupsOf(code, message, lane) };
+      all.set(key, q);
+      for (const g of q.groups) { if (!groups.has(g)) groups.set(g, new Set()); groups.get(g).add(q); }
+      return true;
+    },
+    // Takes out what this start, brief or resume shows he answered: every question tied to its pane's lane and,
+    // when `first`, the oldest one tied to none. -> whether one was tied to a lane
+    answer(r, lane, first) {
+      const own = laneKey(lane.task_id, lane.lane_id);
+      const start = r.action === 'start';
+      let tied = false;
+      if (start && maxOpus(r)) tied = closeAll('max, in a pane');
+      if (r.tier !== 1) { // Tier 1 goes in by itself
+        tied = closeAll(`lane ${own}`) || tied;
+        if (r.action !== 'send') tied = closeAll(`outside text ${own}`) || tied;
+      }
+      if (start && first) {
+        const could = [...(maxOpus(r) ? ['max'] : []), ...(r.tier !== 1 ? ['after a receipt', `named ${r.lane_id}`] : [])];
+        const oldest = could.map((g) => groups.get(g)).filter(Boolean).map((set) => set.values().next().value).sort((a, b) => a.seq - b.seq)[0];
+        if (oldest) close(oldest);
+      }
+      return tied;
+    },
+  };
 }
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
