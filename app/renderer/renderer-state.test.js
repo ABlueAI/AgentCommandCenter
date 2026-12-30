@@ -455,6 +455,33 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   assert.notEqual(env.document.activeElement, rowX('W/one'), 'a disabled Remove is not focused after the rebuild');
 });
 
+test('#1277 Open in VS Code, Open Terminal and Remove say on screen why they refuse, and nothing when they work', async () => {
+  let answer;
+  const alerts = [];
+  const env = setup({
+    listWorktrees: async () => [{ path: 'R & D', branch: 'main' }, { path: 'W/live', branch: 'agent/live', head: 'a'.repeat(40) }],
+    agentPrs: async () => ({ ok: true, prs: [] }),
+    openVscode: async () => answer, openTerminal: async () => answer, removeAgent: async () => answer,
+  });
+  env.evaluate('globalThis.alerts = []; alert = (m) => { alerts.push(m); };');
+  const said = () => { alerts.push(...env.evaluate('alerts.splice(0)')); return alerts.splice(0); };
+  await env.evaluate("onRepoChange('R & D')");
+  const card = env.document.querySelector('#agentGrid').querySelectorAll('.card')[0];
+  const press = async (act) => { card.querySelectorAll('[data-act]').find((b) => b.dataset.act === act).onclick(); await nextTurn(); await nextTurn(); return said(); };
+  for (const [act, name] of [['code', 'VS Code'], ['term', 'Terminal']]) {
+    answer = { ok: true };
+    assert.deepEqual(await press(act), [], `${name} opened: no message`);
+    answer = { ok: false, reason: 'forbidden-char', folder: true };
+    const [m, ...rest] = await press(act);
+    assert.ok(m.startsWith(`${name} did not open.`) && /a character Mako refuses/.test(m) && m.includes('W/live') && rest.length === 0, `${name} refused: one message with the folder`);
+  }
+  const removeSays = async (res) => { answer = res; await env.evaluate("removeAgent({ id: 'abcdefgh' }, null)"); return said(); };
+  const [folder] = await removeSays({ ok: false, error: 'remove-agent refused: forbidden-char', folderReason: 'forbidden-char' });
+  assert.ok(/a character Mako refuses/.test(folder) && folder.includes('R & D') && /git worktree repair/.test(folder), 'Remove names the project folder and what to do');
+  const [work] = await removeSays({ ok: false, error: 'Not removed: 2 files' });
+  assert.equal(work, 'Could not remove the worktree:\n\nNot removed: 2 files', 'any other refusal keeps its own words');
+});
+
 test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {
   const trees = [{ path: 'R', branch: 'main' },
     { path: 'W/live', branch: 'agent/live', head: 'a'.repeat(40) },

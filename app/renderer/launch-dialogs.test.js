@@ -543,6 +543,33 @@ for (const [name, settle, expected, expectedKills] of [
   });
 }
 
+test('a pane refused over its folder says why on screen, after its caller heard, and any other refusal only in Logs', async () => {
+  const FOLDER = "{ worktree: '/work/a & b', onStarted: () => { heard += 1; } }";
+  for (const [opts, error, want] of [
+    [FOLDER, 'cwd-forbidden-char', /can't work in this folder: the path has a character Mako refuses[^]*\/work\/a & b/],
+    [FOLDER, 'network-path', /can't work in this folder: the path is on a network[^]*\/work\/a & b/],
+    ['{ onStarted: () => { heard += 1; } }', 'cwd-home-unresolved', /Windows home folder/],
+    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}', onStarted: () => { heard += 1; } }`, 'cwd-forbidden-char', null],
+    ["{ role: 'video-scout', cli: 'gemini', videoScout: true, onStarted: () => { heard += 1; } }", 'cwd-forbidden-char', null],
+    ["{ worktree: '/work/a', onStarted: () => { heard += 1; } }", 'spawn-failed', null],
+  ]) {
+    const what = `${opts} refused with ${error}`;
+    const answer = deferred();
+    const app = ptyRenderer([], { ptyStart: () => answer.promise, ptyStartLane: () => answer.promise });
+    app.run('globalThis.heard = 0;');
+    await app.run(`openInAppTerminal(${opts})`);
+    app.run('globalThis.later = []; setTimeout = (fn) => { later.push(fn); };');
+    answer.resolve({ ok: false, error });
+    await tick();
+    await tick();
+    assert.equal(app.run('heard'), 1, `the caller heard: ${what}`);
+    assert.equal(app.alerts.length, 0, `no dialog stops the window in that turn: ${what}`);
+    app.run('for (const fn of later) fn();');
+    assert.equal(app.alerts.length, want ? 1 : 0, what);
+    if (want) assert.match(String(app.alerts[0]), want);
+  }
+});
+
 // #503 and #517: the High launch notice, through the real openInAppTerminal and pane-header.js. It
 // reaches the Logs tab once main acknowledges the start, and only for a Claude pane that can edit or
 // run commands: never for a read-only role, another level, or a start main refused.

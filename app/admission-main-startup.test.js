@@ -1529,6 +1529,9 @@ const LEDGER = 'admission-ledger.json';
     git10(['add', '.gitignore'], repo10);
     git10(['commit', '-q', '-m', 'fixture'], repo10);
     git10(['worktree', 'add', '-q', '-b', 'agent/sample-task', sibling10], repo10);
+    const signRepo10 = path.join(projects10, 'a & b');
+    fs.mkdirSync(signRepo10);
+    git10(['init', '-q', '-b', 'main'], signRepo10);
     const userData10 = path.join(top10, 'userdata');
     fs.mkdirSync(userData10);
     fs.writeFileSync(path.join(userData10, 'settings.json'), JSON.stringify({ projectsRoot: projects10, selectedRepo: repo10 }));
@@ -1608,6 +1611,15 @@ const LEDGER = 'admission-ledger.json';
         `remove by id refuses ${label}, visibly (got ${JSON.stringify(res)})`);
     }
     assert(calls.length === before, 'and no Git or PowerShell runs for any of them');
+
+    // Issue #1277: a project folder Mako refuses comes back with the folder check's own code, for the
+    // page's plain words, on both paths; another refusal carries none.
+    for (const target of [{ id: 'abcdefgh' }, { task: 'sample-task' }]) {
+      const res = await remove(trusted, { repo: signRepo10, ...target });
+      assert(res?.ok === false && res.error === 'remove-agent refused: forbidden-char' && res.folderReason === 'forbidden-char' && calls.length === before,
+        `Remove by ${Object.keys(target)[0]} in a project whose path has a refused sign names the folder check's code (got ${JSON.stringify(res)})`);
+    }
+    assert(!('folderReason' in refused), 'a refusal over unsaved work is not called a folder refusal');
 
     // The old path refuses, before the script, a repository Mako doesn't know and a file Git ignores.
     const beforeOld = calls.length;

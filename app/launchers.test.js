@@ -38,14 +38,15 @@ function assert(cond, label) {
 }
 
 // --- normalizeLauncherDir: every forbidden cmd metacharacter / quote is refused -----------------
-for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`']) {
+for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`', '[', ']']) {
   const r = normalizeLauncherDir(`C:\\Workspace\\re${ch}po`);
   assert(r.ok === false && r.reason === 'forbidden-char', `refuses metacharacter ${JSON.stringify(ch)} (forbidden-char)`);
 }
 
 // --- Open Terminal's extra check (#281 L7) -------------------------------------------------------
 // Each shell-significant character is refused there, naming its code point, while
-// normalizeLauncherDir (pane cwd, new-agent, review diff, fenced sandbox) still accepts it. Windows
+// normalizeLauncherDir (pane cwd, new-agent, review diff, fenced sandbox) still accepts it, except
+// `[` and `]`, which it refuses for every launch (issue #1272). Windows
 // drive letters, separators, spaces and ordinary Unicode names stay usable in both.
 const launcherRoot = IS_WIN ? 'X:\\Projects\\' : '/projects/';
 const terminalChars = ['!', '$', ';', '#', '@', '{', '}', '[', ']', '*', '?', ',', '=',
@@ -59,6 +60,7 @@ for (const ch of terminalChars) {
   assert(result.ok === false && result.reason === `terminal-forbidden-char U+${cp}`,
     `Open Terminal refuses ${JSON.stringify(ch)} and names U+${cp}`);
   const norm = normalizeLauncherDir(dir);
+  if (ch === '[' || ch === ']') continue; // refused above, in the metacharacter list
   assert(norm.ok === true && norm.dir === dir,
     `normalizeLauncherDir still accepts ${JSON.stringify(ch)} (pane cwd and repo checks unchanged)`);
 }

@@ -31,7 +31,7 @@ const ERROR_WORDS = Object.freeze({
   'blank': 'empty worktree path',
   'too-long': 'the worktree path is too long',
   'control-char': 'the worktree path has a control character',
-  'forbidden-char': 'the worktree path has a character Mako refuses ( % & | ^ < > ( ) " \' ` )',
+  'forbidden-char': 'the worktree path has a character Mako refuses ( % & | ^ < > ( ) " \' ` [ ] )',
   'not-absolute': 'the worktree path is not absolute',
   'traversal': 'the worktree path has a .. part',
   'ipc-failed': 'Mako could not ask its main process',
@@ -45,6 +45,55 @@ const ERROR_WORDS = Object.freeze({
 function sliceWhole(text, max) {
   const cut = String(text).slice(0, max);
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+// What to say on screen when main refuses to work in a folder. `reason` is main's code: most pane
+// starts prefix it with "cwd-", new-agent and the first launch check don't. null for a refusal that has
+// nothing to do with a folder, so the caller keeps its own words.
+const REFUSED_FOLDER = Object.freeze({
+  'forbidden-char': ERROR_WORDS['forbidden-char'],
+  'network-path': 'the worktree path is on a network or a device, not on one of this PC’s own drives',
+  'invalid-working-directory': 'the worktree path is too long, not a full path, or has a control character',
+});
+// Faults of Mako's own, which main names apart so that they are not taken for a bad folder.
+const HOME_FAULT = 'Mako could not find your Windows home folder';
+const CHECK_FAULT = 'Mako could not check whether it may work in this folder';
+const OWN_FAULT = Object.freeze({
+  'cwd-home-unresolved': HOME_FAULT, 'cwd-home-not-a-directory': HOME_FAULT,
+  'cwd-authorization-failed': CHECK_FAULT, 'cwd-reviewer-check-failed': CHECK_FAULT, 'cwd-enumeration-failed': CHECK_FAULT,
+});
+function folderRefusal(reason, folder) {
+  const code = String(reason || '');
+  const own = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null);
+  const where = typeof folder === 'string' && folder ? `\n\n${folder}` : '';
+  const fault = own(OWN_FAULT, code);
+  if (fault) return `${fault}, so it did nothing (${code.slice(4)}). See Logs.${fault === CHECK_FAULT ? where : ''}`;
+  if (/^fenced-cwd-/.test(code)) return `Mako could not use its own work folder for this pane, so nothing was opened (${code}). See Logs.${where}`;
+  const about = code.replace(/^cwd-/, '');
+  if (about === code && !own(REFUSED_FOLDER, code)) return null;
+  const words = own(REFUSED_FOLDER, about) || own(ERROR_WORDS, about) || `it was refused (${about})`;
+  // The check reads the whole path. An agent's own folder must keep its name: Git knows it by its path.
+  // Each agent folder also holds the project's old path, so without `git worktree repair` every Git
+  // command in it fails after the rename (tried with real Git, 2026-12-30).
+  const fix = about === 'forbidden-char'
+    ? '\n\nThe character can be in any folder of this path. Rename the project’s folder or the one above it, not an agent’s own folder.'
+      + '\n\nIf the project has agents, then open a terminal in the renamed project and run: git worktree repair\nUntil then Git does not work in their folders.'
+      + '\n\nLast, press ⟳ beside the repository list and pick the project again.' : '';
+  return `Mako can't work in this folder: ${words.replace(/^the worktree /, 'the ')}.${where}${fix}`;
+}
+
+// What to say when Open in VS Code or Open Terminal refuses (launcher-ipc.js's answer).
+function openerRefusal(name, res, folder) {
+  const reason = String((res && res.reason) || 'unknown error');
+  const words = res && res.folder === true ? folderRefusal(`cwd-${reason}`, folder) : null;
+  if (words) return `${name} did not open.\n\n${words}`;
+  const sign = /^terminal-forbidden-char U\+([0-9A-F]{4})$/.exec(reason);
+  if (sign) {
+    return `${name} did not open: the path has the character ${String.fromCodePoint(parseInt(sign[1], 16))}, which a terminal could read as a command.`
+      + `${folder ? `\n\n${folder}` : ''}\n\nA terminal pane inside Mako works in this folder.`;
+  }
+  if (/-not-found$/.test(reason)) return `${name} did not open: Mako could not find the program on this PC (${reason}). See Logs.`;
+  return `${name} did not open (${reason}). See Logs.`;
 }
 
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
@@ -156,7 +205,7 @@ function createBranchStatusPoller(deps) {
   return { refresh, isRunning: () => running };
 }
 
-const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, sliceWhole, STATE, ERROR_WORDS };
+const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, folderRefusal, openerRefusal, sliceWhole, STATE, ERROR_WORDS };
 global.branchStatusView = api;
 if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

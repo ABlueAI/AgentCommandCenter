@@ -77,6 +77,36 @@ for (const [label, res, reason] of [
   const { REASON } = require('../branch-status');
   for (const r of Object.values(REASON)) assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `branch-status's ${r} has plain words`);
 }
+// folderRefusal: main's codes in words, for the message on screen.
+{
+  const { folderRefusal } = require('./branch-status-view.js');
+  const said = folderRefusal('cwd-forbidden-char', "C:\\work\\Client's site");
+  assert(/the path has a character Mako refuses \( % & /.test(said) && said.includes("C:\\work\\Client's site") && /in any folder of this path/.test(said) && /not an agent’s own folder/.test(said),
+    'a pane refused over a sign in its path: the signs, the path, that a folder above can have it, and never to rename an agent folder');
+  assert(/run: git worktree repair/.test(said) && /pick the project again/.test(said), 'and how the agents keep Git after the rename, and that the project must be picked again');
+  assert(folderRefusal('forbidden-char', 'x') === folderRefusal('cwd-forbidden-char', 'x'), 'New agent, whose code has no prefix, gets the same words');
+  assert(/the folder is missing/.test(folderRefusal('cwd-unresolved-path')) && !/Rename/.test(folderRefusal('cwd-unresolved-path')), 'another folder refusal gets its own words and no renaming advice');
+  assert(/on a network/.test(folderRefusal('network-path', '\\\\pc\\x')) && /too long/.test(folderRefusal('invalid-working-directory', 'x')), 'the first launch check’s codes, which have no prefix, are said too');
+  assert(/\(constructor\)/.test(folderRefusal('cwd-constructor')), 'a code with no words is shown as it is');
+  assert(['cwd-home-unresolved', 'cwd-home-not-a-directory'].every((r) => /Windows home folder/.test(folderRefusal(r))), 'a home-folder fault is not reported as a bad folder');
+  assert(['cwd-authorization-failed', 'cwd-reviewer-check-failed', 'cwd-enumeration-failed'].every((r) => /could not check/.test(folderRefusal(r, 'x'))), 'nor is a fault of Mako’s own check');
+  assert(['fenced-cwd-missing', 'fenced-cwd-outside-outputs-sandbox'].every((r) => /its own work folder/.test(folderRefusal(r))), 'nor Mako’s own folder for a fenced role');
+  assert([undefined, null, '', 'spawn-failed', 'worktree-creation-failed', 'blank'].every((r) => folderRefusal(r, 'x') === null), 'a refusal that is not about the folder is left to the caller');
+}
+// openerRefusal: Open in VS Code and Open Terminal (issue #1277).
+{
+  const { openerRefusal, folderRefusal } = require('./branch-status-view.js');
+  assert(openerRefusal('VS Code', { ok: false, reason: 'forbidden-char', folder: true }, '/w/a & b') === `VS Code did not open.\n\n${folderRefusal('cwd-forbidden-char', '/w/a & b')}`,
+    'a refused folder gets the same words as a pane');
+  assert(/could not check/.test(openerRefusal('VS Code', { ok: false, reason: 'enumeration-failed', folder: true }, 'x')), 'a fault of Mako’s own check is not called a bad folder');
+  const semi = openerRefusal('Terminal', { ok: false, reason: 'terminal-forbidden-char U+003B' }, '/w/a;b');
+  assert(/the character ;,/.test(semi) && semi.includes('/w/a;b') && /inside Mako works/.test(semi) && !/Rename/.test(semi), 'Open Terminal names the sign and the way that works, and asks for no renaming');
+  assert(/could not find the program/.test(openerRefusal('VS Code', { ok: false, reason: 'code-not-found' }, 'x')), 'a missing program is said');
+  assert(/unknown error/.test(openerRefusal('VS Code', undefined, 'x')), 'no answer still gives a message');
+  // Every reason Open Terminal can give for a sign is turned into that sign.
+  const { TERMINAL_FORBIDDEN_DIR_CHARS, checkTerminalDir } = require('../launchers');
+  assert(TERMINAL_FORBIDDEN_DIR_CHARS.every((c) => openerRefusal('Terminal', checkTerminalDir(`/w/a${c}b`)).includes(`the character ${c},`)), 'every sign Open Terminal refuses is shown as itself');
+}
 for (const r of ['not-a-string', 'blank', 'too-long', 'control-char', 'forbidden-char', 'not-absolute', 'traversal']) {
   assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `the launcher check's ${r} has plain words`);
 }

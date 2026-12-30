@@ -14,7 +14,10 @@ const IS_WIN = process.platform === 'win32';
 // one of these characters (e.g. a repo placed under "...\Program Files (x86)\...") is refused by
 // design; the actionable fix is to rename/relocate it. Blue's repos live under a metacharacter-free
 // projects root, so this does not fire in normal use.
-const FORBIDDEN_DIR_CHARS = ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`'];
+// `[` and `]` are here for another reason (issue #1272): Windows PowerShell 5.1 reads them in the folder
+// it is started in as wildcards, finds no such folder and opens in its own system folder without a word,
+// so a pane, or the script behind New agent, would work in the wrong place.
+const FORBIDDEN_DIR_CHARS = ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`', '[', ']'];
 
 // Open Terminal only (#281 L7). Windows Terminal reads `;` as its own subcommand separator even inside
 // one argv element, and the rest are shell, wildcard or quote syntax in the shell a new tab opens. The
