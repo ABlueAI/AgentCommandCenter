@@ -435,6 +435,37 @@ test('note: a list item over 600 characters is refused, logged and Blue is notif
   }
 });
 
+// The same way out for the note's title and outcome, which were cut short and reported as saved.
+test('note: a title over 160 or an outcome over 2000 characters is refused like a long list item, never cut', async () => {
+  for (const [field, max] of [['title', 160], ['outcome', 2000]]) {
+    const given = (n) => ({ title: 'x', outcome: 'y', task: 't', project: 'Mako', [field]: 'q'.repeat(n) });
+    const v = makeVault();
+    const j = path.join(v.root, 'n.json');
+    fs.writeFileSync(j, JSON.stringify(given(max + 1)));
+    const r = await run(['note', '--json', j, '--no-sync'], v);
+    assert.equal(r.code, 1, field);
+    assert.match(r.err, new RegExp(`FAILED: Refused: the ${field} is ${max + 1} characters, over the ${max} allowed\\..*Nothing was written\\.`), field);
+    assert.equal(taskFiles(v.vault).length, 0, field);
+    assert.deepEqual(r.notified, ['note-failed'], field);
+    const lines = read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl').trim().split('\n');
+    assert.equal(lines.length, 1, field);
+    assert.equal(JSON.parse(lines[0]).stage, 'refused-too-long', field);
+    assert.doesNotMatch(lines[0], /qq/, 'the log quotes none of it');
+    // Exactly the limit is kept whole, measured after cleaning.
+    fs.writeFileSync(j, JSON.stringify({ ...given(max), [field]: `  ${'q'.repeat(max)}  <!-- hidden -->` }));
+    const ok = await run(['note', '--json', j, '--no-sync'], v);
+    assert.equal(ok.code, 0, ok.err);
+    assert.ok(fs.readFileSync(taskFiles(v.vault)[0], 'utf8').includes('q'.repeat(max)), field);
+  }
+});
+
+test('a note made from a merged pull request still shortens a long title and summary, so the tidy never refuses one', () => {
+  const { data } = core.buildNoteData({ title: 't'.repeat(200), outcome: 'o'.repeat(2500), pr: 'https://github.com/ABlueAI/AgentCommandCenter/pull/7', date: '2026-12-30', source: 'harvest' });
+  assert.equal(data.title.length, 160);
+  assert.equal(data.outcome.length, 2000);
+  assert.ok(data.title.endsWith('…') && data.outcome.endsWith('…'));
+});
+
 test('note: not set up on this PC exits 3 and writes nothing', async () => {
   const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], null);
   assert.equal(r.code, 3);

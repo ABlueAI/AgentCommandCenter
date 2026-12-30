@@ -152,7 +152,7 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
 Failures are never silent:
 
 - **A task note that fails** returns exit code 1 and the reason. That covers a credential in it, a
-  decision, next step, supersedes key or source over 600 characters, a push that fails, a conflict,
+  title over 160 characters, an outcome over 2,000, a decision, next step, supersedes key or source over 600, a push that fails, a conflict,
   a refused pull, a busy lock (after about 30 seconds of retries), a missing or refused vault folder, and a config file that can't be read. It shows a Windows toast,
   and, once the vault folder is usable, it adds a line to `Mako/System/state/note-failures-<pc>.jsonl`,
   which the next nightly report lists as a problem. The agent puts the exit code and message in
@@ -275,9 +275,9 @@ node scripts/vault-memory.js note --title "S48: Vault memory" --pr https://githu
 The note goes in the PR's project (its repository's name, or the folder the config's `projects`
 map gives it). Use `--task <branch or plan row> --project <name>` when there is no PR. Use
 `--json <file>` for longer notes; it takes the same fields: `title`, `pr`, `task`, `project`,
-`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. Each
-decision, next step, supersedes key and source is at most 600 characters: a longer one is refused,
-never cut, so split it in two. To look
+`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. The title
+is at most 160 characters, the outcome 2,000, and each decision, next step, supersedes key and
+source 600: a longer one is refused, never cut, so shorten it or split it in two. To look
 something up, `node scripts/vault-memory.js recall <words> --project <name>` searches `Mako/Shared/`
 and your project's folder only. If it exits with anything but 0, put the exit code and
 its message in your final message. Exit code 3 means vault memory isn't set up on this PC; the

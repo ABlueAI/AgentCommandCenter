@@ -33,6 +33,8 @@ const HANDOFF_DAYS = 14;
 const MEMORY_TASKS = 30;
 const MISSING_LOOKBACK_DAYS = 7;
 const MAX_LINE = 600;
+const MAX_TITLE = 160;
+const MAX_OUTCOME = 2000;
 const MAX_ITEMS = 20;
 const STATUSES = ['finished', 'merged', 'abandoned'];
 const AGENT_RE = /^[A-Za-z0-9 ._-]+$/;
@@ -141,18 +143,20 @@ function cleanLine(value, max = MAX_LINE) {
   return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
 }
 
-// A list item (a decision, a next step, a source) is never cut: one over MAX_LINE characters is
-// refused, so nothing is saved shorter than it was given. Its code lets the note command tell Blue
-// (a toast and the nightly report), as it does for a credential; the message quotes none of the item.
+// What an agent gives for a note (the title, the outcome, each list item) is never cut: a longer one
+// is refused, so nothing is saved shorter than it was given. Its code lets the note command tell Blue
+// (a toast and the nightly report), as it does for a credential; the message quotes none of the text.
+function wholeLine(value, max, what, how) {
+  const whole = cleanLine(value, Infinity);
+  if (whole.length > max) {
+    throw Object.assign(new Error(`Refused: ${what} is ${whole.length} characters, over the ${max} allowed. ${how} Nothing was written.`), { code: 'TOO_LONG' });
+  }
+  return whole;
+}
+
 function cleanList(values) {
   const list = (Array.isArray(values) ? values : values == null ? [] : [values])
-    .map((v) => {
-      const whole = cleanLine(v, Infinity);
-      if (whole.length > MAX_LINE) {
-        throw Object.assign(new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed. Shorten it or split it in two. Nothing was written.`), { code: 'TOO_LONG' });
-      }
-      return whole;
-    }).filter(Boolean);
+    .map((v) => wholeLine(v, MAX_LINE, 'a list item', 'Shorten it or split it in two.')).filter(Boolean);
   if (list.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} items per list (got ${list.length}).`);
   return list;
 }
@@ -339,7 +343,8 @@ function escapeHtml(text) {
 
 function buildNoteData(input) {
   const harvest = input.source === 'harvest';
-  const title = harvest ? escapeHtml(cleanLine(input.title, 160)) : cleanLine(input.title, 160);
+  // A merged PR's title and summary are shortened (its note links the PR); an agent's are not.
+  const title = harvest ? escapeHtml(cleanLine(input.title, MAX_TITLE)) : wholeLine(input.title, MAX_TITLE, 'the title', 'Shorten it and put the rest in the outcome.');
   if (!title) throw new Error('Give the task a --title.');
   const key = taskKey(input);
   const project = projectFor(input);
@@ -378,7 +383,8 @@ function buildNoteData(input) {
     prNumber: pr ? pr.number : undefined,
     branch: branch || undefined,
     supersedes,
-    outcome: harvest ? escapeHtml(cleanLine(input.outcome || '', 2000)) : cleanLine(input.outcome || '', 2000),
+    outcome: harvest ? escapeHtml(cleanLine(input.outcome || '', MAX_OUTCOME))
+      : wholeLine(input.outcome || '', MAX_OUTCOME, 'the outcome', 'Shorten it, or move parts of it to decisions and next steps.'),
     decisions: cleanList(input.decisions),
     next: cleanList(input.next),
     sources,

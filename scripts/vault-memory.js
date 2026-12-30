@@ -9,6 +9,8 @@
 //        [--decision "..."]... [--next "..."]... [--supersedes <key>]... [--source <https url>]...
 //        [--agent claude] [--branch <name>] [--status finished|merged|abandoned] [--json <file>]
 //        [--project <name>] [--no-sync]   (the project defaults to the PR's repository name)
+//        At most 160 characters for the title, 2000 for the outcome, 600 for each repeated option; a
+//        longer one is refused, never cut.
 //   node scripts/vault-memory.js tidy        the nightly tidy (scheduled task "Mako vault tidy")
 //   node scripts/vault-memory.js check       did last night's tidy run and pass? (morning task)
 //   node scripts/vault-memory.js recall <words...> --project <name> [--limit 10] [--no-log]
@@ -727,7 +729,7 @@ async function cmdNote(opts, deps) {
     built = core.buildNoteData({ ...input, project, date: input.date || core.localDate(deps.now()), source: 'agent' });
   } catch (e) {
     if (e.code === 'SECRET') { fail('refused-secret', 'the note looked like it held a credential; nothing was written'); throw e; }
-    // Its message quotes none of the item, so it can go in the log as it is.
+    // Its message quotes none of the text, so it can go in the log as it is.
     if (e.code === 'TOO_LONG') { fail('refused-too-long', e.message); throw e; }
     throw new UsageError(e.message);
   }
