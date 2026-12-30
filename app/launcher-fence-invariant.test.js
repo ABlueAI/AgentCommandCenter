@@ -508,8 +508,14 @@ const REGIONS = [
     // successful spawn, `model: opts.model, effort: opts.effort,` (both already checked by
     // ptyLaunchInputRefusal, and checked again by session-memory.js). Nothing else in the handler
     // changed; app/session-hard-task.test.js pins the new wiring.
-    utf16Length: 23523,
-    sha: '10be358a7ff2d5a497b539e7a7a244e300b6ae8af29eb13ea0dbcba9719c4c23',
+    // Previous pin retained: 23523 / 10be358a7ff2d5a497b539e7a7a244e300b6ae8af29eb13ea0dbcba9719c4c23 (main after #1031)
+    // Re-pinned for worker B item 9 (1), 23523 -> 23791 code units: right after the Resume check, two
+    // comment lines and one statement, `if (folderBeingRemoved(cwd)) return refuse(PANE_FOLDER_BEING_REMOVED);`,
+    // so no pane starts in a folder Remove is working on. It only adds a refusal before the admission
+    // claim and the spawn; the fenced-role cwd gate, ptyEnv block, sender gate, classification, claim,
+    // spawn sink and failure cleanup are unchanged. app/remove-pane-start.test.js pins the new wiring.
+    utf16Length: 23791,
+    sha: 'c2ad259ee4fdc7d5988cc579589358863bb39f722c3518b42810199af43d4643',
   },
 ];
 
