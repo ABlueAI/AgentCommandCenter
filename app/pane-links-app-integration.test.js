@@ -39,6 +39,10 @@ async function main() {
   assert(silent(p.nothing), `plain: a click on other words asks nothing (${facts(p.nothing)})`);
   assert(!!p.cancelled && p.cancelled.asked.length === 1 && p.cancelled.opened.length === 0, `plain: Cancel opens nothing (${facts(p.cancelled)})`);
   assert(!!p.dragged && p.dragged.selected.length >= 10 && SHORT.includes(p.dragged.selected) && silent(p.dragged), `plain: selecting part of a link selects it and asks nothing (${facts(p.dragged)})`);
+  assert(silent(p.copied) && !!p.dragged && p.copied.clipboard === p.dragged.selected, `plain: a right-click on that selection copies it and asks nothing (${facts(p.copied)})`);
+  assert(silent(p.pasted), `plain: a right-click on a link with nothing selected asks nothing (${facts(p.pasted)})`);
+  assert(silent(p.little) && p.little.selected.length > 0, `plain: nor does selecting a letter or two (${facts(p.little)})`);
+  assert(silent(p.down) && p.down.selected.length > 100, `plain: nor a drag straight down over a link of more rows (${facts(p.down)})`);
   assert(opens(p.slipped, SHORT), `plain: a click in which the mouse slips a little still opens it (${facts(p.slipped)})`);
   assert(opens(p.twice, SHORT), `plain: a double click asks once (${facts(p.twice)})`);
   for (const [name, [, , reason]] of Object.entries(REFUSED)) {
@@ -51,8 +55,8 @@ async function main() {
   assert(opens(a.nested, PR), `agent: the second half of a link in brackets too (${facts(a.nested)})`);
   assert(silent(a.words), `agent: a click on other words asks nothing (${facts(a.words)})`);
   assert(!!a.dragged && a.dragged.selected.length >= 10 && silent(a.dragged), `agent: Shift and a drag over a link selects it and asks nothing (${facts(a.dragged)})`);
-  assert(opens(a.after, JOB), `agent: with that text still selected, a click on the link opens it (${facts(a.after)})`);
-  assert(silent(a.handed), `agent: a drag without Shift, which is Claude Code's own, asks nothing (${facts(a.handed)})`);
+  assert(opens(a.after, JOB), `agent: a click on the link right after that opens it (${facts(a.after)})`);
+  assert(silent(a.handed), `agent: a drag without Shift asks nothing (${facts(a.handed)})`);
   assert(silent(b.short) && silent(b.named), `planted: with the pane's link handlers taken away nothing opens, and that is caught (${facts(b)})`);
   if (failed) for (const [name, r] of Object.entries(S)) if (r && r.text) process.stderr.write(`${name}, ${r.cols} columns:\n${r.text.map((l) => `    | ${l}`).join('\n')}\n`);
 

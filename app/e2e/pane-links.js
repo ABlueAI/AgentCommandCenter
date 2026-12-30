@@ -10,8 +10,8 @@
 //            takes the mouse;
 //   planted  the plain text with the pane's two link handlers taken away: nothing may open, or the
 //            check would prove nothing.
-// Two things are replaced, both where Mako meets Windows: the question box (a stand-in answers it and
-// keeps what it showed) and the browser (the address is kept, nothing opens). On Windows the pane is a
+// Three things are replaced, all where Mako meets Windows: the question box (a stand-in answers it and
+// keeps what it showed), the browser (the address is kept, nothing opens) and the clipboard. On Windows the pane is a
 // real PowerShell; elsewhere a small shell script stands in for powershell.exe.
 
 const fs = require('fs');
@@ -77,9 +77,12 @@ async function one(m, ctx, { text, planted }, act) {
     // slip: how far the mouse moves while the button is down; a hand is never quite still.
     async click(word, along, slip) { const p = await at(word, along); await over(p); await page.mouse.down(); if (slip) await page.mouse.move(p.x + slip, p.y); await page.mouse.up(); await sleep(400); return seen(); },
     async twice(word, along) { const p = await at(word, along); await over(p); await page.mouse.dblclick(p.x, p.y); await sleep(400); return seen(); },
-    // Drags over part of the text, as when Blue selects a link to copy it. The selection stays.
-    async drag(word, cells, shift) {
+    // The right button: copies what is selected, or pastes.
+    async right(word, along) { const p = await at(word, along); await over(p); await page.mouse.click(p.x, p.y, { button: 'right' }); await sleep(400); return { ...await seen(), clipboard: await m.app.evaluate(() => globalThis.__makoLinks.clipboard) }; },
+    // Drags over part of the text, as when Blue selects a link to copy it. `down`: that many rows straight down.
+    async drag(word, cells, shift, down) {
       const a = await at(word, 1), b = await at(word, 1 + cells);
+      if (down) b.y += down * await page.evaluate(() => { const t = [...terms.values()][0].term; return t.element.querySelector('.xterm-screen').getBoundingClientRect().height / t.rows; });
       if (shift) await page.keyboard.down('Shift');
       await over(a); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2, b.y); await page.mouse.move(b.x, b.y); await page.mouse.up();
       if (shift) await page.keyboard.up('Shift');
@@ -123,6 +126,10 @@ async function plain(t) {
   out.named = await t.click('PR-1233', 2);
   out.nothing = await t.click('nothing to click', 3);
   out.dragged = await t.drag(SHORT, 12);
+  out.copied = await t.right(SHORT, 5);
+  out.pasted = await t.right(SHORT, 5);
+  out.little = await t.drag(SHORT, 2);
+  out.down = await t.drag('https://example.com/long/', 0, false, 1);
   out.slipped = await t.click(SHORT, 3, 2);
   out.twice = await t.twice(SHORT, 3);
   await t.answer(false);
@@ -146,8 +153,8 @@ async function agent(t) {
     nested: await t.click('mmandCenter/pull/1233', 3),
     words: await t.click('ready:', 2),
     dragged: await t.drag('enter/actions/runs', 12, true),
-    after: await t.click('enter/actions/runs', 3), // the selection just made is still there
-    handed: await t.drag('enter/actions/runs', 12), // no Shift: the drag is Claude Code's
+    after: await t.click('enter/actions/runs', 3),
+    handed: await t.drag('enter/actions/runs', 12),
   };
 }
 
@@ -171,8 +178,10 @@ const scenario = (results) => ({
     }
     ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: ctx.repo('alpha') });
     const m = await ctx.launch();
-    await m.app.evaluate(({ BrowserWindow, dialog, shell }) => {
-      const s = globalThis.__makoLinks = { asked: [], opened: [], answer: false };
+    await m.app.evaluate(({ BrowserWindow, clipboard, dialog, shell }) => {
+      const s = globalThis.__makoLinks = { asked: [], opened: [], answer: false, clipboard: 'made-up' };
+      clipboard.readText = () => s.clipboard;
+      clipboard.writeText = (text) => { s.clipboard = String(text); };
       shell.openExternal = async (url) => { s.opened.push(String(url)); };
       dialog.showMessageBox = async (...args) => {
         const o = args[args.length - 1];

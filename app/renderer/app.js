@@ -686,13 +686,13 @@ async function openInAppTerminal(opts = {}) {
   }
   $('#terminalGrid').appendChild(pane);
   const termBody = pane.querySelector('.term-body');
-  // xterm calls a link's handler on every release of the button over the link it was pressed on, also at the
-  // end of a drag that selects the link to copy it. A drag, or the second click of a double click, asks nothing.
+  // xterm calls a link's handler on every release of any button over the link it was pressed on. Only a plain
+  // left click asks: not a drag that selects the link, a right-click (copy or paste, below) or a second click.
   let pressedAt = null;
   termBody.addEventListener('mousedown', (e) => { pressedAt = { x: e.clientX, y: e.clientY }; }, true);
   const wasDragged = (e) => !!pressedAt && Math.max(Math.abs(e.clientX - pressedAt.x), Math.abs(e.clientY - pressedAt.y)) > 5;
   const openTerminalLink = async (event, uri) => {
-    if (event && (event.detail > 1 || wasDragged(event))) return;
+    if (event && (event.button !== 0 || event.detail > 1 || wasDragged(event))) return;
     try {
       const result = await cc.openTerminalLink(uri);
       // Main logs policy, confirmation, and OS refusals with bounded reason codes.
