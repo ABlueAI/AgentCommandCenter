@@ -12,7 +12,7 @@
 import { KokoroTTS, env as kokoroEnv } from './vendor/kokoro.web.js';
 import { configureTtsRuntime } from './speech-runtime-paths.js';
 import { bootstrapModel } from './tts-bootstrap.js';
-import { getKokoroLoadOptions, getKokoroModelLoadOptions } from './tts-device-config.js';
+import { getKokoroLoadOptions, getKokoroModelLoadOptions, refuseMissingAdapter } from './tts-device-config.js';
 import { validateKokoroAudio } from './tts-audio-contract.js';
 import { encodeWavBytes } from './wav-encode.js';
 import { createPlaybackQueue } from './tts-playback-queue.js';
@@ -76,7 +76,8 @@ async function ensureModel() {
   loading = (async () => {
     setStatus('loading', 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
     tts = await bootstrapModel(
-      (device) => {
+      async (device) => {
+        await refuseMissingAdapter(device);
         configureTtsRuntime(kokoroEnv);
         return KokoroTTS.from_pretrained(MODEL_ID, getKokoroModelLoadOptions(device));
       },
