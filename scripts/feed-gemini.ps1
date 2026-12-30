@@ -799,7 +799,8 @@ try {
     $feedExit = 0
     $stderrTail = ''
     Invoke-VideoScoutProcess -Executable $geminiExe -Arguments $geminiArgs -WorkingDirectory $runDir `
-        -Environment $geminiEnv -ExitCode ([ref]$feedExit) -DiscardStandardError -StandardErrorTail ([ref]$stderrTail) |
+        -Environment $geminiEnv -ExitCode ([ref]$feedExit) -DiscardStandardError -StandardErrorTail ([ref]$stderrTail) `
+        -GeminiNoticeSeconds 30 |
         ForEach-Object {
             $line = ConvertTo-VideoScoutPaneText ([string]$_)
             Add-BoundedReportLine -Collector $reportCollector -Line $line
