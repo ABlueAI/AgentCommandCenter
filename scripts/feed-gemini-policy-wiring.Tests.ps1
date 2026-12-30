@@ -102,6 +102,7 @@ Write-Output ('Fake ' + [char]27 + '[38:2::12:34:56mCLI' + [char]27 + '[0m analy
 Write-Output ([string][char]27 + ']8;;https://fixture.invalid' + [char]27 + '\' + 'Link label' +
     [char]27 + ']8;;' + [char]7 + ' plus ' + [char]0x202e + 'text' + [char]0x202c)
 [Console]::Error.WriteLine('Fixture ' + [char]27 + '[31mdiagnostic' + [char]27 + '[0m')
+[Console]::Error.WriteLine('Attempt 1 failed with status 503. Retrying with backoff... made-up words')
 exit 0
 '@
 # The DIRECT bin also needs a gemini.ps1 (feed-gemini resolves the shim to locate the bundle beside it).
@@ -253,10 +254,12 @@ Describe 'V5 policy wiring — --policy passed on the FALLBACK (native) CLI rout
         # stderr arrives as CLIXML ('#< CLIXML' first) and the diagnostic lands on the line after the label.
         $r.Output | Should Match 'Gemini CLI stderr:'
         $r.Output | Should Match 'Fixture diagnostic'
+        $r.Output | Should Match 'service is busy \(status 503\) on try 1'
         $r.Output | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
         $report = Get-Content -LiteralPath (Join-Path $r.Run 'analysis-output.txt') -Raw -Encoding UTF8
         $report | Should Match 'Fake CLI analysis body\.'
         $report | Should Match 'Link label plus text'
+        $report | Should Not Match 'status 503'
         $report | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
     }
 
