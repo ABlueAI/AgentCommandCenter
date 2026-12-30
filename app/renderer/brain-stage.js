@@ -370,6 +370,26 @@
     return out;
   }
 
+  // S18 (brief 3.6): what a screen reader is told about the changes above: "Build S18: Needs you."
+  // One line per batch, each task once with its latest word, the ones that need Blue first, then the
+  // failed ones, at most SPOKEN_TASKS named; the count of the rest says how many of them need Blue.
+  // '' when there is nothing to say. Pure.
+  const SPOKEN_TASKS = 3;
+  const SPOKEN_KEPT = 3; // lines
+  const SPOKEN_FRESH_MS = 15 * 1000; // an older change is only in the Activity list
+  function spokenChanges(changes) {
+    const latest = new Map();
+    for (const c of Array.isArray(changes) ? changes : []) { latest.delete(c.id); latest.set(c.id, c); }
+    const all = Array.from(latest.values());
+    const rank = (c) => (c.state === 'needs' ? 0 : c.word === 'Failed' ? 1 : 2);
+    const said = all.sort((a, b) => rank(a) - rank(b)); // stable: otherwise in the order they changed
+    const parts = said.slice(0, SPOKEN_TASKS).map((c) => `${str(c.title, 60)}: ${c.word}.`);
+    const more = said.slice(SPOKEN_TASKS);
+    const need = more.filter((c) => c.state === 'needs').length;
+    if (more.length) parts.push(`${more.length} more ${more.length === 1 ? 'agent' : 'agents'} changed${need ? `, ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}.`);
+    return parts.join(' ');
+  }
+
   /**
    * When a pane is waiting for its usage window to reset, that reset time in ms; otherwise null.
    * It uses the control room's own rule (stall-watch.js, passed in as `sw`): a 5-hour or weekly
@@ -859,6 +879,8 @@
       // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
       // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
       activity: [], noted: null, activityOpen: false,
+      // S18 (brief 3.6): changes not told to a screen reader yet, each with the time it was read.
+      unsaid: [],
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -870,7 +892,7 @@
     // Stage
     const stage = h(doc, 'section', 'mk-stage', null, { id: 'makoStage', 'aria-label': 'Task stage' });
     const stageTop = h(doc, 'div', 'mk-stage-top');
-    const liveLine = h(doc, 'span', 'mk-meta mk-stage-live', '', { id: 'makoStageLive', 'aria-live': 'polite' });
+    const liveLine = h(doc, 'span', 'mk-meta mk-stage-live', '', { id: 'makoStageLive' }); // not aria-live: its seconds change at every redraw
     const pauseBtn = h(doc, 'button', 'mk-btn', 'Pause', { type: 'button', id: 'makoStagePause', title: 'Freeze this view (the agents keep working)' });
     const groupSel = h(doc, 'select', 'mk-select', null, { id: 'makoStageGroup', 'aria-label': 'Group tasks' });
     for (const [v, label] of [['repo', 'Group by repo'], ['kind', 'Group by kind'], ['none', 'No grouping']]) {
@@ -940,6 +962,10 @@
     stage.appendChild(countsLine);
     stage.appendChild(voiceLine);
     stage.appendChild(findStatus);
+    // S18 (brief 3.6): status changes are announced politely. Out of sight; a line per batch is
+    // added (a log region reads what is added, so the same words twice are read twice).
+    const spoken = h(doc, 'div', 'mk-spoken', null, { id: 'makoStageSpoken', role: 'log', 'aria-live': 'polite', 'aria-label': 'Agent changes' });
+    field.appendChild(spoken);
 
     // Work-flow strip
     const strip = h(doc, 'nav', 'mk-flow-strip', null, { id: 'makoFlowStrip', 'aria-label': 'Work flow' });
@@ -1658,6 +1684,9 @@
         const changes = activityChanges(st.noted, built, t);
         if (changes.length) {
           st.activity.push(...changes);
+          const states = new Map(built.map((b) => [b.id, b.state]));
+          st.unsaid.push(...changes.map((c) => ({ id: c.id, title: c.title, word: c.word, state: states.get(c.id) || 'exited', readAt: t })));
+          st.unsaid = st.unsaid.filter((c) => t - c.readAt <= SPOKEN_FRESH_MS);
           // A silence stall takes the time its silence passed the limit, which can be before other lines.
           st.activity.sort((a, b) => a.at - b.at);
           if (st.activity.length > ACTIVITY_KEPT) st.activity.splice(0, st.activity.length - ACTIVITY_KEPT);
@@ -1678,6 +1707,7 @@
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
       if (st.paused) return false;
+      sayChanges(t);
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
@@ -1697,6 +1727,21 @@
       }
       render();
       return true;
+    }
+
+    // Called by update(), so never while the view is paused. The app also draws the stage off screen
+    // (a pane opened or closed from the control room): nothing is said then, and the changes wait for
+    // the next redraw on screen. One read longer ago than SPOKEN_FRESH_MS is not read out.
+    function sayChanges(t) {
+      const fresh = st.unsaid.filter((c) => t - c.readAt <= SPOKEN_FRESH_MS);
+      const seen = typeof d.onScreen !== 'function' || d.onScreen() === true;
+      st.unsaid = seen ? [] : fresh;
+      if (!seen) return;
+      const text = spokenChanges(fresh);
+      if (!text) return;
+      // The last few stay, so a line added right after another doesn't take it away unread.
+      while (spoken.children.length >= SPOKEN_KEPT) spoken.removeChild(spoken.firstChild);
+      spoken.appendChild(h(doc, 'p', null, text));
     }
 
     // The find line for an active find's hits, and (when moveFocus) the focus on the first live

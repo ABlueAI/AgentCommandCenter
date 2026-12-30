@@ -204,7 +204,8 @@ async function scenarioSharkRestart() {
       const want = i <= 3 ? '/The shark is drawing again/' : '/stays off until Mako restarts/';
       const r = await run(`window.__shark.reset(${want})`);
       const line = i <= 3 ? `the shark started again \\(${i} of 3\\)` : 'already started again 3 times; it stays stopped until Mako restarts';
-      r.logLine = await run(`new RegExp(${JSON.stringify(line)}).test(window.__t.log())`);
+      // Logs are drawn on the next frame (app.js appendLog), after the stage's note: wait, don't read once.
+      r.logLine = await run(`window.__t.waitFor(() => new RegExp(${JSON.stringify(line)}).test(window.__t.log()), 5000)`);
       out.rounds.push(r);
     }
     out.errorColour = await run(`getComputedStyle(document.getElementById('makoSharkNote')).color`);

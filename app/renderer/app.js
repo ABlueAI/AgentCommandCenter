@@ -2601,6 +2601,7 @@ function startBrainStage() {
     if (note) note.remove();
     brainStage = window.ccBrainStage.createBrainStage({
       doc: document, host, inFocus: window.ccInFocusCard,
+      onScreen: () => brainStageOnScreen(), // a screen reader is told of a change only then
       onViewPaused: (paused) => { if (sharkClock) { if (paused) sharkClock.pause(); else sharkClock.resume(); } },
       log: (line) => appendLog(line),
       readPane: (id) => brainInput(id),
