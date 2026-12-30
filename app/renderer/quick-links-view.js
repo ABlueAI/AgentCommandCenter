@@ -199,8 +199,31 @@
       if (!canEdit()) return false;
       const before = state.draft.length;
       state.draft = state.draft.filter((entry) => entry.id !== id);
+      const at = [...byId('quickLinksRows').children].findIndex((row) => row.children[2].contains(doc.activeElement));
       renderEditor();
+      // The rows are drawn anew, so the cursor goes to the Remove button that took this one's place.
+      if (at >= 0) {
+        const rows = byId('quickLinksRows').children;
+        (rows.length ? rows[Math.min(at, rows.length - 1)].children[2] : byId('quickLinksAdd')).focus();
+      }
       return state.draft.length !== before;
+    }
+
+    // Puts the cursor in one field of the editor: 0 is the label, 1 the address.
+    function focusField(index, field) {
+      const row = byId('quickLinksRows').children[index];
+      if (row) row.children[field].focus();
+    }
+    // Enter in a label or an address does the same as Save Changes; held down, it saves once.
+    function saveOnEnter(event) {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat) save();
+    }
+
+    // The cursor moves to these buttons by itself, so a key still held down must not press them too.
+    function ignoreHeldEnter(event) {
+      if (event.key === 'Enter' && event.repeat) event.preventDefault();
     }
 
     function renderEditor() {
@@ -212,14 +235,17 @@
         label.type = 'text'; label.value = entry.label; label.maxLength = 80;
         label.setAttribute('aria-label', 'Quick Link label'); label.placeholder = 'Label';
         label.oninput = () => { updateDraft(entry.id, { label: label.value }); };
+        label.onkeydown = saveOnEnter;
         const url = doc.createElement('input');
         url.type = 'url'; url.value = entry.url; url.maxLength = 2048;
         url.setAttribute('aria-label', `${entry.label || 'Quick Link'} URL`); url.placeholder = 'https://…';
         url.spellcheck = false; url.autocomplete = 'off';
         url.oninput = () => { updateDraft(entry.id, { url: url.value }); };
+        url.onkeydown = saveOnEnter;
         const remove = makeButton('Remove', 'ghost ql-remove');
         remove.setAttribute('aria-label', `Remove ${entry.label || 'Quick Link'}`);
         remove.onclick = () => { removeDraft(entry.id); };
+        remove.onkeydown = ignoreHeldEnter;
         row.appendChild(label); row.appendChild(url); row.appendChild(remove); host.appendChild(row);
       }
       updateEditorControls();
@@ -256,6 +282,7 @@
       state.draft = [];
       setManaging(false);
       updateEditorControls();
+      byId('quickLinksManage').focus();
       setStatus('', false);
     }
     function add() {
@@ -268,6 +295,7 @@
       }
       state.draft.push({ id, label: '', url: '' });
       renderEditor();
+      focusField(state.draft.length - 1, 0);
       return true;
     }
 
@@ -314,12 +342,16 @@
       state.saving = false;
       if (!result || !result.ok || !result.config || !Array.isArray(result.config.entries)) {
         updateEditorControls();
-        announceFailure('Save', result && result.error, result); return false;
+        announceFailure('Save', result && result.error, result);
+        // The fields were locked while saving, which drops the cursor: it goes to what was refused.
+        if (result && Number.isInteger(result.index)) focusField(result.index, /^label-/.test(result.error) ? 0 : 1);
+        return false;
       }
       state.entries = result.config.entries.map((entry) => ({ ...entry }));
       state.draft = [];
       setManaging(false);
       renderList();
+      byId('quickLinksManage').focus();
       setStatus('Quick Links saved.', false, true);
       log(`[quick-links-ui] operation=save result=ok count=${state.entries.length}\n`);
       return true;
@@ -393,6 +425,7 @@
 
     function mount() {
       byId('quickLinksManage').onclick = () => startManage();
+      byId('quickLinksManage').onkeydown = ignoreHeldEnter;
       byId('quickLinksAdd').onclick = () => add();
       byId('quickLinksAddBundle').onclick = () => { addBundle(); };
       byId('quickLinksSave').onclick = () => { save(); };
