@@ -181,6 +181,20 @@ for each is in that PR's table. 🤖 marks lines that are the builder's, not Blu
 | **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
 | **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
 
+## 2026-12-23: the phrases "pause all" and "resume all" get a plan row (proposed, pending Blue)
+
+Issue #768 (opened by `ABlueAgent` while checking recently merged items for PR #763) found that no
+plan row names the spoken phrase Blue approved with the Pause all button. This entry records where
+it goes. The plan's side is row S81 and the change log in docs/PLAN-1.1.md, so this is a
+`plan-change` PR; merging it approves it and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Already decided (2026-11-16):** "pause all" is in 1.1 with a matching phrase. docs/COMPOSER-V1.md "V10" (signed 2026-12-06, D-104) specifies the button "and the phrase "pause all"", and "Resume all (button or phrase)". This entry changes neither. | The 2026-11-16 decision sheet's line "A "pause all" button in the control room in 1.1, with a matching phrase": "Yes (no words relayed)." |
+| **🤖 Claude decided: the phrases go into row S81, in the brain tab's talk-or-type box.** S19 (the control room, `DONE`, PR #741) shipped the button only, and docs/CONTROL-ROOM.md says "spoken phrases come with the Composer". S81 builds the box where Blue's typed or spoken words arrive, and it is still `IN PROGRESS`, so its builder adds them. A message that is only the phrase does what the button does, handled by the app, not by the Composer's model; capital letters, spaces around it and one final full stop still count, since dictation adds them; the phrase in a longer message, or in text from a pane, a receipt or the Composer, pauses nothing; a pause or resume that fails shows the failure naming the phrase and keeps the text; the cheat sheet lists both phrases. | Builder's reading of issue #768's suggested home and of V10; not in 1.1's scope as a new item, since Blue put it there on 2026-11-16. |
+| **Blue chose this home (2026-12-29).** Question 76 was who acts when he says "pause all": 1, Mako itself, also with the Composer off (PR #804, this entry); 2, only the Composer (PR #1012). He took 1, so #1012 closes unmerged. Relayed word for word in worker F's stored prompt (refilled 2026-12-29; not verified as typed in this session). | "Q76 - 1" (2026-12-29) |
+
 ## 2026-12-22: connected apps move into 1.1 (D-172; D-152, continued)
 
 Blue said this on 2026-12-22, typed to his main chat and relayed by it to this PR's cloud session
