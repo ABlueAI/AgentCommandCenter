@@ -527,32 +527,138 @@
     return el;
   }
 
-  /** Draw the conversation's entries (from conversation()) as messages, small cards and lines. */
-  function renderEntries(doc, entries) {
+  /** An entry's local time: "2:05 PM" today, "Tue 2:05 PM" this week, "Dec 20, 2:05 PM" before that. */
+  function entryTime(at, now) {
+    const ms = timeOf(at);
+    if (ms === null) return '';
+    const d = new Date(ms);
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const today = new Date(now);
+    if (d.toDateString() === today.toDateString()) return time;
+    // Whole calendar days, so a weekday never names a day a week or more back (or one ahead).
+    const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+    if (days > 0 && days < 7) return `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+    return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+  }
+
+  /**
+   * Draw the conversation's entries (from conversation()) as messages, small cards and lines, each
+   * with its time (none on a line that isn't a log record) and its record's number (data-seq).
+   */
+  function renderEntries(doc, entries, now) {
     const frag = h(doc, 'div', 'mk-convo-log', null, { role: 'log', 'aria-label': 'Conversation with Mako' });
+    const t = Number.isFinite(now) ? now : Date.now();
     for (const e of Array.isArray(entries) ? entries : []) {
-      if (e.type === 'message') {
-        const m = h(doc, 'div', `mk-msg mk-msg-${e.from === 'blue' ? 'blue' : 'mako'}`, null, { 'data-entry': 'message', 'data-from': e.from });
-        m.appendChild(h(doc, 'p', 'mk-overline', e.from === 'blue' ? 'You' : 'Mako'));
-        m.appendChild(h(doc, 'p', 'mk-msg-text', e.text));
-        frag.appendChild(m);
-      } else if (e.type === 'worker' || e.type === 'receipt' || e.type === 'refusal') {
-        const red = e.type === 'refusal' || (e.type === 'receipt' && e.receipt_state !== 'ok') || e.state === 'needs_you' || e.state === 'stalled';
-        const c = h(doc, 'div', `mk-card mk-card-small${red ? ' mk-card-alert' : ''}`, null, { 'data-entry': e.type });
-        c.appendChild(h(doc, 'p', 'mk-meta', e.text));
-        if (e.type === 'receipt' && e.receipt_state === 'ok') {
-          for (const cl of e.claims) c.appendChild(h(doc, 'p', 'mk-meta mk-claim', `${cl.text} (${cl.certainty.replace(/_/g, ' ')})`, { 'data-certainty': cl.certainty }));
-          for (const q of e.questions) c.appendChild(h(doc, 'p', 'mk-meta mk-claim-question', `Asks: ${q}`));
-        }
-        frag.appendChild(c);
-      } else {
-        frag.appendChild(h(doc, 'p', `mk-meta mk-convo-line${e.type === 'unreadable' ? ' mk-shark-error' : ''}`, e.text, { 'data-entry': e.type }));
-      }
+      const node = entryNode(doc, e);
+      node.setAttribute('data-seq', String(Number.isInteger(e.seq) ? e.seq : 0));
+      const when = entryTime(e.at, t);
+      if (when) node.appendChild(h(doc, 'time', 'mk-meta mk-convo-time', when, { datetime: str(e.at, 40), title: new Date(timeOf(e.at)).toLocaleString() }));
+      frag.appendChild(node);
     }
     return frag;
   }
+  function entryNode(doc, e) {
+    if (e.type === 'message') {
+      const m = h(doc, 'div', `mk-msg mk-msg-${e.from === 'blue' ? 'blue' : 'mako'}`, null, { 'data-entry': 'message', 'data-from': e.from });
+      m.appendChild(h(doc, 'p', 'mk-overline', e.from === 'blue' ? 'You' : 'Mako'));
+      m.appendChild(h(doc, 'p', 'mk-msg-text', e.text));
+      return m;
+    }
+    if (e.type === 'worker' || e.type === 'receipt' || e.type === 'refusal') {
+      const red = e.type === 'refusal' || (e.type === 'receipt' && e.receipt_state !== 'ok') || e.state === 'needs_you' || e.state === 'stalled';
+      const c = h(doc, 'div', `mk-card mk-card-small${red ? ' mk-card-alert' : ''}`, null, { 'data-entry': e.type });
+      c.appendChild(h(doc, 'p', 'mk-meta', e.text));
+      if (e.type === 'receipt' && e.receipt_state === 'ok') {
+        for (const cl of e.claims) c.appendChild(h(doc, 'p', 'mk-meta mk-claim', `${cl.text} (${cl.certainty.replace(/_/g, ' ')})`, { 'data-certainty': cl.certainty }));
+        for (const q of e.questions) c.appendChild(h(doc, 'p', 'mk-meta mk-claim-question', `Asks: ${q}`));
+      }
+      return c;
+    }
+    return h(doc, 'p', `mk-meta mk-convo-line${e.type === 'unreadable' ? ' mk-shark-error' : ''}`, e.text, { 'data-entry': e.type });
+  }
+
+  // ---- Keeping Blue's place in the conversation ----------------------------------------------------
+
+  const END_SLACK = 24; // px from the end that still count as "at the end"
+  const views = new WeakMap(); // the scrolling column -> what showConversation keeps about it
+
+  function convoView(doc, host) {
+    let v = views.get(host);
+    if (v) return v;
+    // follow: the column stays on its newest entry. unseen: entries added below while it doesn't.
+    v = { follow: true, unseen: 0, log: null, more: null };
+    views.set(host, v);
+    v.more = h(doc, 'button', 'mk-btn mk-convo-more', '', { type: 'button', 'data-action': 'convoEnd' });
+    v.more.addEventListener('click', () => {
+      // The button goes away, so the keyboard lands on the column instead of nowhere.
+      host.setAttribute('tabindex', '0');
+      host.focus({ preventScroll: true });
+      toEnd(host, v);
+    });
+    host.addEventListener('scroll', () => {
+      if (!(host.clientHeight > 0)) return; // hidden: not Blue's scroll
+      v.follow = atEnd(host);
+      if (v.follow) { v.unseen = 0; drawMore(v); }
+    });
+    // Drawn while the tab was hidden, or resized: a column on its newest entry stays there.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (host.clientHeight > 0 && (v.follow || atEnd(host))) toEnd(host, v); }).observe(host);
+    return v;
+  }
+  function atEnd(host) { return host.scrollHeight - host.scrollTop - host.clientHeight <= END_SLACK; }
+  function drawMore(v) {
+    v.more.hidden = v.unseen === 0;
+    v.more.textContent = `${v.unseen} new below`;
+  }
+  function toEnd(host, v) {
+    v.follow = true;
+    v.unseen = 0;
+    drawMore(v);
+    host.scrollTop = host.scrollHeight;
+  }
+  const entryKey = (n) => JSON.stringify([n.getAttribute('data-seq'), n.getAttribute('data-entry'), n.textContent]);
+
+  /**
+   * Show a newly drawn conversation (renderEntries' node) in its scrolling column. An entry already
+   * on screen keeps its own element, so text Blue selected in it stays selected. A column on its
+   * newest entry follows new ones; one Blue scrolled up stays on the entry he is reading, with a
+   * "3 new below" button that goes to the end. His own new message always goes to the end.
+   * Any other node (the refusal line) replaces the column.
+   */
+  function showConversation(doc, host, node) {
+    const v = convoView(doc, host);
+    const isLog = node.getAttribute('role') === 'log';
+    if (!isLog || !v.log) {
+      host.replaceChildren(node);
+      v.log = isLog ? node : null;
+      if (isLog) host.appendChild(v.more);
+      toEnd(host, v);
+      return;
+    }
+    const log = v.log;
+    const old = new Map();
+    for (const n of Array.from(log.children)) {
+      const k = entryKey(n);
+      if (!old.has(k)) old.set(k, n);
+    }
+    let lastSeq = 0;
+    for (const n of old.values()) lastSeq = Math.max(lastSeq, Number(n.getAttribute('data-seq')) || 0);
+    const next = Array.from(node.children).map((n) => { const k = entryKey(n); const same = old.get(k); old.delete(k); return same || n; });
+    const kept = new Set(next);
+    // The entry he is reading: the first one still shown whose end is below the column's top.
+    const top = host.getBoundingClientRect().top;
+    const reading = v.follow ? null : Array.from(log.children).find((n) => kept.has(n) && n.getBoundingClientRect().bottom > top);
+    const before = reading ? reading.getBoundingClientRect().top : 0;
+    const added = next.filter((n) => Number(n.getAttribute('data-seq')) > lastSeq);
+    for (const n of Array.from(log.children)) if (!kept.has(n)) log.removeChild(n);
+    next.forEach((n, i) => { if (log.children[i] !== n) log.insertBefore(n, log.children[i] || null); });
+    if (v.follow || added.some((n) => n.getAttribute('data-from') === 'blue')) { toEnd(host, v); return; }
+    v.unseen += added.length;
+    drawMore(v);
+    if (reading) host.scrollTop += reading.getBoundingClientRect().top - before;
+  }
 
   return {
+    entryTime, showConversation,
     CONTRACT_VERSION, EVENT_KINDS, PANE_STATES, EFFORTS, MAX_LANES, MAX_AGENTS, LONG_RUN_MS, MAX_ENTRIES, SHARK_STATES,
     readEvents, conversation, paneMarks, markWords, planCard, startCall, startAllCalls, editCall, whyAnswer,
     sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries,
