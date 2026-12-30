@@ -95,6 +95,7 @@ const REASONS = Object.freeze({
   needs_hello: 'a phrase is already set, or the stored one is not usable: setting a new one needs Windows Hello',
   hello_refused: 'Windows Hello did not confirm it is you, so the phrase was not changed',
   invalid_scope: 'the approval does not name one lane',
+  lane_moved_on: 'the lane was started, changed or tried while the phrase was checked, so it approved nothing; close this and look at the lane before you approve it again',
   write_failed: 'the safe phrase could not be saved',
 });
 
@@ -178,6 +179,7 @@ function createSafePhrase(deps) {
   let warnedChanged = false;
   let ownSaveFailed = null; // Mako's own save failed part-way and the old digest couldn't be put back: its code
   const approvals = new Map(); // scope key -> expiry (ms)
+  const uses = new Map(); // scope key -> how often use() was called for it: a phrase submitted before a use never counts after it
   let queue = Promise.resolve(); // one try at a time, so three quick wrong tries still lock
 
   const serial = (fn) => {
@@ -323,6 +325,7 @@ function createSafePhrase(deps) {
     if (!key) return false;
     const ok = gate(scope) === true;
     approvals.delete(key);
+    uses.set(key, (uses.get(key) || 0) + 1);
     return ok;
   }
 
@@ -333,8 +336,9 @@ function createSafePhrase(deps) {
 
   // Blue typed the phrase in the app's window for one lane.
   function approve(scope, typed) {
+    const key = scopeKey(scope);
+    const usesWhenTyped = uses.get(key) || 0; // read now, not once the check's turn comes
     return serial(async () => {
-      const key = scopeKey(scope);
       if (!key) return refusal('invalid_scope');
       if (refresh() !== 'ok') return refusal('phrase_check_unavailable', reasonOf(state));
       const until = lockedUntil();
@@ -361,6 +365,12 @@ function createSafePhrase(deps) {
         return { ...refusal('wrong_phrase'), triesLeft: MAX_TRIES - lock.failures };
       }
       if (lock.failures) { lock = { failures: 0, until: 0 }; persistLock(); }
+      // The approval was taken back or used up (use()) while this check ran: what Blue typed the
+      // phrase for is no longer what the lane would start with.
+      if ((uses.get(key) || 0) !== usesWhenTyped) {
+        d.log(`[safe-phrase] not approved: ${scope.kind} of lane ${scope.lane_id}, used or taken back while the phrase was checked`);
+        return refusal('lane_moved_on');
+      }
       approvals.set(key, d.now() + APPROVAL_TTL_MS);
       d.log(`[safe-phrase] approved: ${scope.kind} of lane ${scope.lane_id}`);
       return { ok: true, expiresAt: approvals.get(key) };

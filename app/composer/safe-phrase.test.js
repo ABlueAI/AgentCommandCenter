@@ -178,6 +178,25 @@ async function main() {
     await s.approve(RESTART('task-1', 'l1'), PHRASE);
     assert(s.gate(START('p1', 'l1')) === false, 'a restart approval doesn\'t start the lane fresh');
     assert(s.use(RESTART('task-1', 'l1')) === true && s.use(RESTART('task-1', 'l1')) === false, 'a restart approval restarts once');
+    // use() while scrypt runs: the phrase was submitted for what the lane was before. scrypt answers in a
+    // later turn of the event loop, so after these microtasks the check has begun and can't have ended.
+    let ended = false;
+    const during = s.approve(START('p1', 'l6'), PHRASE).then((x) => { ended = true; return x; });
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    assert(ended === false, 'the check is still running');
+    s.use(START('p1', 'l6'));
+    assert((await during).code === 'lane_moved_on' && s.gate(START('p1', 'l6')) === false, 'an approval taken back while the phrase is checked approves nothing');
+    // And before the check has begun.
+    const late = s.approve(START('p1', 'l4'), PHRASE);
+    assert(s.use(START('p1', 'l4')) === false, 'nothing to take back yet while the phrase is checked');
+    const lateRes = await late;
+    assert(lateRes.ok === false && lateRes.code === 'lane_moved_on' && s.gate(START('p1', 'l4')) === false, 'the same when it is taken back before the check begins');
+    assert(s.status().triesLeft === 3, 'and it is not a wrong try');
+    const waiting = [s.approve(START('p1', 'l5'), PHRASE), s.approve(START('p1', 'l4'), PHRASE)];
+    s.use(START('p1', 'l4')); s.use(START('p1', 'l9'));
+    const [other, queued] = await Promise.all(waiting);
+    assert(other.ok === true && queued.code === 'lane_moved_on', 'the same for a phrase still waiting its turn; another lane\'s approval stands');
+    assert((await s.approve(START('p1', 'l4'), PHRASE)).ok === true && s.gate(START('p1', 'l4')) === true, 'typed again afterwards, it counts');
     await s.approve(START('p1', 'l3'), PHRASE);
     r.t += sp.APPROVAL_TTL_MS;
     assert(s.gate(START('p1', 'l3')) === false, 'an approval not used within 10 minutes expires');
