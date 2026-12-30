@@ -68,7 +68,7 @@ function createLaneWatch(deps) {
   function lane(paneId) {
     if (!lanes.has(paneId)) {
       lanes.set(paneId, {
-        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
+        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, turnDone: false, turns: 0, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
@@ -92,6 +92,14 @@ function createLaneWatch(deps) {
     const l = lanes.get(paneId);
     return l.turnOpen && !l.turnHandled && ended(l, t());
   }
+
+  // The last brief's turn was counted with a report that says done, and the pane has not worked since
+  // (work Blue typed there himself counts as work). A report can be read a moment before the turn's
+  // end is seen, so the caller checks that the turn has ended.
+  const restsDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnHandled && lanes.get(paneId).turnDone;
+
+  // A brief may have been typed into the pane without Mako seeing it taken: it rests no more.
+  const maybeTyped = (paneId) => { if (lanes.has(paneId)) lanes.get(paneId).turnDone = false; };
 
   // Before a brief goes in: null when it may, or a refusal { code, reason }. `rebrief` says this
   // brief is the one re-brief V3a allows, so the core checks the lane's tier for it.
@@ -118,7 +126,9 @@ function createLaneWatch(deps) {
     if (l.firstBriefAt === null) l.firstBriefAt = at.getTime();
     l.turnStart = at.toISOString();
     l.turnOpen = true;
+    l.turns += 1;
     l.turnHandled = false;
+    l.turnDone = false;
     l.excused = false;
     l.idleSince = null;
     l.unknownSince = null;
@@ -145,6 +155,8 @@ function createLaneWatch(deps) {
     if (l.recent.length > RECENT_MAX) l.recent.shift();
     return e;
   }
+  // Which of the pane's briefed turns this is, for onReceipt.
+  const turnOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turns : 0);
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
@@ -155,7 +167,7 @@ function createLaneWatch(deps) {
   }
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
-    if (state === 'working') { l.excused = false; l.resetAt = null; }
+    if (state === 'working') { l.excused = false; l.resetAt = null; l.turnDone = false; }
     // The pane or its process is no longer there, until a later state shows it again ('unknown'
     // only says the status couldn't be read, so it doesn't bring the pane back).
     if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
@@ -221,10 +233,13 @@ function createLaneWatch(deps) {
 
   // The checked receipt for this pane's current turn (receipt-store.js read via the adapter).
   // Returns the signals it causes. Counted once per turn, and only once the turn has ended.
-  function onReceipt(paneId, r) {
+  // `turn` (optional) is turnOf() from just before the read: an answer for an earlier turn counts
+  // for none, and the next read counts this one.
+  function onReceipt(paneId, r, turn) {
     const l = lane(paneId);
     const out = [];
     if (!r || typeof r.state !== 'string') return [{ type: 'warning', pane_id: paneId, warnings: ['a receipt read gave no state'] }];
+    if (turn !== undefined && turn !== l.turns) return out;
     const done = r.state === 'ok' && r.receipt && r.receipt.outcome === 'done';
     if (done) l.goodReceipt = true;
     if (!l.turnOpen || l.turnHandled) return out; // a re-read of a turn already counted
@@ -267,6 +282,7 @@ function createLaneWatch(deps) {
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
+    l.turnDone = !!done;
     if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
     if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
@@ -300,7 +316,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, maybeTyped, mark, onBriefSent, turnStart, turnOf, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

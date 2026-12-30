@@ -209,6 +209,8 @@ function createDispatchCore(deps) {
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
+  const sending = new Map(); // pane_id -> briefs on their way into it: none, or it hands no file over
+  const handedTo = new Map(); // pane_id of a finished lane -> the lanes that write its files now: Map(lane_id -> pane_id, or null while it launches)
   const retryWords = new Map(); // S97: pane_id -> { caller, id, key, ref } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
   const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
@@ -362,6 +364,45 @@ function createDispatchCore(deps) {
     }
   }
 
+  // V3 "they run one after another": a finished lane whose pane is still open lets a lane of its own
+  // plan that waits for it write the files they share. whyKept: why it doesn't yet, in fixed words, or
+  // null when it does. It awaits nothing, so its answer holds until the caller's next await.
+  function whyKept(p) {
+    const id = p.pane_id;
+    if (heldLanes.has(id)) return 'it is held for Blue';
+    if (stopped.has(id)) return 'it was stopped for writing outside its files';
+    if (sending.get(id) || d.sendPath.isQueued(id)) return 'a brief is on its way to it';
+    if (watch.unsettled(id)) return 'its report is not in yet; try again in a few seconds';
+    if (!watch.restsDone(id)) return 'Mako has counted no done report since its last brief or work';
+    if (/^red\|/.test(claimMarks.get(id) || '')) return 'its report does not match git or CI';
+    return null;
+  }
+  // Runs one delivery into a pane. While it runs the lane hands no file over; when the brief may have
+  // been typed without Mako seeing it taken, neither until a later brief of Mako's
+  // ends with a done report.
+  async function typing(id, deliver) {
+    sending.set(id, (sending.get(id) || 0) + 1);
+    try {
+      const res = await deliver();
+      if (res && res.delivery === 'not_delivered' && res.code !== 'llm_guard_refused') watch.maybeTyped(id);
+      return res;
+    } catch (e) {
+      const nothingTyped = (e instanceof SendError && e.code !== 'submit_not_confirmed') || (e && e.code === 'llm_guard_refused');
+      if (!nothingTyped && !(e instanceof Refused)) watch.maybeTyped(id);
+      throw e;
+    } finally {
+      if (sending.get(id) > 1) sending.set(id, sending.get(id) - 1); else sending.delete(id);
+    }
+  }
+  // From then on that finished lane gets no brief while the later lane's pane is open.
+  async function filesTaken(p) {
+    for (const [laneId, paneId] of handedTo.get(p.pane_id) || []) {
+      if (paneId === null || (await liveState(panes.get(paneId))) !== 'gone') {
+        throw new Refused('lane_conflict', `lane ${laneId} waited for lane ${p.lane_id} and now writes the same files; lane ${p.lane_id} gets no new brief while the pane of lane ${laneId} is open`);
+      }
+    }
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -385,9 +426,22 @@ function createDispatchCore(deps) {
         const paneId = plan.started.get(after);
         if (!paneId) { unfinished.push(after); continue; }
         const s = await liveState(panes.get(paneId));
-        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
+        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // ended or gone; whether its files are free is judged below
       }
-      const running = await runningLanes((p) => p.repo === plan.repo);
+      // The lanes it waits for, directly or through others, that write its files and have finished.
+      const ended = new Set();
+      for (const p of panes.values()) {
+        if (p.plan_id !== plan.plan_id || !policy.sharedFiles(lane, p.lane).length || !policy.waitsFor([...plan.lanes.values()], lane.lane_id, p.lane_id)) continue;
+        if ((await liveState(p)) !== 'turn_ended') continue;
+        await settle(p);
+        ended.add(p);
+      }
+      // One that hands its files over still counts as an open pane, but holds no files here.
+      const running = (await runningLanes((p) => p.repo === plan.repo)).map((p) => {
+        if (!ended.has(p)) return p;
+        const kept = whyKept(p);
+        return kept ? { ...p, lane: { ...p.lane, kept } } : { ...p, lane: { ...p.lane, files: [] }, handing: p };
+      });
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
       checkBuildMode(plan, lane, running.length);
@@ -403,7 +457,16 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const startedAt = now();
       const since = watch.mark();
-      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
+      // Looked at again right before the launch, for any await that comes to stand between the two.
+      const handing = running.filter((p) => p.handing).map((p) => p.handing);
+      check(policy.runtimeLaneConflict(lane, handing.filter(whyKept).map((p) => ({ ...p.lane, kept: whyKept(p) })), []));
+      for (const p of handing) handedTo.set(p.pane_id, new Map(handedTo.get(p.pane_id)).set(lane.lane_id, null));
+      let res = null;
+      try {
+        res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
+      } finally { // a start that threw gives the files back; its error names a pane that may have opened anyway
+        for (const p of handing) { if (res) handedTo.get(p.pane_id).set(lane.lane_id, res.pane_id); else handedTo.get(p.pane_id).delete(lane.lane_id); }
+      }
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
@@ -463,6 +526,7 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       if (heldLanes.has(p.pane_id)) throw new Refused('lane_held', heldLanes.get(p.pane_id));
+      await filesTaken(p);
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
       // goes in under the lane's own tier (Tier 1 by itself, Tier 2 after Blue's "start", Tier 3
       // after the phrase), and uses that approval up. S92: after untrusted input, Tier 1 waits for
@@ -563,12 +627,13 @@ function createDispatchCore(deps) {
       // A Codex pane's state is read first: once it has ended its exit file is whole, so the receipt
       // read after it sees the end, and the lane watch never counts a 'none' on an ended turn.
       if (p.provider === 'codex') await syncCodex(p);
+      const turn = watch.turnOf(p.pane_id);
       const r = await adapterFor(p.provider).receipt(p.pane_id);
       // S77: what a worker reported now shapes the Composer's turn, even as facts: until Blue speaks
       // again, nothing above Tier 1 starts or is re-briefed without his approval. S97: its words never
       // enter the context, so S92's untrusted tag is not set and Tier 1 goes on by itself.
       noteTaint(caller, 'receipt');
-      afterReceipt(p, r); // S97: checks the facts first, and holds the lane (dropping a queued brief) if they don't fit
+      afterReceipt(p, r, turn); // S97: checks the facts first, and holds the lane (dropping a queued brief) if they don't fit
       const answer = composerReceipt(caller, p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       // S94: hidden characters in a worker's receipt reach Blue as a warning, never dropped. S97: the
@@ -603,6 +668,10 @@ function createDispatchCore(deps) {
     }
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
+
+  // A brief is on its way from the call on, so a start can't take that lane's files over meanwhile.
+  const sendBrief = tools.send_brief;
+  tools.send_brief = (caller, args) => typing(args.pane_id, () => sendBrief(caller, args));
 
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
   // (fail closed): it is never treated as Blue. Blue's words clear only S77's taint; the S92 label
@@ -781,17 +850,19 @@ function createDispatchCore(deps) {
   // A read that throws is Mako's own read error, never charged to the worker.
   async function settle(p) {
     if (!watch.unsettled(p.pane_id)) return;
+    const turn = watch.turnOf(p.pane_id);
     let r;
     try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
       r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
     }
-    afterReceipt(p, r);
+    afterReceipt(p, r, turn);
   }
 
   // A receipt read, whichever path read it: warnings and lane-watch signals reach Blue, and a Codex
   // review lane's findings card goes to the brain tab (Blue's screen, never the Composer's turn).
+  // `turn` is the turn the read began in: the answer of a slow read is never counted for a later one.
   // Returns the signals.
-  function afterReceipt(p, r) {
+  function afterReceipt(p, r, turn) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
     // brief could go in (the queued brief is dropped visibly).
@@ -804,7 +875,7 @@ function createDispatchCore(deps) {
       }
       if (read) rememberRetry(p, r, read.facts);
     }
-    const sigs = watch.onReceipt(p.pane_id, asWatched(r));
+    const sigs = watch.onReceipt(p.pane_id, asWatched(r), turn);
     for (const sig of sigs) signal(sig);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
     // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
@@ -863,11 +934,12 @@ function createDispatchCore(deps) {
       if (seen.final && !uncounted) continue;
       // Otherwise read again on a change, after a read error, or while the card still says running.
       if (!changed && !seen.retry && seen.card !== 'running' && !uncounted) continue;
+      const turn = watch.turnOf(paneId);
       let r;
       try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
         r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
       }
-      out.push(...afterReceipt(p, r));
+      out.push(...afterReceipt(p, r, turn));
     }
     return out;
   }
@@ -902,9 +974,12 @@ function createDispatchCore(deps) {
     }
     const at = now();
     const since = watch.mark();
-    const res = shown(id, await d.sendPath.deliverQueued(id, state));
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
-    return res;
+    const deliver = async () => {
+      const res = shown(id, await d.sendPath.deliverQueued(id, state));
+      if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
+      return res;
+    };
+    return d.sendPath.isQueued(id) ? typing(id, deliver) : deliver();
   }
 
   // A brief held for a turn that is now counted goes in, whichever path counted it (read_receipt,
@@ -1044,11 +1119,12 @@ function createDispatchCore(deps) {
         if (sig.type !== 'receipt_due') { signal(sig); out.push(sig); continue; }
         const p = panes.get(sig.pane_id);
         if (!p) continue;
+        const turn = watch.turnOf(p.pane_id);
         let r;
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
           r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
         }
-        out.push(...afterReceipt(p, r));
+        out.push(...afterReceipt(p, r, turn));
       }
       out.push(...await pollCodex());
       // Any brief still held for a turn that is now counted goes in (a safety net for every path).

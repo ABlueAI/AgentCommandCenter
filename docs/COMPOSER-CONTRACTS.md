@@ -355,6 +355,16 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `MAKO_DISPATCH_TOKEN` (and removes the token from its environment), relays stdio to the pipe, and
   exits non-zero with the reason if either is missing or the pipe closes on it.
 
+Lanes of one plan that write the same file run one after another (V3): the later one waits, by
+`after`, directly or through others. It starts once the earlier one has ended with a done report,
+whether that lane's pane is still open or not. Until then, and when the report says failed, a check
+found it false, the pane worked again since, a brief is queued for it, on its way
+or may have been typed unseen, or the lane is held or stopped, the earlier lane keeps its files while
+its pane is open, and the refusal says which. Once the later lane has started,
+the earlier one gets no brief (`lane_conflict`) until the later lane's pane has closed. A lane of
+another plan never gets the files of an open pane. An open pane still counts toward the 3 agents
+and the build mode's lanes.
+
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals

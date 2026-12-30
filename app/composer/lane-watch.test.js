@@ -385,5 +385,23 @@ process.stdout.write('V7: failed tries and waiting for reset\n');
   assert(!w.isWaitingForReset('p'), 'after the reset time it no longer waits');
 }
 
+process.stdout.write('\nA lane that rests with a done report (V3, lanes one after another)\n');
+{
+  const { w } = rig();
+  assert(!w.restsDone('p'), 'a pane never briefed does not rest done');
+  w.onBriefSent('p'); w.onState('p', 'working');
+  assert(!w.restsDone('p'), 'nor one at work');
+  w.onReceipt('p', OK); w.onState('p', 'turn_ended');
+  assert(w.restsDone('p'), 'a done report counts, also when it was read before the end was seen');
+  w.maybeTyped('p');
+  assert(!w.restsDone('p'), 'not once a brief may have been typed unseen');
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', FAILED);
+  assert(!w.restsDone('p'), 'a failed report does not');
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  assert(w.restsDone('p'), 'a later done one does again');
+  w.onState('p', 'working');
+  assert(!w.restsDone('p'), 'work after the report ends it');
+}
+
 process.stdout.write(`\ncomposer-lane-watch: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;

@@ -155,21 +155,26 @@ function sensitivePathTier(lane) {
 // ---------------------------------------------------------------------------------------------
 // The lane check (V3): no two lanes write the same files unless one runs after the other.
 
+// Does lane a wait for lane b, directly or through others? (lane ids)
+function waitsFor(lanes, a, b) {
+  const byId = new Map(lanes.map((l) => [l.lane_id, l]));
+  const seen = new Set();
+  const visit = (id) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const l = byId.get(id);
+    return !!l && (l.after || []).some((x) => x === b || visit(x));
+  };
+  return visit(a);
+}
+
 function laneCheck(lanes) {
   const list = Array.isArray(lanes) ? lanes : [];
-  const byId = new Map(list.map((l) => [l.lane_id, l]));
-  // waitsFor(a, b): a waits (directly or through others) for b
-  const waitsFor = (a, b, seen = new Set()) => {
-    if (seen.has(a)) return false;
-    seen.add(a);
-    const l = byId.get(a);
-    return !!l && (l.after || []).some((x) => x === b || waitsFor(x, b, seen));
-  };
   const conflicts = [];
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
       const a = list[i]; const b = list[j];
-      if (waitsFor(a.lane_id, b.lane_id) || waitsFor(b.lane_id, a.lane_id)) continue;
+      if (waitsFor(list, a.lane_id, b.lane_id) || waitsFor(list, b.lane_id, a.lane_id)) continue;
       const bFiles = new Set((b.files || []).map(normPath));
       const shared = [...new Set((a.files || []).filter((f) => bFiles.has(normPath(f))))];
       if (shared.length) conflicts.push({ lanes: [a.lane_id, b.lane_id], files: shared.slice(0, 50) });
@@ -205,16 +210,23 @@ function planShape(lanes) {
   return null;
 }
 
-// At start: a lane can't start while any running lane (any plan, same repo) writes one of its
-// files, or while a lane it waits for hasn't finished.
+// Do two lanes declare a file in common? Returns the shared ones, as lane b wrote them.
+function sharedFiles(a, b) {
+  const mine = new Set((a.files || []).map(normPath));
+  return (b.files || []).filter((f) => mine.has(normPath(f)));
+}
+
+// At start: a lane can't start while the pane of another lane that writes one of its files is open
+// (any plan, same repo), or while a lane it waits for hasn't finished. A finished lane that hands its
+// files over comes in with none (dispatch-server.js whyKept); one that
+// doesn't yet says why in `kept`.
 function runtimeLaneConflict(lane, running, unfinishedAfter) {
   if (unfinishedAfter && unfinishedAfter.length) {
     return refuse('lane_conflict', `lane ${lane.lane_id} waits for ${unfinishedAfter.join(', ')} to finish`);
   }
-  const mine = new Set((lane.files || []).map(normPath));
   for (const r of running || []) {
-    const shared = (r.files || []).filter((f) => mine.has(normPath(f)));
-    if (shared.length) return refuse('lane_conflict', `lane ${r.lane_id} is running and writes ${shared.slice(0, 3).join(', ')}`);
+    const shared = sharedFiles(lane, r);
+    if (shared.length) return refuse('lane_conflict', `the pane of lane ${r.lane_id} is still open and that lane writes ${shared.slice(0, 3).join(', ')}${r.kept ? ` (${r.kept})` : ''}`);
   }
   return null;
 }
@@ -274,6 +286,8 @@ module.exports = {
   codexLane,
   CODEX_LANE_EFFORTS,
   laneCheck,
+  sharedFiles,
+  waitsFor,
   planShape,
   runtimeLaneConflict,
   agentCap,
