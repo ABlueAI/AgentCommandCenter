@@ -1815,8 +1815,11 @@
       setShark: (info) => {
         const i = info || {};
         if (typeof i.state === 'string') sharkState.textContent = str(i.state, 20);
-        if (typeof i.note === 'string') sharkNote.textContent = str(i.note, 160);
-        if (typeof i.note === 'string' || i.error) sharkNote.className = i.error ? 'mk-meta mk-shark-note mk-shark-error' : 'mk-meta mk-shark-note';
+        // The colour goes with the note: the state alone (read again every 5 seconds) leaves both.
+        if (typeof i.note === 'string') {
+          sharkNote.textContent = str(i.note, 160);
+          sharkNote.className = i.error ? 'mk-meta mk-shark-note mk-shark-error' : 'mk-meta mk-shark-note';
+        }
       },
       // S81 (V4a, V4d): the marks each node shows, as Map(pane id -> words) from
       // brain-conversation.js's paneMarks and markWords. Anything else is refused (false) and the
