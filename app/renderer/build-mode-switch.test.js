@@ -65,6 +65,7 @@ process.stdout.write('\nthe payload and the result line\n');
   const r = S.resultText({ ok: false, error: 'refused', message: 'Full tilt needs an end date; it drops to steady then.' });
   assert(!r.ok && r.text === 'Not set: Full tilt needs an end date; it drops to steady then.', 'main\'s refusal reason is shown word for word');
   assert(/not on the rail/.test(S.resultText({ ok: false, error: 'unknown-repo' }).text), 'a repository not on the rail is named');
+  assert(S.resultText({ ok: false, error: 'store-failed', message: 'EPERM: no' }).text === 'Not set: EPERM: no.', "a failed write gives main's own reason");
   assert(/the request failed/.test(S.resultText(undefined).text), 'no answer is a failure, never a success');
   assert(S.MODE_IDS.join() === 'steady,full_tilt,off', 'the three modes, steady first');
 }
@@ -125,21 +126,25 @@ async function mounted() {
   assert(dlg.open && select.value === 'full_tilt' && ends.value === '2026-12-16', 'the dialog opens on the mode in force and its end date');
 
   select.value = 'off'; select.fire('change'); ends.value = '';
-  doc.byId.get('makoBuildModeSave').fire('click');
+  doc.byId.get('makoBuildModeForm').fire('submit');
   await tick();
   assert(dlg.open && doc.byId.get('makoBuildModeResult').textContent === 'Not set: Off needs an end date; it drops to steady then.', 'a refusal keeps the dialog open with main\'s reason');
   assert(btn.textContent === 'Full tilt to Dec 16', 'and the button still shows the mode in force');
   assert(logs.some((l) => /refused for Repo/.test(l)), 'and the refusal reaches Logs');
 
   ends.value = '2026-12-20';
+  const form = doc.byId.get('makoBuildModeForm');
   let stopped = 0;
-  ends.fire('keydown', { key: '2', preventDefault() { stopped++; } });
+  const ev = (o) => Object.assign({ preventDefault() { stopped++; } }, o);
+  form.fire('keydown', ev({ key: 'Enter', repeat: false }));
+  form.fire('keydown', ev({ key: '2', repeat: true }));
+  assert(stopped === 0, 'the first Enter and other keys are left to the browser');
+  form.fire('keydown', ev({ key: 'Enter', repeat: true }));
+  btn.fire('keydown', ev({ key: 'Enter', repeat: true }));
+  assert(stopped === 2, 'the repeats of a held Enter do nothing, in the dialog and on the top-bar button');
+  form.fire('submit'); form.fire('submit');
   await tick();
-  assert(dlg.open && stopped === 0, 'a digit typed in the date saves nothing');
-  ends.fire('keydown', { key: 'Enter', preventDefault() { stopped++; } });
-  ends.fire('keydown', { key: 'Enter', preventDefault() { stopped++; } });
-  await tick();
-  assert(calls.filter((c) => c[0] === 'set').length === 2, 'Enter in the date saves, and a second Enter while saving sends nothing more');
+  assert(calls.filter((c) => c[0] === 'set').length === 2, 'a second submit while saving sends nothing more');
   assert(!dlg.open && btn.textContent === 'Off to Dec 20' && btn.attrs['data-tone'] === 'warn', 'a set mode closes the dialog and shows at once');
   assert(JSON.stringify(calls.filter((c) => c[0] === 'set').pop()[1]) === '{"repo":"Repo","mode":"off","ends":"2026-12-20"}', 'the set carries the repository, the mode and the end date');
 

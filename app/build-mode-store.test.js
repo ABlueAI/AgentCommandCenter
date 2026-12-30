@@ -75,7 +75,7 @@ process.stdout.write('\nThe other names Windows lets a project folder have\n');
     assert(s.effective(name).mode === 'off' && s.effective(name).ends === '2026-12-16', `saved and read back: ${name}`);
   }
   assert(JSON.stringify(s.names()) === JSON.stringify([...names].sort()), 'and names() lists each as written');
-  for (const bad of ['a\u0000b', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ud800b', '\u00a0a', 'a\u00a0', 'é'.repeat(101)]) {
+  for (const bad of ['a\u0000b', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ud800b', '\u00a0a', 'a\u00a0', 'é'.repeat(101), '__proto__']) {
     assert(throwsWith(() => s.set(bad, { mode: 'steady' }), /not a repository name/), `refused: ${JSON.stringify(bad).slice(0, 30)}`);
   }
 }

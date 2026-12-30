@@ -47,7 +47,7 @@
   function chipView(r, now) {
     if (!r || r.ok !== true || typeof r.line !== 'string') {
       const why = r && typeof r.message === 'string' ? r.message : (r && typeof r.error === 'string' ? r.error : 'no answer');
-      return { text: 'Build mode: not readable', tone: 'bad', title: `The build mode could not be read (${cut(why, 80)}). Dispatch starts no new lane until it can.` };
+      return { text: 'Build mode: not readable', tone: 'bad', title: `The build mode could not be read (${cut(why, 160)}). Dispatch starts no new lane until it can.` };
     }
     if (r.notice) {
       return { text: `${cut(r.line, 60)} (notice)`, tone: 'warn', title: cut(`${r.line}: ${r.notice}`, 300) };
@@ -66,8 +66,8 @@
     if (r && r.ok === true && typeof r.line === 'string') return { ok: true, text: `Build mode set: ${cut(r.line, 80)}.` };
     if (r && r.error === 'refused' && typeof r.message === 'string') return { ok: false, text: `Not set: ${cut(r.message, 300)}` };
     if (r && r.error === 'unknown-repo') return { ok: false, text: 'Not set: this repository is not on the rail.' };
-    const why = r && typeof r.error === 'string' ? r.error : 'the request failed';
-    return { ok: false, text: `Not set: ${cut(why, 120)}.` };
+    const why = r && typeof r.message === 'string' ? r.message : (r && typeof r.error === 'string' ? r.error : 'the request failed');
+    return { ok: false, text: `Not set: ${cut(why, 200)}.` };
   }
 
   function el(doc, tag, props, kids) {
@@ -93,17 +93,19 @@
     const select = el(doc, 'select', { id: 'makoBuildModeSelect', 'aria-label': 'Build mode' });
     for (const m of MODES) select.appendChild(el(doc, 'option', { value: m.id, text: m.label }));
     const ends = el(doc, 'input', { type: 'date', id: 'makoBuildModeEnds', 'aria-label': 'End date (it drops to steady after this day, Eastern)' });
-    const save = el(doc, 'button', { className: 'mk-btn mk-btn-primary', type: 'button', id: 'makoBuildModeSave', text: 'Save' });
+    const save = el(doc, 'button', { className: 'mk-btn mk-btn-primary', type: 'submit', id: 'makoBuildModeSave', text: 'Save' });
     const cancel = el(doc, 'button', { className: 'mk-btn', type: 'button', id: 'makoBuildModeCancel', text: 'Cancel' });
     const msg = el(doc, 'p', { className: 'mk-meta', role: 'status', 'aria-live': 'polite', id: 'makoBuildModeResult' });
     const endsLabel = el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeEnds', text: 'Until (Eastern) ' }, [ends]);
     dlg.appendChild(el(doc, 'h2', { className: 'mk-title', id: 'makoBuildModeTitle', text: 'Build mode' }));
     dlg.appendChild(el(doc, 'p', { className: 'mk-meta', text: 'Steady runs until changed (2 lanes). Full tilt (6 lanes) and Off need an end date and drop to steady after it, even while Mako is closed.' }));
     dlg.appendChild(el(doc, 'p', { className: 'mk-meta', id: 'makoBuildModeByHand', text: 'Mako main applies this by hand for now; the cloud workers keep running until it does.' }));
-    dlg.appendChild(el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeSelect', text: 'Mode ' }, [select]));
-    dlg.appendChild(endsLabel);
-    dlg.appendChild(save);
-    dlg.appendChild(cancel);
+    // A form, so the browser gives Enter its usual meanings: it saves from a field, and opens the
+    // calendar on the date's own icon. novalidate: main says what is wrong with a date, in the dialog.
+    const form = el(doc, 'form', { id: 'makoBuildModeForm', novalidate: '' }, [
+      el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeSelect', text: 'Mode ' }, [select]), endsLabel, save, cancel,
+    ]);
+    dlg.appendChild(form);
     dlg.appendChild(msg);
     doc.body.appendChild(dlg);
 
@@ -159,12 +161,12 @@
     }
     button.addEventListener('click', open);
     select.addEventListener('change', syncEnds);
-    save.addEventListener('click', submit);
-    ends.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Enter') return;
-      ev.preventDefault();
-      if (!save.disabled) submit();
-    });
+    form.addEventListener('submit', (ev) => { ev.preventDefault(); if (!save.disabled) submit(); });
+    // A held Enter saves once: its repeats neither save again nor, once the dialog has closed, press
+    // the top-bar button that got the focus back.
+    const noRepeat = (ev) => { if (ev.key === 'Enter' && ev.repeat) ev.preventDefault(); };
+    form.addEventListener('keydown', noRepeat);
+    button.addEventListener('keydown', noRepeat);
     cancel.addEventListener('click', close);
     dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); close(); });
     refresh();

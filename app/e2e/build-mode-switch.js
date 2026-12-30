@@ -5,7 +5,8 @@
 // `mako-e2e-*` profile, cut-checks.js's harness) runs with three projects. By real clicks and keys:
 //   1. a project never set shows Steady, and the dialog asks for no end date;
 //   2. Full tilt with no end date, and with one in the past, is refused on screen, and no file is written;
-//   3. Enter in the date saves it; the button says so, and Esc on a later visit changes nothing;
+//   3. Enter in the date saves it, once when held down, and on the calendar's icon it saves nothing;
+//      the button says so, and Esc on a later visit changes nothing;
 //   4. a second project still shows Steady and gets its own mode; so does one named "Café R&D (old)";
 //   5. build-mode-read.js, which Mako main runs outside the app, reads the same modes from the file;
 //   6. after a restart each project shows its own mode;
@@ -39,17 +40,19 @@ const day = (n) => new Date(Date.now() + n * DAY_MS).toISOString().slice(0, 10);
 function problems(S) {
   const out = [];
   const need = (ok, name) => { if (!ok) out.push(name); };
-  const is = (c, word) => !!c && c.text.startsWith(word) && !/notice|not readable/.test(c.text);
+  const is = (c, word, ends) => !!c && c.text.startsWith(word) && !/notice|not readable/.test(c.text) && c.title.includes(ends || '');
   const dropped = (c, on) => !!c && c.text === 'Steady (notice)' && c.title.includes(`Full tilt ended on ${on}`);
   need(is(S.first, 'Steady') && S.steadyAsksDate === false, 'not-steady-first');
   need(/Full tilt needs an end date/.test(S.noDate) && /has already passed/.test(S.pastDate) && S.fileAfterRefusals === false, 'bad-date-taken');
-  need(is(S.set.alpha, 'Full tilt to ') && S.set.alpha.title.includes(S.ends.alpha) && S.set.alpha.title.includes('6 lanes'), 'full-tilt-not-shown');
+  need(is(S.set.alpha, 'Full tilt to ', S.ends.alpha) && S.set.alpha.title.includes('6 lanes'), 'full-tilt-not-shown');
   need(S.dialogAfterEnter === false, 'enter-does-nothing');
+  need(S.icon.open && S.icon.saved === false, 'enter-on-calendar-saves');
+  need(S.heldEnter.open === false && S.heldEnter.text === S.set.alpha.text, 'held-enter');
   need(S.escKeeps, 'esc-changes');
-  need(is(S.betaBefore, 'Steady') && is(S.set.beta, 'Off to '), 'mode-shared');
-  need(is(S.set[ODD], 'Off to '), 'odd-name-refused');
-  need(JSON.stringify(S.reader) === JSON.stringify(['full_tilt', 'off', 'off']), 'reader-differs');
-  need(is(S.restarted.alpha, 'Full tilt to ') && is(S.restarted.beta, 'Off to ') && is(S.restarted[ODD], 'Off to '), 'lost-at-restart');
+  need(is(S.betaBefore, 'Steady') && is(S.set.beta, 'Off to ', S.ends.beta), 'mode-shared');
+  need(is(S.set[ODD], 'Off to ', S.ends[ODD]), 'odd-name-refused');
+  need(JSON.stringify(S.reader) === JSON.stringify([['full_tilt', S.ends.alpha], ['off', S.ends.beta], ['off', S.ends[ODD]]]), 'reader-differs');
+  need(is(S.restarted.alpha, 'Full tilt to ', S.ends.alpha) && is(S.restarted.beta, 'Off to ', S.ends.beta) && is(S.restarted[ODD], 'Off to ', S.ends[ODD]), 'lost-at-restart');
   need(dropped(S.passed, S.ends.alpha), 'end-not-kept');
   need(S.damaged.chip.text === 'Steady (notice)' && /could not be read/.test(S.damaged.chip.title), 'damage-hidden');
   need(/can't be changed/.test(S.damaged.result) && S.damaged.kept, 'damaged-file-overwritten');
@@ -126,6 +129,15 @@ function scenario(S, planted) {
       S.fileAfterRefusals = fs.existsSync(file);
 
       await m.page.fill('#makoBuildModeEnds', S.ends.alpha);
+      // Tab goes over the month, day and year to the calendar's own icon; Enter there is the browser's.
+      await m.page.focus('#makoBuildModeEnds');
+      for (let i = 0; i < 3; i++) await m.page.keyboard.press('Tab');
+      await m.page.keyboard.press('Enter');
+      await sleep(500);
+      S.icon = { open: await isOpen(), saved: fs.existsSync(file) };
+      await m.page.keyboard.press('Escape'); // closes the calendar, or the dialog when none shows
+      await sleep(300);
+      if (!(await isOpen())) await setMode('full_tilt', S.ends.alpha);
       await m.page.focus('#makoBuildModeEnds');
       await m.page.keyboard.press('Enter');
       await until(async () => !(await isOpen()), 3000);
@@ -133,6 +145,14 @@ function scenario(S, planted) {
       if (S.dialogAfterEnter) await save();
       S.set.alpha = await chip();
       await picture('full-tilt');
+      // Enter held down, on the same date: it saves once and doesn't open the dialog again.
+      await setMode('full_tilt', S.ends.alpha);
+      await m.page.focus('#makoBuildModeEnds');
+      for (let i = 0; i < 10; i++) { await m.page.keyboard.down('Enter'); await sleep(40); }
+      await m.page.keyboard.up('Enter');
+      await sleep(300);
+      S.heldEnter = { open: await isOpen(), text: (await chip()).text };
+      await closeDialog();
       const before = fs.readFileSync(file, 'utf8');
       await setMode('off');
       await m.page.keyboard.press('Escape');
@@ -153,7 +173,9 @@ function scenario(S, planted) {
       const args = [path.join(__dirname, '..', 'build-mode-read.js'), '--file', file];
       for (const n of names) args.push('--repo', n);
       const read = helpers.spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 20000 });
-      S.reader = JSON.parse(read.stdout).repos.map((r) => r.inForce);
+      // 1: no mode was given as applied, so its answer is "not ready".
+      if (read.error || read.status !== 1) throw new Error(`build-mode-read.js: ${read.error ? read.error.message : `exit ${read.status} ${read.signal || ''} ${read.stderr || read.stdout}`}`.slice(0, 300));
+      S.reader = JSON.parse(read.stdout).repos.map((r) => [r.inForce, r.ends]);
       await end();
 
       m = await ctx.launch();

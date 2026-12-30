@@ -16,6 +16,8 @@
 //     `%APPDATA%\command-center\build-modes.json`; the dev copy's (`command-center-dev`) is not it.
 //   - `--repo` is the name the top bar's switch saved the mode under (the rail's repository name,
 //     such as AgentCommandCenter); a name the file lacks is a NOT READY line listing the names it has.
+//   - Put each `--repo` and `--applied` value in single quotes ('R&D=steady'; a ' in it is written ''
+//     in PowerShell): a folder's name may hold signs a shell acts on, such as & or $.
 //   - A missing file is not readable: set a mode once with the switch before the first read.
 //   - A NOT READY line starts no new lane; the reader never carries on in the last mode it read.
 //
@@ -138,7 +140,7 @@ function parseArgs(argv) {
       } else if (a === '--repo') {
         if (!out.repos.includes(v)) out.repos.push(v);
       } else {
-        const m = /^([^=]+)=(.+)$/.exec(v);
+        const m = /^(.+)=([^=]+)$/.exec(v); // the last "=": a name may hold one, a mode never does
         if (!m || !bm.MODE_IDS.includes(m[2])) throw new UsageError(`--applied takes <repo>=<${bm.MODE_IDS.join('|')}>`);
         if (Object.prototype.hasOwnProperty.call(out.applied, m[1])) throw new UsageError(`--applied given twice for ${cut(m[1], 100)}`);
         out.applied[m[1]] = m[2];

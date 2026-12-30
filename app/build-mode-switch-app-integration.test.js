@@ -35,6 +35,8 @@ async function main() {
     ['bad-date-taken', 'Full tilt without an end date, or with one in the past, is refused on screen and nothing is written'],
     ['full-tilt-not-shown', 'the button shows Full tilt, its end day and its lanes'],
     ['enter-does-nothing', 'Enter in the date saves'],
+    ['enter-on-calendar-saves', 'Enter on the date\'s calendar icon saves nothing'],
+    ['held-enter', 'Enter held down saves once and leaves the dialog closed'],
     ['esc-changes', 'Esc closes the dialog and changes nothing'],
     ['mode-shared', 'a second project keeps its own mode'],
     ['odd-name-refused', 'a project with an accent, & and brackets in its name can have a mode'],
