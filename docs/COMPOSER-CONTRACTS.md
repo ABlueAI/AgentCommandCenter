@@ -537,8 +537,7 @@ checked each flag on 2026-12-22 against the Claude Code installed on Blue's PC, 
 (`claude --version`). It used that version's `claude --help` and print-mode probes in a scratch
 folder, with the stand-in server (`stand-in-server.js`) as the one MCP server. Each result below
 comes from the run's own init record, tool results or files (verified). The app's wiring of the
-line is S80's next PR; the replay's planner uses the same lock-down, but
-still reads its vault copy directly, which the pane doesn't since S97 (issue #1099)
+line is S80's next PR; the replay's planner uses the same lock-down
 (docs/COMPOSER-REPLAY.md "The real planner and grader (S80)").
 
 | Flag | What 2.1.355 does | For the pane |
