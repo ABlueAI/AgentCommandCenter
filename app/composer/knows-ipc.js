@@ -175,15 +175,16 @@ function createKnowsIpc(deps) {
     }
     if (dir === null || dir === undefined) return { ok: false, reason: 'cancelled' };
     if (typeof dir !== 'string' || !dir) return { ok: false, reason: 'picker-failed', detail: 'no folder' };
+    // Check the picked folder first and save only a readable one, so a bad pick leaves the old
+    // vault folder in the settings file as it was.
+    const v = d.knows.openVault(dir);
+    if (!v.ok) { note('knows-choose-vault', v); return v; }
     try { d.saveVaultDir(dir); } catch (e) {
       const out = { ok: false, reason: 'settings-write-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
       note('knows-choose-vault', out);
       return out;
     }
-    // Read it straight away, so a folder that can't be read is named now, not on the next poll.
-    const v = d.knows.openVault();
-    if (!v.ok) note('knows-choose-vault', v);
-    return v.ok ? { ok: true } : v;
+    return { ok: true };
   }
 
   function handlePhrase(event, text) {

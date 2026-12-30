@@ -200,10 +200,12 @@ function createVaultKnows(deps) {
     return rel;
   }
 
-  // -> { ok: true, root } or { ok: false, reason, path, detail }
-  function openVault() {
+  // -> { ok: true, root } or { ok: false, reason, path, detail }. `candidate` checks a folder that
+  // isn't saved yet (knows-ipc.js checks a picked folder before saving it); otherwise the saved one.
+  function openVault(candidate) {
     let dir;
-    try { dir = d.getVaultDir(); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: '', detail: `settings: ${errCode(e)}` }; }
+    if (candidate !== undefined) dir = candidate;
+    else try { dir = d.getVaultDir(); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: '', detail: `settings: ${errCode(e)}` }; }
     if (typeof dir !== 'string' || !dir.trim()) return { ok: false, reason: REASON.NOT_SET, path: '', detail: 'no vault folder chosen yet' };
     const shown = clean(dir, 500);
     if (isNetworkOrDevicePath(dir, isWin)) return { ok: false, reason: REASON.NETWORK, path: shown, detail: 'a network or device path' };
