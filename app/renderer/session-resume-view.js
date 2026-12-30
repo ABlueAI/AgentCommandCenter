@@ -34,7 +34,7 @@
     const when = localTime(row.stoppedAt, timeZone);
     const how = row.stopReason === 'unknown' ? 'Mako stopped unexpectedly' : 'Mako closed';
     const warnings = [];
-    if (row.worktreeMissing) warnings.push('Its folder no longer exists, so it can\'t be resumed.');
+    if (row.worktreeMissing) warnings.push('Its folder can\'t be found, so it can\'t be resumed now. Dismiss it only if the folder is gone for good.');
     else if (row.mayBeExpired) warnings.push('Claude Code may have deleted this conversation (cleanupPeriodDays, 30 days by default).');
     return { label: `${who} · ${folderName(row.worktree)}`, detail: `${how} ${when}`, title: row.worktree || '', warnings };
   }
@@ -151,7 +151,20 @@
     }
 
     function render(next) { rows = Array.isArray(next) ? next.slice() : []; draw(); }
-    return { render, rows: () => rows.slice() };
+    // Main's rows read again (S74: the projects drive came back): each row still on offer learns whether
+    // its folder is there now. Nothing is added, so a row Blue has dealt with never returns.
+    function recheck(next) {
+      const now = new Map((Array.isArray(next) ? next : []).map((r) => [r.sessionId, r]));
+      let changed = false;
+      for (const row of rows) {
+        const seen = now.get(row.sessionId);
+        if (!seen || seen.worktreeMissing === row.worktreeMissing) continue;
+        row.worktreeMissing = seen.worktreeMissing;
+        changed = true;
+      }
+      if (changed) draw();
+    }
+    return { render, recheck, rows: () => rows.slice() };
   }
 
   // Worker F item 4b: a Claude pane started while main is still checking Claude status at start-up

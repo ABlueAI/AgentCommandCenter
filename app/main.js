@@ -3307,7 +3307,7 @@ function stopPaneSession(id, reason, expected) {
 }
 
 // ---- S09: Resume or Start fresh ----------------------------------------------------------------
-// The renderer asks once at startup what to offer, and says when Blue chose Start fresh or dismissed
+// The renderer asks at startup what to offer (again once a lost projects folder is back), and says when Blue chose Start fresh or dismissed
 // a row. Trusted sender only. Resume itself goes through pty-start (`resumeSessionId`), where
 // session-resume.js checks it against this same offer.
 // Windows paths compare case-insensitively, after resolving `.`/`..` (no symlinks are followed here;

@@ -659,6 +659,33 @@ test('#568 an empty repo list says when the projects folder is missing or unread
   assert.match(select.textContent, /no repos found — set projects root 📁/, 'a folder that reads but holds no repos says so');
 });
 
+test('S74 a projects folder that is not there leaves the saved project as it is', async () => {
+  const saves = [];
+  const env = setup({
+    listRepos: async () => ({ repos: [], selectedRepo: 'W/B', error: 'missing' }),
+    saveSettings: async (partial) => { saves.push(partial); return partial; },
+  });
+  await env.evaluate('refreshRepos()');
+  env.cc.listRepos = async () => ({ repos: [], selectedRepo: 'W/B', error: 'unreadable' });
+  await env.evaluate('refreshRepos()');
+  assert.equal(JSON.stringify(saves), '[]', 'nothing is saved for a folder Mako could not look into');
+  env.evaluate('var recheckAnswers = [false, true]; recheckResumeOffer = async () => recheckAnswers.shift();');
+  const left = () => env.evaluate('recheckAnswers.length');
+  env.cc.listRepos = async () => ({ repos: ['W/A', 'W/B'], selectedRepo: 'W/B' });
+  await env.evaluate('refreshRepos()');
+  assert.equal(env.evaluate('state.repo'), 'W/B', 'the saved project is chosen again once the folder is back');
+  assert.equal(JSON.stringify(saves), JSON.stringify([{ selectedRepo: 'W/B' }]));
+  assert.equal(left(), 1, 'the panes to resume are checked again');
+  await env.evaluate('refreshRepos()');
+  assert.equal(left(), 0, 'a check that failed is made again at the next refresh');
+  env.evaluate('recheckAnswers.push(true)');
+  await env.evaluate('refreshRepos()');
+  assert.equal(left(), 1, 'one that worked is not');
+  env.cc.listRepos = async () => ({ repos: ['X/A', 'X/B'], selectedRepo: 'W/B' });
+  await env.evaluate('refreshRepos()');
+  assert.equal(env.evaluate('state.repo'), 'X/B', 'a moved projects folder: the project of the same name');
+});
+
 test('#234 failed repository and agent refreshes are visible', async () => {
   const env = setup({
     listRepos: async () => { throw new Error('projects root unreadable'); },

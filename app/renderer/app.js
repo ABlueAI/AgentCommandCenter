@@ -1681,7 +1681,7 @@ function buildDockviewHost(container) {
 
 // ---- boot -------------------------------------------------------------------
 // ---- S09: Resume or Start fresh ------------------------------------------------------------------
-// Asked once at startup. Main lists the Claude panes that were open when Mako last closed
+// Asked at startup, and again once a lost projects folder is back. Main lists the Claude panes that were open when Mako last closed
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
@@ -1783,6 +1783,14 @@ async function offerResume() {
   }
   if (offer.rows.length) appendLog(`[resume] ${offer.rows.length} Claude pane(s) were open when Mako last closed; offering Resume or Start fresh\n`);
   resumeView.render(offer.rows);
+  recheckResumeOffer = async () => {
+    let again = null;
+    try { again = await cc.sessionResumeOffer(); } catch { again = null; }
+    if (again && again.ok === true) { resumeView.recheck(again.rows); return true; }
+    appendLog(`[resume] could not check the offered panes' folders again: ${(again && again.error) || 'ipc-rejected'}\n`);
+    if (shell) shell.showNotice('Mako could not check the panes to resume. Press ⟳ to try again. Details in Logs.', 6000);
+    return false;
+  };
 }
 
 // ---- S46: the daily idle-sessions list -------------------------------------------------------------
@@ -3477,6 +3485,47 @@ let agentRefreshFailedFor = '';
 // tab can tell "not one of this repo's folders" from "the list isn't read yet".
 let worktreesListedFor = '';
 
+// S74: the projects folder is missing or can't be read (often a drive that isn't connected). A line of
+// its own among the banners, on every tab, says so with the way back, until a list succeeds. The
+// shell's short notices take each other's place, so it can't be one of those.
+function showProjectsFolderLost(root, error) {
+  const old = document.getElementById('makoProjectsLost');
+  const text = !error ? '' : `Mako ${error === 'missing' ? "can't find" : "can't read"} your projects folder, ${root}, so no projects or agents show. If it is on a drive that isn't connected, connect it and press Look again. If you moved it, choose it.`;
+  // The same line stays as it is, so a second look doesn't take the keyboard off its button.
+  if (old && old.firstChild.textContent === text) return;
+  if (old) old.remove();
+  const host = document.getElementById('makoBanners');
+  if (!error || !host) return;
+  const line = document.createElement('div');
+  line.id = 'makoProjectsLost';
+  line.className = 'mk-banner mk-banner-paused';
+  line.setAttribute('role', 'status');
+  const words = document.createElement('span');
+  words.textContent = text;
+  const button = (label, act) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mk-btn mk-banner-btn';
+    b.textContent = label;
+    b.onclick = act;
+    return b;
+  };
+  line.append(words, button('Look again', async () => {
+    await refreshRepos();
+    if (!projectsFolderLost) return;
+    const still = "Mako looked again and still can't open the projects folder. Details in Logs.";
+    appendLog(`[repositories] ${still}\n`);
+    if (shell) shell.showNotice(still, 6000);
+  }), button('Choose folder', () => $('#changeRoot').click()));
+  host.append(line);
+}
+// True from a failed look at the projects folder until the next one that works.
+let projectsFolderLost = false;
+// Set by offerResume(): asks main again which offered panes have their folder; true once it answered.
+// Owed from a lost projects folder until it did, so a failed check is made again at the next refresh.
+let recheckResumeOffer = null;
+let resumeRecheckOwed = false;
+
 async function refreshRepos() {
   const generation = repoChangeGeneration;
   let response;
@@ -3485,6 +3534,9 @@ async function refreshRepos() {
   if (generation !== repoChangeGeneration) return;
   if (!Array.isArray(response?.repos)) { appendLog('[repositories] list refused: invalid response\n'); return; }
   const { repos, selectedRepo } = response;
+  showProjectsFolderLost(response.root, response.error);
+  projectsFolderLost = !!response.error;
+  if (projectsFolderLost) resumeRecheckOwed = true;
   const sel = $('#repoSelect');
   sel.innerHTML = '';
   if (repos.length === 0) {
@@ -3502,9 +3554,13 @@ async function refreshRepos() {
     o.textContent = r.split(/[\\/]/).pop();
     sel.appendChild(o);
   }
-  const repo = repos.includes(selectedRepo) ? selectedRepo : (repos[0] || '');
+  // Not at its old place: the projects folder was moved or chosen anew, so the project of the same name.
+  const folderName = (p) => String(p || '').split(/[\\/]/).pop();
+  const repo = repos.includes(selectedRepo) ? selectedRepo
+    : (repos.find((r) => folderName(r) === folderName(selectedRepo)) || repos[0] || '');
   sel.value = repo;
   await onRepoChange(repo);
+  if (resumeRecheckOwed && !projectsFolderLost && recheckResumeOffer) resumeRecheckOwed = !await recheckResumeOffer();
 }
 
 async function onRepoChange(repo) {
@@ -3531,7 +3587,8 @@ async function onRepoChange(repo) {
   const agents = refreshAgents();
   // Saving the selection must not hold up repository data or startup's control wiring.
   // savePreference logs and shows its own failure, so nothing here waits on it.
-  void savePreference('selectedRepo', repo, 'the selected repository');
+  // A projects folder Mako couldn't look into says nothing about Blue's choice, so the saved one stays.
+  if (repo || !projectsFolderLost) void savePreference('selectedRepo', repo, 'the selected repository');
   let url = '';
   try {
     if (repo) url = await cc.repoGithubUrl(repo);
