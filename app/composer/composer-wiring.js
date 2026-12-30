@@ -18,11 +18,11 @@
 // for MCP server configs. The pane-side name doesn't look like a credential on purpose: since Claude
 // Code 2.1.251, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (set on every pane) removes variables whose name
 // looks like one (its docs' example: NPM_TOKEN) from what Claude Code's subprocesses inherit, which is
-// why the pane-status reporter's selector is ..._PANE_REF (pty-env.js). Not verified against the
-// installed Claude Code: that the expansion works in an `--mcp-config` given on the command line. If
-// it doesn't, the shim receives the literal text, refuses it as a malformed token and exits with the
-// reason, so the pane shows the server as failed: never a connection without the token. S80 checks it
-// in a live pane once composer-pane.js's launch line is wired (S80 part 2c; #733 merged without one).
+// why the pane-status reporter's selector is ..._PANE_REF (pty-env.js). That the
+// expansion works in an `--mcp-config` given on the command line is checked with a real Claude Code, one
+// pinned version in print mode, by app/e2e/real-claude-own-servers.js; on Blue's own version it is not
+// verified. If it ever fails, the shim receives the literal text, refuses it as a malformed token and
+// exits with the reason, so the pane shows the server as failed: never a connection without the token.
 //
 // pty-env.js reserves the three names for every pane, so no other pane can inherit or be given one,
 // and emits MAKO_DISPATCH_PANE_REF only for the pane main asks it for.
