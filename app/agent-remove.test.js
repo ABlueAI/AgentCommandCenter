@@ -178,20 +178,18 @@ function deps(record, over = {}) {
         `a repointed .git file is refused and the folder kept (got ${res.error})`);
     }
 
-    // The same with a copy of the repository's own Git directory whose name ends in a no-break space:
-    // trimming Git's answer would make the two look the same.
+    // Git naming a folder that differs from the repository's own only by a no-break space at the end:
+    // trimming Git's answer would make the two look the same. Git's answer is a stand-in, because Git for
+    // Windows doesn't open such a copy itself (seen in CI, 2026-12-30); the folder it names is real.
     {
       const a = makeAgent();
-      const copy = path.join(repo, '.git\u00a0');
-      fs.cpSync(path.join(repo, '.git'), copy, { recursive: true });
-      const dotGit = path.join(a.worktree, '.git');
-      const own = fs.readFileSync(dotGit, 'utf8').trim();
-      fs.truncateSync(dotGit, 0);
-      fs.writeFileSync(dotGit, `gitdir: ${path.join(copy, 'worktrees', path.basename(own))}\n`, { flag: 'r+' });
-      const res = await rm.removeRecordedAgent(deps(a));
+      const other = path.join(repo, '.git\u00a0');
+      fs.mkdirSync(other);
+      const answering = async (args, cwd, env) => (args.includes('--git-common-dir') && args.includes('-C') ? `${other}\n` : git(args, cwd, env));
+      const res = await rm.removeRecordedAgent(deps(a, { git: answering }));
       assert(res.ok === false && /Git directory is elsewhere/.test(res.error) && fs.existsSync(a.worktree),
-        `a .git file repointed at a folder that differs only by a blank at the end is refused (got ${res.error})`);
-      fs.rmSync(copy, { recursive: true, force: true });
+        `a Git directory that differs only by a blank at the end is refused (got ${res.error})`);
+      fs.rmdirSync(other);
     }
 
     // A worktree with a submodule is refused before any status call (Git would run inside it).
