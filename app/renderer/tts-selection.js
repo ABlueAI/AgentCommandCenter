@@ -67,7 +67,7 @@
     // S74: xterm reports the mouse to a program that asked for it (Claude Code does), and every report
     // clears xterm's selection. So while text is selected, a hover and a right press stay in Mako: the
     // text can be copied with Ctrl+C or a right-click. A left press, the wheel or typing ends the selection.
-    // Not Shift+Enter or a paste, which Mako sends itself.
+    // Not Shift+Enter, which Mako sends itself.
     const keepsSelection = (event) => {
       const mode = term.modes && term.modes.mouseTrackingMode;
       return !!mode && mode !== 'none' && !!event && term.hasSelection()
@@ -98,7 +98,7 @@
       if (!range) return; // same-cell click: preserve normal agent-TUI interaction
       const take = () => { term.select(range.column, range.row, range.length); return term.getSelection(); };
       const text = take();
-      if (!text) { term.clearSelection(); return; } // blank cells only: no marking stays for text that can't be copied
+      if (!usable(text)) { term.clearSelection(); return; } // blank cells only: no marking stays for text that can't be copied
       if (typeof remember === 'function') remember(text);
       if (typeof onCapture === 'function') onCapture(text.length);
       // This listener runs before xterm's, which reports the same release and so clears the selection.

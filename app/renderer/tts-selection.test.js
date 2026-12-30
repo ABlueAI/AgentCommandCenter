@@ -175,7 +175,7 @@ function assert(condition, label) {
     assert(selections.length === n + 1 && selection !== '', 'a plain drag takes its selection again after the report');
 
     const realSelect = term.select;
-    term.select = () => {};
+    term.select = () => { selection = '  \r\n  '; };
     const clears = cleared, told = capturedChars = -1;
     drag();
     assert(cleared === clears + 2 && capturedChars === told && timers.length === 0, 'a drag over blank cells leaves no marking and captures nothing');

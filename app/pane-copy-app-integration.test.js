@@ -92,10 +92,10 @@ function toolsFor(m) {
     clipboard: () => m.app.evaluate(() => globalThis.makoClip.text),
     setClipboard: (text) => m.app.evaluate((_e, v) => { globalThis.makoClip.text = v; }, text),
     async hover(word, along) { const p = await at(word, along); await page.mouse.move(p.x - 3, p.y); await page.mouse.move(p.x, p.y); await sleep(150); },
-    async drag(shift) {
-      const a = await at(WORDS, 0), b = await at(WORDS, 7);
+    async drag(shift, to) {
+      const a = await at(WORDS, 0), b = await at(to || WORDS, 7);
       if (shift) await page.keyboard.down('Shift');
-      await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2, a.y); await page.mouse.move(b.x + 2, b.y); await page.mouse.up();
+      await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2 + 2, a.y); await page.mouse.move(b.x + 2, b.y); await page.mouse.up();
       if (shift) await page.keyboard.up('Shift');
       await sleep(200);
       return t.selected();
@@ -166,16 +166,17 @@ async function run(ctx) {
   await t.click('last line', 1, 'left');
   assert(REPORT.test(await t.sent()) && await t.selected() === '', 'a plain click reaches the program and selects nothing');
   // The program redraws, and the marked words are gone: a marking is still no reason to paste or interrupt.
-  for (const [name, act] of [['a right-click', () => t.click('last line', 2, 'right')], ['Ctrl+C', () => t.key('Control+c')]]) {
-    const was = await t.drag(true);
-    await m.page.evaluate(() => new Promise((done) => window.makoPane.term.write('\x1b[2;1H\x1b[2K', done)));
+  // Two rows are marked, and written over with spaces: xterm then gives spaces and a line end, not nothing.
+  for (const [name, act] of [['a right-click', () => t.click('first line', 2, 'right')], ['Ctrl+C', () => t.key('Control+c')]]) {
+    const was = await t.drag(true, 'last line');
+    await m.page.evaluate(() => new Promise((done) => window.makoPane.term.write(`\x1b[2;1H${' '.repeat(40)}\x1b[3;1H${' '.repeat(40)}`, done)));
     await t.setClipboard(MARK);
     await t.sent();
     await act();
     const got = await t.sent();
-    assert(was.length >= 6 && got === '' && await t.clipboard() === MARK, `redrawn away: ${name} sends nothing and leaves the clipboard (${JSON.stringify(got)})`);
+    assert(/PLEASE tail\s+last/.test(was) && got === '' && await t.clipboard() === MARK, `redrawn away: ${name} sends nothing and leaves the clipboard (${JSON.stringify(got)})`);
     assert(await m.page.evaluate(() => !window.makoPane.term.hasSelection()), `redrawn away: and ${name} ends the marking`);
-    await m.page.evaluate((w) => new Promise((done) => window.makoPane.term.write(`\x1b[2;1H${w} tail`, done)), WORDS);
+    await m.page.evaluate((w) => new Promise((done) => window.makoPane.term.write(`\x1b[2;1H${w} tail\x1b[3;1Hlast line`, done)), WORDS);
   }
 
   assert((await t.drag(true)).length >= 6, 'text is selected again');
