@@ -461,6 +461,25 @@ const convoRefreshChecks = (async () => {
 
   await run({ ok: true, records: FIXTURES.events, unreadable: 0 });
   assert(entries('message').length > 0, 'a good read draws the conversation');
+  // One more record: app.js hands the column to showConversation, which keeps what is on screen.
+  const firstNode = entries('message')[0];
+  const one = FIXTURES.events.concat([ev(90, 0, { kind: 'message', from: 'composer', text: 'one more' })]);
+  await run({ ok: true, records: one, unreadable: 0 });
+  assert(entries('message')[0] === firstNode && /one more/.test(host.textContent), 'a new record is added without redrawing the entries on screen');
+  // The same log: not drawn again the same day, drawn again the next day, so a time gets its day.
+  let draws = 0;
+  let shift = 0;
+  ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(Date.now() + shift); } };
+  ctx.window.ccBrainConversation = Object.assign({}, C, { renderEntries: (d, e) => { draws += 1; return C.renderEntries(d, e, Date.now() + shift); } });
+  await run({ ok: true, records: one, unreadable: 0 });
+  eq(draws, 0, 'the same log on the same day is not drawn again');
+  shift = 36 * 3600000;
+  await run({ ok: true, records: one, unreadable: 0 });
+  eq(draws, 1, 'on the next day it is, once');
+  assert(entries('message')[0] === firstNode, 'and the entries on screen are still the same elements');
+  ctx.Date = Date;
+  ctx.window.ccBrainConversation = C;
+
   await run({ ok: false, reason: 'composer-log-not-open' });
   eq(entries('refused').length, 1, 'a refused read draws the refused line');
   assert(/composer-log-not-open/.test(host.textContent), 'with its reason');
@@ -519,6 +538,8 @@ process.stdout.write('\nDOM: the conversation\n');
   eq(C.entryTime(local(2026, 11, 29, 23, 55), now), `${new Date(2026, 11, 29).toLocaleDateString([], { weekday: 'short' })} ${time(new Date(2026, 11, 29, 23, 55))}`, 'last night\'s names its day');
   const month = (d) => d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   eq(C.entryTime(local(2026, 11, 23, 9, 0), now), `${month(new Date(2026, 11, 23))}, ${time(new Date(2026, 11, 23, 9, 0))}`, 'a week back shows the date, never the same weekday as today');
+  eq(C.entryTime(local(2026, 11, 24, 9, 0), now), `${new Date(2026, 11, 24).toLocaleDateString([], { weekday: 'short' })} ${time(new Date(2026, 11, 24, 9, 0))}`, 'six days back still names the weekday');
+  eq(C.entryTime(local(2026, 11, 31, 9, 0), now), `${month(new Date(2026, 11, 31))}, ${time(new Date(2026, 11, 31, 9, 0))}`, 'a time ahead of this clock shows its date');
   eq([C.entryTime(null, now), C.entryTime('nonsense', now)], ['', ''], 'no time, or one that can\'t be read, shows none');
   const drawn = C.renderEntries(doc, C.conversation(FIXTURES.events.concat([{ bad: true }])), now);
   eq(drawn.children.map((n) => n.all((x) => x.tagName === 'TIME').length), drawn.children.map((n) => (n.attrs['data-entry'] === 'unreadable' ? 0 : 1)), 'every log record is drawn with one time, the unreadable count with none');

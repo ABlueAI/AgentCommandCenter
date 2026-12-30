@@ -21,7 +21,7 @@ const run = spawnSync(require('electron'), args, { cwd: __dirname, env, encoding
 let report = null;
 try { report = JSON.parse(String(run.stdout || '').split('\n').find((l) => l.startsWith('{"ok"'))); } catch { report = null; }
 if (!report || !report.ok) {
-  process.stderr.write(`the harness did not report (exit ${run.status}, signal ${run.signal}): ${report ? report.error : String(run.stderr || '').slice(-2000)}\n`);
+  process.stderr.write(`the harness did not report (${run.error ? `${run.error.message}, ` : ''}exit ${run.status}, signal ${run.signal}): ${report ? report.error : String(run.stderr || '').slice(-2000)}\n`);
   process.exit(1);
 }
 const r = report.result;
@@ -37,6 +37,9 @@ assert(r.reading.more.shown && r.reading.more.inView && r.reading.more.text === 
 assert(r.trimmed.gone && near(r.trimmed.afterTop, r.reading.beforeTop), 'when older entries fall off the top, his entry still stays where it is', r.trimmed);
 assert(r.trimmed.more.text === '4 new below', 'and the count goes on', r.trimmed);
 assert(r.trimmed.order.every((n, i, a) => i === 0 || n > a[i - 1]), 'the entries stay in order', r.trimmed);
+assert(near(r.nextDay.afterTop, r.reading.beforeTop) && r.nextDay.selectionKept, 'at midnight his entry and his selected text stay', r.nextDay);
+assert(r.nextDay.time !== r.nextDay.wasTime && r.nextDay.time.endsWith(r.nextDay.wasTime) && r.nextDay.more.text === '4 new below', 'and its time names the day now', r.nextDay);
+assert(r.unreadable.map((m) => m.text).join() === '5 new below,5 new below', 'a "couldn\'t be read" line below counts as new, once while it is unseen', r.unreadable);
 assert(near(r.hidden.afterTop, r.reading.beforeTop) && r.hidden.more.shown, 'leaving the tab and coming back keeps his place', r.hidden);
 assert(r.clicked.gap <= 1 && !r.clicked.more.shown && r.clicked.focusInside, 'the button goes to the newest entry, hides, and leaves the keyboard on the column', r.clicked);
 assert(r.followAgain.gap <= 1 && !r.followAgain.more.shown, 'and new entries are followed again', r.followAgain);

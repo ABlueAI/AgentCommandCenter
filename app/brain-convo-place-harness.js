@@ -16,7 +16,7 @@ async function inPage() {
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
   const rec = (seq, from, text) => ({ v: 1, seq, at: new Date(Date.now() - 1000).toISOString(), kind: 'message', from, text: text || `Message ${seq}. ${'Some words that wrap over lines. '.repeat(6)}` });
   let log = [];
-  const show = async (records) => { log = records; C.showConversation(document, host, C.renderEntries(document, C.conversation(records))); await frames(); };
+  const show = async (records, { bad = 0, now } = {}) => { log = records; C.showConversation(document, host, C.renderEntries(document, C.conversation(records, bad), now)); await frames(); };
   const add = (from) => show(log.concat([rec(log[log.length - 1].seq + 1, from)]));
   const gap = () => Math.round(host.scrollHeight - host.scrollTop - host.clientHeight);
   const el = (seq) => host.querySelector(`[data-seq="${seq}"]`);
@@ -46,6 +46,16 @@ async function inPage() {
   // Older entries fall off the top (the log's tail moves): message 10 stays where it was.
   await show(log.slice(6).concat([rec(35, 'composer')]));
   out.trimmed = { gone: el(6) === null, afterTop: topOf(10), more: more(), order: [...host.querySelectorAll('[data-seq]')].map((n) => Number(n.dataset.seq)) };
+
+  // The day changes: every time gets its day, and nothing else moves.
+  const time10 = () => el(10).querySelector('time').textContent;
+  const wasTime = time10();
+  await show(log, { now: Date.now() + 86400000 });
+  out.nextDay = { wasTime, time: time10(), afterTop: topOf(10), selectionKept: String(getSelection()) === selected, more: more() };
+
+  // Records that can't be read are named on a line at the end, which is out of view here.
+  out.unreadable = [];
+  for (const bad of [1, 2]) { await show(log, { bad }); out.unreadable.push(more()); }
 
   // The tab is hidden and shown again: still at message 10.
   host.style.display = 'none'; await frames(); host.style.display = ''; await frames();

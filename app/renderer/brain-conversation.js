@@ -586,7 +586,7 @@
     let v = views.get(host);
     if (v) return v;
     // follow: the column stays on its newest entry. unseen: entries added below while it doesn't.
-    v = { follow: true, unseen: 0, log: null, more: null };
+    v = { follow: true, unseen: 0, badUnseen: false, log: null, more: null };
     views.set(host, v);
     v.more = h(doc, 'button', 'mk-btn mk-convo-more', '', { type: 'button', 'data-action': 'convoEnd' });
     v.more.addEventListener('click', () => {
@@ -598,7 +598,7 @@
     host.addEventListener('scroll', () => {
       if (!(host.clientHeight > 0)) return; // hidden: not Blue's scroll
       v.follow = atEnd(host);
-      if (v.follow) { v.unseen = 0; drawMore(v); }
+      if (v.follow) seenAll(v);
     });
     // Drawn while the tab was hidden, or resized: a column on its newest entry stays there.
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (host.clientHeight > 0 && (v.follow || atEnd(host))) toEnd(host, v); }).observe(host);
@@ -609,13 +609,19 @@
     v.more.hidden = v.unseen === 0;
     v.more.textContent = `${v.unseen} new below`;
   }
+  function seenAll(v) { v.unseen = 0; v.badUnseen = false; drawMore(v); }
   function toEnd(host, v) {
     v.follow = true;
-    v.unseen = 0;
-    drawMore(v);
+    seenAll(v);
     host.scrollTop = host.scrollHeight;
   }
-  const entryKey = (n) => JSON.stringify([n.getAttribute('data-seq'), n.getAttribute('data-entry'), n.textContent]);
+  // An entry's time is its last child. It is left out of the key: a new day changes only its words.
+  function timeNode(n) { const last = n.children[n.children.length - 1]; return last && last.tagName === 'TIME' ? last : null; }
+  function entryKey(n) {
+    const t = timeNode(n);
+    const text = t ? n.textContent.slice(0, n.textContent.length - t.textContent.length) : n.textContent;
+    return JSON.stringify([n.getAttribute('data-seq'), n.getAttribute('data-entry'), text]);
+  }
 
   /**
    * Show a newly drawn conversation (renderEntries' node) in its scrolling column. An entry already
@@ -642,17 +648,28 @@
     }
     let lastSeq = 0;
     for (const n of old.values()) lastSeq = Math.max(lastSeq, Number(n.getAttribute('data-seq')) || 0);
-    const next = Array.from(node.children).map((n) => { const k = entryKey(n); const same = old.get(k); old.delete(k); return same || n; });
+    const next = Array.from(node.children).map((n) => {
+      const k = entryKey(n);
+      const same = old.get(k);
+      if (!same) return n;
+      old.delete(k);
+      const t = timeNode(same);
+      if (t && t.textContent !== timeNode(n).textContent) t.textContent = timeNode(n).textContent;
+      return same;
+    });
     const kept = new Set(next);
     // The entry he is reading: the first one still shown whose end is below the column's top.
     const top = host.getBoundingClientRect().top;
     const reading = v.follow ? null : Array.from(log.children).find((n) => kept.has(n) && n.getBoundingClientRect().bottom > top);
     const before = reading ? reading.getBoundingClientRect().top : 0;
     const added = next.filter((n) => Number(n.getAttribute('data-seq')) > lastSeq);
+    // The "couldn't be read" line has no record number; a new or changed one counts once while unseen.
+    const badLine = next.some((n) => n.getAttribute('data-entry') === 'unreadable' && n.parentNode !== log);
     for (const n of Array.from(log.children)) if (!kept.has(n)) log.removeChild(n);
     next.forEach((n, i) => { if (log.children[i] !== n) log.insertBefore(n, log.children[i] || null); });
     if (v.follow || added.some((n) => n.getAttribute('data-from') === 'blue')) { toEnd(host, v); return; }
     v.unseen += added.length;
+    if (badLine && !v.badUnseen) { v.badUnseen = true; v.unseen += 1; }
     drawMore(v);
     if (reading) host.scrollTop += reading.getBoundingClientRect().top - before;
   }
