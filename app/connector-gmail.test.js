@@ -34,9 +34,27 @@ after(() => process.stdout.write(`connector-gmail: ${passed} passed, ${failed} f
 const GUARD = path.join(__dirname, '..', 'scripts', 'hooks', 'connector-guard.js');
 const GMAIL = 'mcp__claude_ai_Gmail__';
 const SERVER = { name: 'claude.ai Gmail', source: 'claudeai' };
-const READ = ['search_threads', 'get_thread', 'list_drafts', 'list_labels'];
+const READ = ['search_threads', 'get_thread', 'get_message', 'list_drafts', 'list_labels'];
 const DRAFT = ['create_draft'];
-const NEVER = ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'];
+// Google's own tool list for its Gmail MCP server: the answer of https://gmailmcp.googleapis.com/mcp/v1
+// to `tools/list`, read with no sign-in on 2026-12-27 at 18:59 UTC (30 tools; /mcp/v1self lists 25
+// of the same names, without send_message, reply, forward and the two sensitive-label tools).
+const GOOGLE_TOOLS = [
+  'create_draft', 'update_draft', 'send_message', 'reply', 'forward', 'list_drafts', 'get_draft',
+  'get_thread', 'get_message', 'search_threads', 'label_thread', 'unlabel_thread',
+  'apply_sensitive_thread_label', 'trash_thread', 'untrash_thread', 'mark_thread_spam',
+  'unmark_thread_spam', 'list_labels', 'label_message', 'update_message_labels', 'unlabel_message',
+  'apply_sensitive_message_label', 'trash_message', 'untrash_message', 'mark_message_spam',
+  'unmark_message_spam', 'create_label', 'create_filter', 'update_label', 'list_filters',
+];
+// Every tool on Google's list that Mako doesn't allow, the three that send first.
+const NEVER = [
+  'send_message', 'reply', 'forward', 'update_draft', 'get_draft', 'list_filters',
+  'label_message', 'label_thread', 'unlabel_message', 'unlabel_thread', 'update_message_labels',
+  'apply_sensitive_message_label', 'apply_sensitive_thread_label', 'trash_message', 'trash_thread',
+  'untrash_message', 'untrash_thread', 'mark_message_spam', 'mark_thread_spam',
+  'unmark_message_spam', 'unmark_thread_spam', 'create_label', 'update_label', 'create_filter',
+];
 // Every send-like name a Gmail server might list, now or later. None is on Mako's list.
 const SENDS = [
   'send_message',
@@ -70,6 +88,12 @@ function setup(t, apps = ['gmail']) {
 }
 
 function call(env, tool, toolInput = {}, server = SERVER) {
+  return callFull(env, tool, toolInput, server).hookSpecificOutput;
+}
+
+// The guard's whole answer: hookSpecificOutput, plus the top-level systemMessage Claude Code shows
+// in the pane itself.
+function callFull(env, tool, toolInput = {}, server = SERVER) {
   const hash = crypto.createHash('sha256').update(fs.readFileSync(env.listFile)).digest('hex');
   const input = { session_id: 's', hook_event_name: 'PreToolUse', tool_name: tool, tool_input: toolInput, mcp_server: server };
   const result = spawnSync(process.execPath, [GUARD, env.listFile, 'pane-g', hash], {
@@ -78,7 +102,7 @@ function call(env, tool, toolInput = {}, server = SERVER) {
     timeout: 15000,
   });
   assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout).hookSpecificOutput;
+  return JSON.parse(result.stdout);
 }
 
 function logLines(env) {
@@ -114,6 +138,33 @@ test('no send tool, and no unlisted Gmail tool, passes the policy', () => {
   for (const tool of [...NEVER, ...SENDS, 'brand_new_tool', '']) assert.equal(isToolAllowed(GMAIL + tool), false, tool);
   for (const tool of [...READ, ...DRAFT]) assert.doesNotMatch(tool, /send|reply|forward|delete|trash|label_|modify|filter|update/, tool);
   for (const rule of NEVER) assert.ok(neverToolDenyRules().includes(GMAIL + rule), rule);
+});
+
+test("every tool on Google's own Gmail list is either allowed or on the backup block list", () => {
+  const gmail = getApp('gmail');
+  const listed = [...gmail.readTools, ...gmail.draftTools, ...gmail.neverTools];
+  assert.equal(new Set(listed).size, listed.length, 'no name twice');
+  assert.deepEqual([...listed].sort(), [...GOOGLE_TOOLS].sort(), "the entry names exactly Google's 30 tools");
+  for (const tool of ['send_message', 'reply', 'forward']) {
+    assert.ok(gmail.neverTools.includes(tool), `${tool} is on the block list`);
+    assert.ok(neverToolDenyRules().includes(GMAIL + tool), `${tool} has a deny rule`);
+  }
+});
+
+test('get_message, reading one message, is the only tool this fix adds, and it is read only', () => {
+  const gmail = getApp('gmail');
+  assert.ok(gmail.readTools.includes('get_message'));
+  assert.deepEqual([...gmail.draftTools], ['create_draft'], 'no new draft tool');
+  assert.equal((gmail.recipientTools || []).length, 1, 'no new recipient tool');
+});
+
+test('the docs say Google has a send tool and that Mako refuses it', () => {
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CONNECTED-APPS.md'), 'utf8');
+  const policy = fs.readFileSync(path.join(__dirname, 'connector-policy.js'), 'utf8');
+  for (const [name, text] of [['docs/CONNECTED-APPS.md', doc], ['app/connector-policy.js', policy]]) {
+    assert.doesNotMatch(text, /names none|lists no send tool|Google lists no send/i, `${name} no longer says Google has no send tool`);
+  }
+  assert.match(doc, /`send_message`, `reply` and `forward`/, 'the docs name the three send tools');
 });
 
 test('look-alike Gmail tool names are refused by the policy', () => {
@@ -191,6 +242,25 @@ test("a draft's answer and log line show Blue every recipient, in to, cc and bcc
   assert.equal(line.action, 'create_draft');
   assert.equal(line.file, 'Quote for the dock');
   assert.doesNotMatch(fs.readFileSync(env.logFile, 'utf8'), /Hello/, 'no body in the log');
+});
+
+test("an allowed draft's recipients are shown in the pane itself, not only in the hidden answer and log", (t) => {
+  const env = setup(t);
+  const full = callFull(env, `${GMAIL}create_draft`, { to: ['ana@example.com'], bcc: 'cy@example.net', subject: 'Dock', body: 'Hi' });
+  assert.equal(full.hookSpecificOutput.permissionDecision, 'allow');
+  assert.equal(
+    full.systemMessage,
+    'Gmail draft allowed for: to: ana@example.com, bcc: cy@example.net. If it is made, it stays in your Gmail drafts until you send it yourself.',
+  );
+  const none = callFull(env, `${GMAIL}create_draft`, { subject: 'Notes', body: 'x' });
+  assert.equal(none.systemMessage, 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.');
+  assert.equal('systemMessage' in callFull(env, `${GMAIL}search_threads`, { query: 'x' }), false, 'a read shows no pane line');
+  const send = callFull(env, `${GMAIL}send_message`, { to: ['ana@example.com'] });
+  assert.equal(send.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('systemMessage' in send, false, 'a refusal shows no draft line');
+  const bad = callFull(env, `${GMAIL}create_draft`, { to: ['Ana <ana@example.com>'] });
+  assert.equal(bad.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('systemMessage' in bad, false, 'a refused draft shows no draft line');
 });
 
 test('a draft with no recipients is allowed and says so', (t) => {
