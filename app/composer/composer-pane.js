@@ -8,7 +8,8 @@
 //                                  window can't save it. Any program or agent pane running as Blue
 //                                  can still edit settings.json: it is an off switch, not a lock
 //   composerLaunchArgs(input)      the locked start command (docs/COMPOSER-CONTRACTS.md "The Composer
-//                                  pane's launch flags (S80)", each flag checked on 2.1.355)
+//                                  pane's launch flags (S80)", each flag checked on 2.1.355,
+//                                  --agents on 2.1.358)
 //   composerSettings()             what its --settings file holds: the deny rules and the allow
 //                                  rule the dispatch tools need
 //   createComposerPane(deps)       start(), onExit(paneId, code), stop(), status(): starts the one
@@ -22,6 +23,7 @@
 
 const path = require('path');
 const { PHRASE_DENY_RULES } = require('./safe-phrase');
+const { AGENT_DENY_RULES, triageAgents } = require('./triage-helper');
 
 const COMPOSER_PANE_SETTING = 'composerPaneOn';
 const MODEL = 'claude-opus-5-5';
@@ -67,6 +69,7 @@ function composerLaunchArgs(input) {
   return [
     '--restricted',
     '--tools', TOOLS,
+    '--agents', triageAgents(MODEL),
     '--strict-mcp-config', '--mcp-config', i.mcpConfig,
     '--settings', absolute(i.settingsFile, 'settingsFile', platform),
     '--add-dir', absolute(i.vault, 'vault', platform),
@@ -84,7 +87,8 @@ function composerSettings() {
     permissions: {
       allow: [DISPATCH_ALLOW],
       // The safe-phrase hash file, as on every Claude pane (safe-phrase.js).
-      deny: [...DENIED_TOOLS, ...PHRASE_DENY_RULES],
+      // AGENT_DENY_RULES: no subagent but the triage helper, and only as it is defined.
+      deny: [...DENIED_TOOLS, ...AGENT_DENY_RULES, ...PHRASE_DENY_RULES],
       denyInsteadOfPrompting: true,
     },
   };

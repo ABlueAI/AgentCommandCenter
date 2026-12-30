@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('./composer-pane');
+const { AGENT_DENY_RULES, triageAgents } = require('./triage-helper');
 
 const queue = [];
 let passed = 0;
@@ -23,6 +24,7 @@ test('the start command is the locked line, flag for flag', () => {
   assert.deepEqual(cp.composerLaunchArgs(good), [
     '--restricted',
     '--tools', 'Read,Grep,Glob,Agent',
+    '--agents', triageAgents(cp.MODEL),
     '--strict-mcp-config', '--mcp-config', MCP,
     '--settings', '/u/composer/settings.json',
     '--add-dir', '/v',
@@ -56,7 +58,7 @@ test('its settings deny the editing, shell and web tools and allow only the disp
   const s = cp.composerSettings();
   assert.deepEqual(s.permissions.allow, ['mcp__mako-dispatch__*']);
   const { PHRASE_DENY_RULES } = require('./safe-phrase');
-  assert.deepEqual(s.permissions.deny, ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', ...PHRASE_DENY_RULES]);
+  assert.deepEqual(s.permissions.deny, ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', ...AGENT_DENY_RULES, ...PHRASE_DENY_RULES]);
   assert.ok(PHRASE_DENY_RULES.length > 0, '[T14] the Composer pane denies reading or editing the safe-phrase hash file');
   assert.deepEqual(Object.keys(s.permissions).sort(), ['allow', 'deny', 'denyInsteadOfPrompting']);
   assert.deepEqual(Object.keys(s), ['permissions']);
