@@ -95,15 +95,21 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
     const n = document.getElementById(id); return n && n.offsetParent !== null ? n.textContent : null;
   }));
   // The address is a button that opens the browser (Mako main's test, 2026-12-23: it couldn't be clicked).
-  if (notes[0] !== 'First link Google Drive in your Claude account: claude.ai/customize/connectors') fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
+  if (notes[0] !== 'First link each app you tick in your Claude account: claude.ai/customize/connectors') fail(`the screen does not say to link each ticked app in Claude first (${notes[0]})`);
   if (!(await page.locator('#appsConnectorsLink').isVisible())) fail('the connectors address is not a visible button');
-  if (notes[1] !== "Link the agents' own Google account there, not yours: the pane can read everything in the linked account.") fail(`the screen does not say to link the agents' own Google account (${notes[1]})`);
+  if (notes[1] !== "Link the agents' own Google and Canva accounts there, not yours: the pane can read everything in a linked account.") fail(`the screen does not say to link the agents' own accounts (${notes[1]})`);
+  // Nothing ticked: no Drive folder is asked for (worker E's queue, 2026-12-24).
+  if (await page.locator('#appsDriveLink').isVisible()) fail('the Drive folder link shows with Google Drive unticked');
 
-  // 2. A script's click is not Blue's: no save. (The link is filled first, so the tick is sent.)
-  await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
+  // 2. A script's click is not Blue's: no save. (A script's tick first shows the Drive folder field
+  // and sends nothing; once the link is filled, the second tick event is sent.)
   await page.evaluate(() => {
     const b = document.querySelector('#appsList input[data-app="google-drive"]');
     b.checked = true; b.dispatchEvent(new Event('change'));
+  });
+  await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
+  await page.evaluate(() => {
+    document.querySelector('#appsList input[data-app="google-drive"]').dispatchEvent(new Event('change'));
   });
   await waitStatus(/your own click/, 'a script\'s tick was not refused');
   if (profileFiles().length !== 0) fail('a script\'s tick saved a choice');
@@ -150,6 +156,9 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   if (after('--tools') !== 'ToolSearch') fail(`--tools is ${after('--tools')}`);
   if (after('--effort') !== 'medium') fail(`--effort is ${after('--effort')}`);
   if (!argv.includes('--no-chrome')) fail('no --no-chrome');
+  // The opening check arrives as one argument, after --settings, through the Windows launch line.
+  if (argv.indexOf('--settings') !== argv.length - 3 || !String(argv.at(-1)).startsWith("Mako's check before anything else.")
+    || !String(argv.at(-1)).includes('Google Drive (tools named mcp__claude_ai_Google_Drive__')) fail(`the opening check is not the last argument (${JSON.stringify(argv.at(-1)).slice(0, 120)})`);
   if (argv.includes('--strict-mcp-config')) fail('the apps pane has --strict-mcp-config (it would hide the ticked app)');
   let settings = null;
   try { settings = JSON.parse(after('--settings')); } catch (e) { fail(`--settings is not JSON (${oneLine(e)})`); }

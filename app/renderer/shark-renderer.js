@@ -47,7 +47,8 @@ function refusal(kind) { const e = new Error(`shark-renderer: ${kind}`); e.kind 
 
 /* ---- glue: one instance per create() ---- */
 // deps: { host, shape (checked by shark-shape.js), look (a look id or a partial settings object),
-//         onError(kind), onView() (the camera moved: ask the clock for a frame),
+//         onError(kind), onRestored() (the graphics came back after webglcontextlost),
+//         onView() (the camera moved: ask the clock for a frame),
 //         onSharkClick(event) (a click on the shark's body; shark-shape.js's createSharkTap), log(line) }
 // A create that throws after the canvas joined the page takes the canvas out again.
 function create(deps) {
@@ -586,6 +587,8 @@ if (!context) throw refusal('webgl-unavailable');
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, context, ...ctxOptions }); } catch { throw refusal('webgl-unavailable'); }
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (typeof d.onError === 'function') d.onError('webgl-context-lost'); });
+// glue: the graphics came back after a reset; app.js starts a new renderer (shark-shape.js createSharkRecovery).
+canvas.addEventListener('webglcontextrestored', () => { if (typeof d.onRestored === 'function') d.onRestored(); });
 renderer.toneMapping = THREE.NoToneMapping;
 // glue: a shader the GPU won't compile does not throw from render(); report it, never a blank stage.
 // Setting the hook stops Three.js's own console.error, so the GPU's compile log goes there here.
