@@ -47,6 +47,14 @@ const CEILING = Object.freeze([
     ]),
     // Tools that must carry exactly these argument rules (by argument name).
     requiredArgs: Object.freeze([Object.freeze({ tool: 'mcp__claude_ai_Google_Drive__create_file', args: Object.freeze(['parentId']) })]),
+    // Tools that may carry only these arguments. Checked from this fixed copy, never from the list
+    // file, so an edited list can't turn the check off.
+    closedArgs: Object.freeze([
+      Object.freeze({
+        tool: 'mcp__claude_ai_Google_Drive__create_file',
+        args: Object.freeze(['parentId', 'title', 'textContent', 'base64Content', 'content', 'contentMimeType', 'mimeType', 'disableConversionToGoogleType']),
+      }),
+    ]),
   }),
   Object.freeze({
     id: 'canva',
@@ -306,6 +314,11 @@ function decide(list, input) {
     }
   }
   const ceiling = CEILING.find((item) => item.id === appId);
+  const closed = ceiling && ceiling.closedArgs ? ceiling.closedArgs.find((rule) => rule.tool === toolName) : null;
+  const unknownArg = closed ? Object.keys(toolInput).find((name) => !closed.args.includes(name)) : undefined;
+  if (unknownArg !== undefined) {
+    return { ...record, allowed: false, reason: `A new file may not carry the argument "${clean(unknownArg)}", so Mako refused it; leave it out and try again.` };
+  }
   const recipientRule = ceiling && ceiling.recipientTools ? ceiling.recipientTools.find((rule) => rule.tool === toolName) : null;
   if (recipientRule) {
     const found = draftRecipients(recipientRule, toolInput);

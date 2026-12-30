@@ -82,10 +82,12 @@ An app entry:
 | `readTools` | `search_files`, `list_recent_files`, `get_file_metadata`, `get_file_permissions`, `read_file_content`, `list_file_revisions`, `list_shared_drives`, `get_shared_drive_metadata` |
 | `draftTools` | `create_file` |
 | `argRules` | `create_file`: `parentId` must be exactly Blue's chosen folder id |
+| `closedArgs` | `create_file` may carry only `parentId`, `title`, `textContent`, `base64Content`, `content`, `contentMimeType`, `mimeType` and `disableConversionToGoogleType`; any other is refused by name, `inheritedPermissionsDisabled`, `addAppProperties` and `pregeneratedId` included |
 | never allowed | `share_file`, `request_access`, `add_comment_reply`, `trash_file`, `update_file`, `upload_file_revision`, `copy_file`, `resolve_comment_thread`, `download_file_content`, and every tool not listed above |
 
-The address, server name, prefix, tool names and the `parentId` argument name come from public
-pages, not from Blue's PC (not verified on a live connector). They live only in this one entry in
+The tool names and `create_file`'s argument names match the answer of Google's own server at that
+address to `tools/list` (18 tools, read with no sign-in on 2026-12-30). The server name and prefix
+come from public pages, not from Blue's PC (not verified on a live connector). They live only in this one entry in
 `app/connector-policy.js`; Blue's main chat confirms the real names on his PC before first use, and
 a correction changes only that entry (and this table).
 
@@ -229,8 +231,8 @@ S96 also:
   tools or a draft outside Blue's folder; only the guard stops those.
 
 The guard holds a fixed copy of the most any list may allow (each app's id, server name, source,
-read and draft tools, the argument rules each draft tool must carry, and a recipient tool's
-recipient and other arguments). A list that names
+read and draft tools, the argument rules each draft tool must carry, the closed argument list of
+Drive's `create_file`, and a recipient tool's recipient and other arguments). A list that names
 anything beyond it is refused as damaged, so an edited list can only narrow what Mako allows.
 `app/connector-guard.test.js` fails if that copy and `app/connector-policy.js` ever differ.
 
@@ -241,7 +243,9 @@ For each call it reads the hook input (JSON on stdin) and allows it only when al
 2. `tool_name` is exactly one of the list's tool names (no case folding, no normalizing);
 3. `mcp_server.source` is `claudeai` and `mcp_server.name` equals that app's `serverName`;
 4. every argument rule for that tool holds (`tool_input[name]` is a string equal to the value).
-5. for a recipient tool (Gmail's `create_draft`, section 2), from the guard's own fixed copy:
+5. for a tool with a closed argument list (Drive's `create_file`, section 2), from the guard's own
+   fixed copy: every argument is on that list (`app/connector-drive-draft.test.js`);
+6. for a recipient tool (Gmail's `create_draft`, section 2), from the guard's own fixed copy:
    every argument is one of its recipient arguments (`to`, `cc`, `bcc`) or other arguments
    (`subject`, `body`), and each recipient is a plain address, at most 20 in all; the answer and the
    log line name every recipient (`app/connector-gmail.test.js`).
