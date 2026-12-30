@@ -1681,7 +1681,7 @@ function buildDockviewHost(container) {
 
 // ---- boot -------------------------------------------------------------------
 // ---- S09: Resume or Start fresh ------------------------------------------------------------------
-// Asked once at startup. Main lists the Claude panes that were open when Mako last closed
+// Asked at startup, and again once a lost projects folder is back. Main lists the Claude panes that were open when Mako last closed
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
