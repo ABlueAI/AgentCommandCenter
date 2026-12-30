@@ -398,6 +398,8 @@
   /**
    * Idle, Listening (Ctrl Space held), Thinking (Blue's newest message has no reply yet) or
    * Speaking (Mako's voice is playing). Only these four (S2); a task's state never shows here (S3).
+   * With `live.since` (the time this Mako started), a message from before it never counts: Mako
+   * isn't thinking about a message it was sent before a restart (#1171).
    */
   function sharkState(records, live) {
     const l = isObj(live) ? live : {};
@@ -407,6 +409,7 @@
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i];
       if (e.kind !== 'message') continue;
+      if (typeof l.since === 'number' && timeOf(e.at) < l.since) return 'idle';
       return e.from === 'blue' ? 'thinking' : 'idle';
     }
     return 'idle';

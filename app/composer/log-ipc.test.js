@@ -345,6 +345,7 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
     const tailed = Buffer.concat([big, Buffer.from(oldMark + '\n')]);
     const pr = make({ text: tailed, runStartedAt: runStart }).ipc.handleRead({});
     eq([pr.paneSummaryPending, pr.marksSince], [true, runStart], 'worker C item 6 (2): a pending answer carries marksSince, the run start');
+    eq(pr.runStartedAt, runStart, '#1171: and the run start for the shark');
     assert(pr.records.some((r) => r.kind === 'receipt' && r.pane_id === 'pane-b'), 'the earlier run\'s receipt is in the tail');
     eq(C.markWords(C.paneMarks(pr.records, T0 + 10000, pr.marksSince).get('pane-b')), [], 'the tail fallback, cut at marksSince, shows no mark from the earlier run');
     assert(C.markWords(C.paneMarks(pr.records, T0 + 10000).get('pane-b')).includes('No receipt'), 'without the cut the earlier run\'s mark would show (the control)');
@@ -375,6 +376,9 @@ process.stdout.write('\nWorker C item 6 (2): yesterday\'s mark never lands on to
   const { ipc } = make({ text, runStartedAt: T0 + 10 * 1000 });
   const res = ipc.handleRead({});
   eq(res.paneRecords.map((r) => [r.pane_id, r.seq]), [['pane-2', 12]], 'the pane summary holds only this run\'s records');
+  eq([res.runStartedAt, ipc.handleRead({}).runStartedAt], [T0 + 10 * 1000, T0 + 10 * 1000], '#1171: a full answer, and the cached one, carry the run start');
+  eq(make({ runStartedAt: T0, statErr: Object.assign(new Error('none'), { code: 'ENOENT' }) }).ipc.handleRead({}).runStartedAt, T0, '#1171: so does the answer when there is no log yet');
+  assert(!Object.prototype.hasOwnProperty.call(make({ text }).ipc.handleRead({}), 'runStartedAt'), '#1171: with no run start given, an answer has none');
   eq(C.markWords(C.paneMarks(res.paneRecords, T0 + 20 * 1000).get('pane-1')), [], 'pane-1 shows no mark from the earlier run');
   eq(C.markWords(C.paneMarks(res.paneRecords, T0 + 20 * 1000).get('pane-2')), ['No receipt'], 'this run\'s own mark stays');
   // A pane's mark is cleared when it starts (its first record is "starting").

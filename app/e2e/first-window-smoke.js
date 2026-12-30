@@ -35,9 +35,10 @@
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
 // shows, with no uncaught error, then clicks back to the control room, which the dev copy remembers.
-// S81 adds three checks there, from an event log seeded in the temporary profile (two `message`
-// records, the last from Blue): the conversation column draws Blue's line, the shark's state word
-// reads Thinking (a message from Blue waits on Mako, docs/COMPOSER-V1.md S2), and Ctrl F puts the
+// S81 adds checks there, from an event log seeded in the temporary profile (two `message` records
+// dated before this start, the last from Blue): the conversation column draws Blue's line, the
+// shark's state word reads Idle (that message is from an earlier run, #1171), then Thinking once a
+// message from Blue in this run is added to the log (docs/COMPOSER-V1.md S2), and Ctrl F puts the
 // keyboard in the stage's find box.
 //
 // `--apps-pane` (S96) selects a seeded project and, after boot, drives the Connected apps screen and
@@ -57,6 +58,11 @@ const SEEDED_LOG = Object.freeze([
   { v: 1, seq: 1, at: '2026-12-09T00:00:00Z', kind: 'message', from: 'composer', text: 'Ready when you are.' },
   { v: 1, seq: 2, at: '2026-12-09T00:00:05Z', kind: 'message', from: 'blue', text: SEEDED_BLUE_TEXT },
 ]);
+// #1171: adds a message from Blue dated now, as the app's own append would write it.
+function addBlueMessageNow(file) {
+  const last = fs.readFileSync(file, 'utf8').trim().split('\n').pop();
+  fs.appendFileSync(file, `${JSON.stringify({ v: 1, seq: JSON.parse(last).seq + 1, at: new Date().toISOString(), kind: 'message', from: 'blue', text: 'Smoke check: a message in this run.' })}\n`);
+}
 // S18: the morning brief the --brain-tab run seeds in a temporary vault; its first line must show in
 // the right panel, and the rest stays one click away.
 const RIGHT_PANEL_WIDTHS = Object.freeze([1280, 1600, 1920]);
@@ -137,6 +143,7 @@ function verdict(obs) {
       if (obs.brainPanel !== true) failures.push('brain tab: #makoPanel-brain is not visible');
       if (obs.backToControl !== true) failures.push('brain tab: the Control room tab was not selected again afterwards (the dev copy would reopen on Brain)');
       if (obs.s81Wanted && obs.convoDrawn !== true) failures.push(`brain tab (S81): the seeded event log's line from Blue was not drawn in the conversation (${obs.convoError || 'not found'})`);
+      if (obs.s81Wanted && obs.sharkOldMessageIdle !== true) failures.push(`brain tab (#1171): the shark's state word is "${obs.sharkOldWord}", not Idle, after a message from an earlier run`);
       if (obs.s81Wanted && obs.sharkThinking !== true) failures.push(`brain tab (S81): the shark's state word is "${obs.sharkWord}", not Thinking, after a message from Blue`);
       if (obs.s81Wanted && obs.sharkSpeaking !== true) failures.push(`brain tab (S81): the shark did not say Speaking while Mako's voice played, then Thinking after it (${obs.sharkSpeakingError || 'not checked'})`);
       if (obs.s81Wanted && obs.ctrlFFind !== true) failures.push(`brain tab (S81): Ctrl F did not put the keyboard in the stage's find box (${obs.ctrlFError || 'focus elsewhere'})`);
@@ -389,6 +396,14 @@ async function run(opts) {
             .some((n) => n.textContent === text), SEEDED_BLUE_TEXT, { timeout: 15000 });
           obs.convoDrawn = true;
         } catch (e) { obs.convoDrawn = false; obs.convoError = oneLine(e); }
+        // #1171: that line is from an earlier run (the read that drew it also set the state), so the
+        // shark is not Thinking about it; a message from Blue in this run makes it Thinking.
+        try {
+          obs.sharkOldWord = await page.evaluate(() => { const n = document.getElementById('makoSharkState'); return n ? n.textContent : null; });
+          obs.sharkOldMessageIdle = obs.convoDrawn === true && obs.sharkOldWord === 'Idle';
+        } catch (e) { obs.sharkOldMessageIdle = false; obs.sharkOldWord = oneLine(e); }
+        try { addBlueMessageNow(path.join(userData, 'composer', 'event-log.jsonl')); }
+        catch (e) { stepError('adding a message from Blue to the event log', e); }
         try {
           await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Thinking'; }, null, { timeout: 15000 });
           obs.sharkThinking = true;

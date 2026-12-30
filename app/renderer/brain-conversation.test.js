@@ -229,6 +229,12 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   eq(C.sharkState(log, { speaking: true }), 'speaking', 'Mako\'s voice playing: Speaking');
   eq(C.sharkState(log, { listening: true, speaking: true }), 'listening', 'Ctrl Space held wins: Listening');
   eq(C.sharkState([], {}), 'idle', 'an empty log: Idle');
+  // #1171: Blue's message from before this Mako started is not one it is thinking about.
+  const sentAt = Date.parse(log[0].at);
+  eq(C.sharkState(log, { since: sentAt + 1 }), 'idle', 'a message from the last run, never answered: Idle after the restart');
+  eq(C.sharkState(log, { since: sentAt }), 'thinking', 'a message sent in this run: Thinking');
+  eq(C.sharkState(log.concat([ev(2, 60, { kind: 'message', from: 'blue', text: 'again' })]), { since: sentAt + 1 }), 'thinking', 'a new message after the restart: Thinking');
+  eq(C.sharkState(log, { since: sentAt + 1, speaking: true }), 'speaking', 'the voice still shows Speaking after a restart');
   assert(C.SHARK_STATES.length === 4, 'the four states and no others');
 
   // app.js's sharkStateApply, run as written (sliced out of app.js) against this model and stubs.
@@ -247,9 +253,11 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
   vm.createContext(ctx);
   const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
-    return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
+    return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r, s) => { sharkListening = l; sharkLogRecords = r; sharkLogSince = s; } }; })()`, ctx);
   api.set(false, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
+  api.set(false, log, sentAt + 1); api.apply();
+  eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], '#1171: that message was from the last run: the shark and its words say Idle');
   api.set(true, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
   api.set(false, []); api.apply();
@@ -303,6 +311,7 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const feedAt = refresh.indexOf('sharkLogRecords = records;');
   assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) {'), 'each good log read feeds the shark before the unchanged-log early return');
+  assert(/sharkLogSince = Number\.isFinite\(res\.runStartedAt\) \? res\.runStartedAt : undefined;\s*sharkLogRecords = records;\s*sharkStateApply\(\);/.test(refresh), '#1171: each good log read passes on when this Mako started');
   const refused = appSrc.slice(to, appSrc.indexOf('function brainConvoRefresh('));
   assert(/sharkLogRecords = \[\];\s*sharkStateApply\(\);/.test(refused), 'a refused read drops the log part of the shark\'s state');
 }

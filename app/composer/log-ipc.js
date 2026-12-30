@@ -9,8 +9,9 @@
 // events pushed its records out of the tail (Codex's P2 on #500). With `runStartedAt` (main.js
 // passes the time this Mako started), the summary holds only this run's records, and a pending
 // answer carries `marksSince` so the tail fallback makes the same cut: pane ids restart with every
-// launch, so an earlier run's mark is not this run's pane's (worker C item 6 (2)). The summary is folded over the
-// whole file in FOLD_CHUNK_BYTES reads, at most FOLD_BUDGET_BYTES per brain-tab read so a large log
+// launch, so an earlier run's mark is not this run's pane's (worker C item 6 (2)). Every good answer
+// also carries `runStartedAt`, so the shark's state ignores a message from an earlier run (#1171).
+// The summary is folded over the whole file in FOLD_CHUNK_BYTES reads, at most FOLD_BUDGET_BYTES per brain-tab read so a large log
 // never holds the main process for long (issue #715), then only over the bytes appended since.
 // Until the fold has caught up, the answer says so (`paneSummaryPending`) and carries no summary,
 // so the renderer draws marks from the tail alone rather than from half a log. Line ends are found
@@ -91,6 +92,7 @@ function createComposerLogIpc(deps) {
   // fallback hold only records from then on. main.js passes it; absent, every record counts.
   if (d.runStartedAt !== undefined && !Number.isFinite(d.runStartedAt)) throw new Error('composer-log-ipc: runStartedAt must be a time in milliseconds.');
   const runStartedAt = d.runStartedAt === undefined ? null : d.runStartedAt;
+  const runStart = runStartedAt !== null ? { runStartedAt } : {}; // #1171: on every good answer
   const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : () => {};
   // The brain tab polls every 5 seconds: a refusal is logged once per reason, not on every poll.
   const logged = new Set();
@@ -154,7 +156,7 @@ function createComposerLogIpc(deps) {
       st = d.statFile(file);
     } catch (e) {
       // No log yet is an empty log, not an error (event-log.js readBack does the same).
-      if (e && e.code === 'ENOENT') { fold = null; return { ok: true, records: [], unreadable: 0, truncated: false, paneRecords: [] }; }
+      if (e && e.code === 'ENOENT') { fold = null; return { ok: true, records: [], unreadable: 0, truncated: false, paneRecords: [], ...runStart }; }
       return refuse(REASON.UNREADABLE, e && e.code ? e.code : '');
     }
     if (!st || typeof st.size !== 'number') return refuse(REASON.UNREADABLE, 'no size');
@@ -188,9 +190,9 @@ function createComposerLogIpc(deps) {
     }
     if (!caughtUp) {
       // Not cached: the next poll goes on folding even if the file hasn't changed.
-      return { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: null, paneSummaryPending: true, ...(runStartedAt !== null ? { marksSince: runStartedAt } : {}) };
+      return { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: null, paneSummaryPending: true, ...runStart, ...(runStartedAt !== null ? { marksSince: runStartedAt } : {}) };
     }
-    const result = { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: fold.panes.records() };
+    const result = { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: fold.panes.records(), ...runStart };
     cache = { file, size: st.size, mtimeMs, result };
     return result;
   }
