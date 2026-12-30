@@ -153,6 +153,6 @@ function describeStuckClose(input) {
 }
 
 module.exports = {
-  describeStuckClose, descendants, parseProcessRows, processListCommand, PS_PATHS,
+  describeStuckClose, descendants, listingFailure, parseProcessRows, processListCommand, PS_PATHS,
   MAX_PROCESSES, MAX_SUMMARY_NAMES, MAX_TAIL_LINES, MAX_LINE_CHARS, PROCESS_LIST_TIMEOUT_MS,
 };

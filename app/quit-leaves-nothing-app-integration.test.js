@@ -1,5 +1,6 @@
 'use strict';
 // Run: node app/quit-leaves-nothing-app-integration.test.js   (Linux: under xvfb-run -a)
+// MAKO_E2E_ARTIFACTS=<dir> keeps pictures, for a run by hand; CI keeps only the text.
 //
 // S74: closing a pane, or Mako, ends every program its agents started (S06), in the running app
 // (e2e/quit-leaves-nothing.js). process-tree.test.js ends one real tree with the same code, outside Mako.
@@ -28,9 +29,8 @@ async function run(how, planted) {
   if (r.error) return null;
   assert(S.found.length === 0 && S.shells.every((n) => n >= 1), `${name}: every program was seen running first, each under its pane's shell`, { missing: S.found, shells: S.shells });
   assert(S.stopped.length === 0, `${name}: closing one pane stops nothing of the others`, S.stopped);
-  assert(S.ended === true, `${name}: Mako itself ended`, S);
-  process.stdout.write(`    orphans still running after the pane's ✕: ${S.pane.orphans.join(', ') || 'none'}; after the end: ${S.quit.orphans.join(', ') || 'none'}\n`);
-  process.stdout.write(`    Mako's end: ${S.exit}\n`);
+  assert(S.ended === true && S.clean === true, `${name}: Mako itself ended, and without a crash`, S.exit);
+  process.stdout.write(`    not judged here, still running after the pane's ✕: ${S.pane.others.join(', ') || 'none'}; after the end: ${S.quit.others.join(', ') || 'none'}\n`);
   for (const l of S.log) process.stdout.write(`    ${l}\n`);
   return S;
 }
@@ -38,18 +38,18 @@ async function run(how, planted) {
 async function main() {
   const rows = [{ pid: 1, name: 'node.exe' }, { pid: 2, name: 'svchost.exe' }, { pid: 3, name: 'node.exe' }];
   const j = judge([{ kind: 'server', pid: 1, name: 'node.exe' }, { kind: 'child', pid: 2, name: 'node.exe' }, { kind: 'orphan', pid: 3, name: 'node.exe' }], rows, ['server', 'child']);
-  assert(j.left.join() === 'server node.exe 1' && j.orphans.join() === 'orphan node.exe 3', 'a program that lives on is told, a freed ID given to another program is not', j);
+  assert(j.left.join() === 'server node.exe 1' && j.others.join() === 'orphan node.exe 3', 'a program that lives on is told, a freed ID given to another program is not', j);
 
   for (const how of ['window', 'quit']) {
     const S = await run(how, false);
     if (!S) continue;
-    assert(S.pane.left.length === 0, `${how}: after a pane's ✕ none of its programs is left`, S.pane.left);
-    assert(S.quit.left.length === 0, `${how}: after Mako's end none of the ${S.counted} programs is left`, S.quit.left);
+    assert(S.pane.left.length === 0, `${how}: after a pane's ✕ none of its programs judged here is left`, S.pane.left);
+    assert(S.quit.left.length === 0, `${how}: after Mako's end none of the programs judged here is left (${S.counted} looked at)`, S.quit.left);
   }
   if (isWindows) {
     const S = await run('quit', true);
-    const servers = (list) => list.length > 0 && list.every((w) => w.startsWith('server '));
-    if (S) assert(servers(S.pane.left) && servers(S.quit.left), 'planted: without taskkill the servers live on, both times, and only they', { pane: S.pane.left, quit: S.quit.left });
+    const same = (a, b) => a.length > 0 && a.slice().sort().join() === b.slice().sort().join();
+    if (S) assert(same(S.pane.left, S.servers.pane) && same(S.quit.left, S.servers.quit), 'planted: without taskkill exactly the servers live on, both times', { pane: S.pane.left, quit: S.quit.left, servers: S.servers });
   }
   process.stdout.write(`\nquit-leaves-nothing-app-integration: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
