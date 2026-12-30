@@ -740,17 +740,29 @@
   // S18 (brief 4.4): the finished card's READY TO MERGE or NOT READY line, from the same two lists as
   // Open PR. Those lists hold no reviews and no checks, so the card never says READY TO MERGE itself:
   // for a PR marked ready it names where Blue reads that. A pane that can have no PR gets no line
-  // (Open PR says why); lists that were not read say so, never "no PR".
+  // (Open PR says why); lists that were not read say so, never "no PR". Two inputs more than Open PR:
+  // branch, the one the card shows (an agent of a project that is not selected now keeps it, so it
+  // gets a line), and agentsFailed, true when the last agent refresh failed.
   const NO_VERDICT = Object.freeze(['no-folder', 'main-folder', 'no-repo-selected', 'not-agent-folder', 'no-branch']);
   function prVerdict(input) {
     const found = panePr(input);
-    const at = found.at ? ` (PR list read at ${found.at})` : '';
+    // The time Mako got the list, not GitHub's: main's caches can hold it for up to about 20 minutes.
+    const at = found.at ? ` (list Mako last got at ${found.at}, up to about 20 minutes behind GitHub)` : '';
     if (!found.ok) {
+      // A shell in another project's own folder shows main or master: no PR of its own either.
+      if (input.branch && !/^(?:main|master)$/.test(input.branch) && (found.reason === 'not-agent-folder' || found.reason === 'no-repo-selected')) {
+        return 'PR not known. This agent is not in the agent list of the project selected at the top; if it belongs to another project, select that one.';
+      }
       if (NO_VERDICT.includes(found.reason)) return '';
-      return found.reason === 'no-pr' ? `NOT READY: its branch has no PR in the list Mako last read${found.at ? ` at ${found.at}` : ''}.` : 'PR not known: Mako could not read this project\'s agents and PRs in full. See Logs.';
+      if (found.reason === 'prs-not-read' && input.agentsFailed === true) return `PR not known. ${OPEN_PR_TEXT['agents-not-read']}`;
+      return found.reason === 'no-pr' ? `NOT READY: no PR on its branch${at}.` : `PR not known. ${OPEN_PR_TEXT[found.reason]}`;
     }
     const { pr, wt } = found;
     const name = `PR #${pr.number}`;
+    // A short list still has the merged PRs (git's), so a newer open one may be missing from it.
+    if (pr.state !== 'OPEN' && typeof input.prsNote === 'string' && input.prsNote) {
+      return `PR not known. The last one Mako knows is ${name} (${pr.state === 'MERGED' ? 'merged' : 'closed'}), but its PR list is incomplete: see the agent list's note.`;
+    }
     if (pr.state === 'MERGED') {
       return pr.headRefOid && wt.head && pr.headRefOid !== wt.head
         ? `${name} is merged, but this agent's folder is on another commit now${at}.` : `${name} is merged${at}.`;
@@ -1093,8 +1105,9 @@
     function withVerdict(task, shown) {
       if (shown.state !== 'finished' || typeof d.verdict !== 'function') return shown;
       let verdict = 'PR not known: Mako failed to work it out. See Logs.';
-      try { verdict = d.verdict(task.id); st.verdictLogged = false; } catch {
-        if (!st.verdictLogged) log('[brain] REFUSED: the finished card\'s READY TO MERGE line could not be worked out (verdict-failed)\n');
+      try { verdict = d.verdict(task.id); st.verdictLogged = false; } catch (e) {
+        const kind = String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error';
+        if (!st.verdictLogged) log(`[brain] REFUSED: the finished card's READY TO MERGE line for ${str(task.id, 60)} could not be worked out (verdict-failed: ${kind})\n`);
         st.verdictLogged = true;
       }
       return Object.assign(shown, { verdict });

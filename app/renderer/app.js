@@ -2637,8 +2637,8 @@ function startBrainStage() {
       verdict: (id) => {
         const t = terms.get(id);
         if (!t) return '';
-        const lists = brainPrLists(t);
-        return window.ccBrainStage.prVerdict(state.repo && agentRefreshFailedFor === state.repo ? { ...lists, prs: null } : lists);
+        const lists = { ...brainPrLists(t), branch: t.brain.branch };
+        return window.ccBrainStage.prVerdict(state.repo && agentRefreshFailedFor === state.repo ? { ...lists, prs: null, agentsFailed: true } : lists);
       },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
