@@ -25,7 +25,6 @@ test('the start command is the locked line, flag for flag', () => {
     '--tools', 'Read,Grep,Glob,Agent',
     '--strict-mcp-config', '--mcp-config', MCP,
     '--settings', '/u/composer/settings.json',
-    '--add-dir', '/v',
     '--model', 'claude-opus-5-5',
     '--effort', 'high',
     '--session-id', SID,
@@ -45,11 +44,11 @@ test('a start command that would be looser is refused', () => {
     { mcpConfig: 'x'.repeat(9000) },
     { sessionId: 'abc' },
     { settingsFile: 'relative.json' },
-    { vault: '' },
     { roleFile: '/m/role\n--dangerously-skip-permissions' },
   ];
   for (const b of bad) assert.throws(() => cp.composerLaunchArgs({ ...good, ...b }), TypeError, JSON.stringify(b).slice(0, 60));
-  assert.ok(cp.composerLaunchArgs({ ...good, platform: 'win32', settingsFile: 'C:\\u\\s.json', vault: 'D:\\vault', roleFile: 'C:\\m\\composer.md' }).includes('D:\\vault'));
+  assert.ok(cp.composerLaunchArgs({ ...good, platform: 'win32', settingsFile: 'C:\\u\\s.json', roleFile: 'C:\\m\\composer.md' }).includes('C:\\m\\composer.md'));
+  assert.ok(!cp.composerLaunchArgs({ ...good, vault: '/v' }).some((a) => a === '--add-dir' || a === '/v'), 'S97: the vault is never one of the pane\'s folders');
 });
 
 test('its settings deny the editing, shell and web tools and allow only the dispatch tools', () => {

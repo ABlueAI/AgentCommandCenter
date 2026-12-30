@@ -31,6 +31,18 @@ const ROLE_FILE = 'composer.md';
 const COLS = 120;
 const ROWS = 32;
 
+// Why the Composer pane may not run with this vault, or null (S97). realpathSync.native, so a link, a
+// Windows short name or a substituted drive is compared as the folder it really is.
+function vaultLocationProblem(fs, makoDir, vault) {
+  const real = {};
+  for (const [name, dir] of [['Mako\'s own folder', makoDir], ['the vault folder', vault]]) {
+    try { real[name] = fs.realpathSync.native(dir); } catch (e) { return `${name} could not be checked (${(e && e.code) || 'error'})`; }
+  }
+  const rel = path.relative(real['Mako\'s own folder'], real['the vault folder']);
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  return outside ? null : 'the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault';
+}
+
 /**
  * deps:
  *   fs                      node's fs (mkdirSync, writeFileSync, existsSync, rmSync)
@@ -93,6 +105,9 @@ function createComposerPaneHost(deps) {
     const vault = d.vaultDir();
     if (typeof vault !== 'string' || !vault) throw new Error('no vault folder is set (choose it in the brain tab first)');
     if (!fs.existsSync(vault)) throw new Error('the vault folder does not exist');
+    // S97: the pane's file tools read Mako's folder, so a vault inside it would be read around the hold.
+    const problem = vaultLocationProblem(fs, d.makoDir(), vault);
+    if (problem) throw new Error(problem);
     const shimPath = path.join(d.composerDir, SHIM_FILE);
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');
@@ -155,4 +170,4 @@ function createComposerPaneHost(deps) {
   return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
 }
 
-module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };
+module.exports = { vaultLocationProblem, createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };

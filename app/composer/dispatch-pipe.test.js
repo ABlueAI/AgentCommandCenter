@@ -114,7 +114,7 @@ async function main() {
     await withTimeout(a.client.connect(a.transport), 8000, 'connect A');
     assert(a.client.getServerVersion().name === SERVER_NAME, 'the client reaches the real dispatch server');
     const listed = await a.client.listTools();
-    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'it lists exactly the eight dispatch tools');
+    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'it lists exactly the nine dispatch tools');
     const own = await a.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-a' } });
     assert(!own.isError && own.structuredContent.state === 'working', 'Composer A reads its own pane');
     // S94 and S97: what Claude Code gets from read_receipt, through the real SDK on both ends. Since

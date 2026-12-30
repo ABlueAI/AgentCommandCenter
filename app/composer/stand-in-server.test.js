@@ -1,10 +1,10 @@
 'use strict';
 // Run: node app/composer/stand-in-server.test.js
 //
-// S75: the stand-in dispatch server answers each of the eight tools over stdio with fixture data.
+// S75: the stand-in dispatch server answers each of the nine tools over stdio with fixture data.
 // The test starts it as a real child process (node app/composer/stand-in-server.js) and talks to
 // it with the MCP SDK's own client, so it checks what a caller (S81's brain tab, S85's replay)
-// will see: exactly eight tools, each with its strict input schema; every answer validates against
+// will see: exactly nine tools, each with its strict input schema; every answer validates against
 // the contract; a pane waiting on Blue is refused with thread_not_sendable; a malformed call is a
 // visible tool error, never a silent default.
 
@@ -49,7 +49,7 @@ async function main() {
     await withTimeout(client.connect(transport), 15000, 'connect');
     assert(client.getServerVersion().name === SERVER_NAME, `the server names itself ${SERVER_NAME}`);
 
-    process.stdout.write('\nIt lists exactly the eight tools, each strict\n');
+    process.stdout.write('\nIt lists exactly the nine tools, each strict\n');
     const { tools } = await withTimeout(client.listTools(), 10000, 'listTools');
     assert(JSON.stringify(tools.map((t) => t.name)) === JSON.stringify(c.TOOL_NAMES), `tools listed: ${tools.map((t) => t.name).join(', ')}`);
     for (const t of tools) {

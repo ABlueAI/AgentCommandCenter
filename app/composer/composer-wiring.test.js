@@ -123,7 +123,7 @@ async function main() {
     await withTimeout(a.client.connect(a.transport), 8000, 'connect');
     assert(a.client.getServerVersion().name === SERVER_NAME, 'the shim, started as the config says, reaches the dispatch server');
     const listed = await a.client.listTools();
-    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees exactly the eight dispatch tools');
+    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees exactly the nine dispatch tools');
     assert(served.length === 1 && served[0].caller_id === 'composer-1' && served[0].role === 'composer', 'the server answers as the Composer pane the token names');
 
     process.stdout.write('A config the expansion did not fill\n');

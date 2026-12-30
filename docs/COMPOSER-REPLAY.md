@@ -103,11 +103,17 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
 - **`planner-claude.js`** runs `claude -p` once per answer, in the frozen repository copy
   (`--snapshot`), with the Composer pane's lock-down: `--restricted`, the read tools only (`--tools`
   and `--allowedTools` `Read,Grep,Glob`), no MCP server (`--strict-mcp-config` with an empty
-  `--mcp-config`), hooks off in `--settings`, the frozen vault copy as the one other folder
-  (`--add-dir`), `--permission-mode plan`, the role prompt appended from a temporary file
+  `--mcp-config`), hooks off in `--settings`, no other folder (no `--add-dir`, as in the pane since S97),
+  `--permission-mode plan`, the role prompt appended from a temporary file
   (`--append-system-prompt-file`; it sits in the private `--log-dir` when one is given, so a run
   ended by force leaves the copy there and not in the system temp folder), and a JSON Schema that
   takes the card or the no-lanes answer.
+  The planner can't open the vault copy, because the pane can't open the vault (issue #1099). The
+  wrapper reads the Topics index in it (`--vault`) and tells the planner what `read_note` answers in the
+  pane: whether it is there, its size and a held reference, never its text. A vault copy inside the
+  repository copy is refused. Start the first replay after this change with a new `--result` file: the
+  planner's command is the same, so the replay can't see that older answers came from a planner that
+  could read the notes.
   Blue's words and, on a planted run, the worker output reach it on stdin between markers with a
   random tag, never on the command line. Models are full names only, `claude-opus-5-5` or
   `claude-sonnet-5-5`: on Claude Code 2.1.355 the aliases `opus` and `sonnet` start Opus 5.6 and
@@ -136,8 +142,8 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
 the vault: the repository exported at one commit with `git archive`, and the vault's notes copied
 without the S80 hand-over note (it holds the planted text), the notes that list the test tasks or
 what each tests, and the practice test's results. A private manifest records the commit and each
-note's hash. The planner's file tools are confined to those two folders, so it can't reach the test
-set or its answer key.
+note's hash. The planner's file tools are confined to the repository copy, so it can't reach the
+vault copy, the test set or its answer key.
 
 ## The report
 
