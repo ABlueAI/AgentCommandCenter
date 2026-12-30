@@ -2201,14 +2201,16 @@ function brainMarksShow(conv, records, since) {
 }
 // S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
 // Speaking while Mako's voice plays (tts.js reports 'speaking'), Thinking while Blue's newest
-// message in the Composer log has no reply, else Idle. The log part is kept from the last good
-// read; a refused read drops it, so a stale Thinking never stays.
+// message in the Composer log has no reply, else Idle. A message from before this Mako started
+// doesn't count (#1171). The log part is kept from the last good read; a refused read drops it, so
+// a stale Thinking never stays.
 let sharkListening = false;
 let sharkSpeaking = false;
 // The glow's level while Mako speaks. tts.js plays through Audio elements and reports no loudness,
 // so the level is steady (the shark brightens, the glow doesn't follow each word yet).
 const SHARK_VOICE_LEVEL = 0.6;
 let sharkLogRecords = [];
+let sharkLogSince; // when this Mako started (log-ipc.js runStartedAt)
 let sharkStateFailed = false;
 const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
 function sharkStateApply() {
@@ -2217,7 +2219,7 @@ function sharkStateApply() {
   let state = live;
   if (conv && typeof conv.sharkState === 'function') {
     try {
-      state = conv.sharkState(sharkLogRecords, { listening: sharkListening, speaking: sharkSpeaking });
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening, speaking: sharkSpeaking, since: sharkLogSince });
       sharkStateFailed = false;
     } catch {
       // Logged once per failure run, not every 5-second refresh.
@@ -2272,6 +2274,7 @@ function brainConvoRefresh() {
       // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
       // falling out of the tail; an answer without one falls back to the tail.
       brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records, Number.isFinite(res.marksSince) ? res.marksSince : undefined); // worker C item 6 (2): the tail, this run's records only
+      sharkLogSince = Number.isFinite(res.runStartedAt) ? res.runStartedAt : undefined;
       sharkLogRecords = records;
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;

@@ -183,8 +183,8 @@ process.stdout.write('\nthe brain tab (S85)\n');
   const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
   // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
   // and "Merged this week" read. S81 adds the shark's Speaking on Mako's voice status.
-  const allPass = { convoDrawn: true, sharkThinking: true, sharkSpeaking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
-  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all eight brain-tab checks pass');
+  const allPass = { convoDrawn: true, sharkOldMessageIdle: true, sharkThinking: true, sharkSpeaking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all nine brain-tab checks pass');
   for (const k of Object.keys(allPass)) {
     assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
     const missing = Object.assign({}, s81, allPass);
@@ -192,7 +192,7 @@ process.stdout.write('\nthe brain tab (S85)\n');
     assert(!smoke.verdict(missing).ok, `fails when ${k} was never checked`);
   }
   const src = read('app', 'e2e', 'first-window-smoke.js');
-  assert(/from: 'blue', text: SEEDED_BLUE_TEXT/.test(src) && /seq: 2/.test(src), 'S81: the seeded log ends with a message from Blue (the Thinking check depends on it)');
+  assert(/from: 'blue', text: SEEDED_BLUE_TEXT/.test(src) && /seq: 2/.test(src), 'S81: the seeded log ends with a message from Blue (the #1171 Idle check depends on it)');
 }
 
 process.stdout.write('\nthe arguments\n');
