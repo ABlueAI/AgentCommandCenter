@@ -5,8 +5,8 @@
 // all-day runner are claude.ai routines Mako can't change, so the main chat (the one Mako main, AGENTS.md
 // "Who does what"; the H1 commander is dropped, D-129) reads the mode with this script and applies it, as D-114's end is applied today.
 //
-// Run: node app/build-mode-read.js --file <absolute path to build-modes.json> --repo <name>
-//        [--repo <name> ...] [--applied <name>=<off|steady|full_tilt> ...]
+// Run: node app/build-mode-read.js --file <absolute path to build-modes.json> --repo '<name>'
+//        [--repo '<name>' ...] [--applied '<name>=<off|steady|full_tilt>' ...]
 //
 // How the main chat uses it (AGENTS.md "Build modes" names only this script; its arguments and
 // paths live here). Before it starts a lane, and for each evening merge list, it runs
@@ -17,8 +17,9 @@
 //   - `--repo` is the name the top bar's switch saved the mode under (the rail's repository name,
 //     such as AgentCommandCenter); a name the file lacks is a NOT READY line listing the names it has.
 //   - Put each `--repo` and `--applied` value in single quotes ('R&D=steady'), in PowerShell or bash,
-//     never in cmd.exe: a folder's name may hold signs a shell acts on, such as & or $. The store
-//     refuses a name with a single quote mark in it, so the quotes always hold.
+//     never in cmd.exe: a folder's name may hold signs a shell acts on, such as & or $. A project
+//     whose name has a single quote mark in it (also a curly one) can have no mode: never type its
+//     name here, it is NOT READY.
 //   - A missing file is not readable: set a mode once with the switch before the first read.
 //   - A NOT READY line starts no new lane; the reader never carries on in the last mode it read.
 //

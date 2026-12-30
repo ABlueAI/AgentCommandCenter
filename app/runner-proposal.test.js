@@ -392,7 +392,7 @@ const modes = [
 ];
 for (const [text, label] of modes) assert(rulesFlat.includes(text), `AGENTS.md build modes: ${label}`);
 assert(rulesFlat.includes('`app/build-mode-read.js` (its header says how)') && fs.existsSync(path.join(__dirname, 'build-mode-read.js'))
-  && /node app\/build-mode-read\.js --file <build-modes\.json> --repo <name> --applied <name>=<mode it applied>/.test(read('app', 'build-mode-read.js'))
+  && /node app\/build-mode-read\.js --file <build-modes\.json> --repo '<name>' --applied '<name>=<mode it applied>'/.test(read('app', 'build-mode-read.js'))
   && read('app', 'build-mode-read.js').includes('%APPDATA%\\command-center\\build-modes.json'),
 'AGENTS.md names the mode reader; its header gives the command line and the file path');
 const decisionsModes = read('docs', 'DECISIONS.md');
