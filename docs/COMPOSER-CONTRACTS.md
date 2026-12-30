@@ -57,6 +57,16 @@ and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `
 is when the pane entered its current state: it moves only on a state event (pane-status's
 `lastEventAt`), never on a read or a refresh, because the send path uses it to confirm a submit.
 
+Claude Code's idle reminder, about a minute after a turn ends, is not `needs_you`: `lane-pane-calls.js`
+keeps the lane `turn_ended`, so its next brief is typed, not queued. pane-status can't say which kind of
+notification came, so it counts as the reminder only at least 45 seconds after the turn ended, with no hook
+event and nothing typed by the Composer in between; any other, and any later one, is `needs_you`.
+
+An Esc (the Composer's `interrupt`, or Pause all) ends a worker's turn, and Claude Code sends no hook message for
+that, so pane-status goes on saying "working". `lane-pane-calls.js` answers `turn_ended` once 10 seconds have
+passed after an Esc it sent into a working lane without a message from it; the next message is believed again.
+An Esc into an open question changes nothing, and neither does one Blue presses himself.
+
 Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
 repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
 

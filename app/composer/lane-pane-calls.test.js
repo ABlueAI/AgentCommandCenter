@@ -6,9 +6,16 @@
 // The wiring in app/main.js is read from its source at the end.
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createLanePaneCalls, STATE_MAP, REASON } = require('./lane-pane-calls');
+const { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS, ESC_SETTLE_MS } = require('./lane-pane-calls');
+const { createSendPath } = require('./send-path');
+const { createEventLog } = require('./event-log');
+const { createComposerApp } = require('./composer-app');
+const { createLlmGuard } = require('./llm-guard/guard');
+const { createSecretMasker } = require('./llm-guard/secrets');
+const { createPaneStatusRegistry } = require('../pane-status/pane-status-registry');
 const { schemas } = require('./contracts');
 
 let passed = 0;
@@ -23,13 +30,17 @@ function rig(o) {
   const opts = o || {};
   const writes = [];
   const views = new Map();
+  const eventAt = new Map(); // when each pane's last hook event came, as the registry keeps it
+  const logs = [];
   let t = Date.parse('2026-12-24T12:00:00.000Z');
   const calls = createLanePaneCalls({
     writeDirect: opts.writeDirect || ((id, data) => { writes.push({ id, data }); return { ok: true }; }),
     viewFor: (id) => (views.has(id) ? views.get(id) : null),
     now: () => t,
+    eventAt: (id) => { if (opts.eventAtThrows) throw new Error('x'); return eventAt.has(id) ? eventAt.get(id) : null; },
+    log: (l) => logs.push(l),
   });
-  return { calls, writes, views, tick: (ms) => { t += ms; } };
+  return { calls, writes, views, eventAt, logs, now: () => t, tick: (ms) => { t += ms; } };
 }
 
 (async () => {
@@ -277,6 +288,284 @@ function rig(o) {
     } finally { fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
   });
 
+  // Claude Code's idle reminder: about a minute after a turn ends, it sends one Notification of kind
+  // idle_prompt. pane-status passes on no kind, so it reads as "attention", the same as a real question.
+  const again = (r, id) => r.calls.stateChange(r.views.get(id)); // the 5 s heartbeat: the same view, no new event
+  const step = (r, id, state) => { if (state !== 'unknown') r.eventAt.set(id, r.now()); r.views.set(id, { paneId: id, state, reason: null }); return again(r, id); };
+  function ended(id, o) {
+    const r = rig(o);
+    r.calls.noteLanePane(id, FIELDS);
+    step(r, id, 'working');
+    r.tick(5000);
+    assert.deepEqual(step(r, id, 'turn ended'), { paneId: id, state: 'turn_ended' });
+    return { r, since: r.calls.status(id).since };
+  }
+
+  await test('Claude\'s idle reminder leaves a finished lane finished, however often it is read', () => {
+    const { r, since } = ended('pty20');
+    r.tick(60000);
+    assert.equal(step(r, 'pty20', 'attention'), null, 'nothing new is fed to the core');
+    for (let i = 0; i < 3; i++) {
+      r.tick(5000);
+      assert.equal(again(r, 'pty20'), null, 'a repeated view is the same reminder');
+      const st = r.calls.status('pty20');
+      assert.equal(st.state, 'turn_ended');
+      assert.equal(st.since, since, 'since the turn ended, not since the reminder');
+    }
+    assert.equal(r.logs.length, 1, 'Logs says once why the lane counts as finished');
+    assert.match(r.logs[0], /pty20.*idle reminder.*60 s/);
+    r.views.set('pty20', { paneId: 'pty20', state: 'unknown', reason: 'reconciliation-required' });
+    again(r, 'pty20');
+    r.views.set('pty20', { paneId: 'pty20', state: 'attention', reason: null });
+    assert.deepEqual(again(r, 'pty20'), { paneId: 'pty20', state: 'turn_ended' }, 'the same reminder after a moment without status');
+    assert.deepEqual(step(r, 'pty20', 'working'), { paneId: 'pty20', state: 'working' }, 'the next turn is seen');
+    assert.deepEqual(step(r, 'pty20', 'attention'), { paneId: 'pty20', state: 'needs_you' }, 'and its question is a real one');
+  });
+
+  await test('a status read that sees the reminder before the feed does keeps the lane finished too', () => {
+    const { r } = ended('pty21');
+    r.tick(60000);
+    r.eventAt.set('pty21', r.now());
+    r.views.set('pty21', { paneId: 'pty21', state: 'attention', reason: null });
+    assert.equal(r.calls.status('pty21').state, 'turn_ended');
+    assert.equal(r.calls.stateChange(r.views.get('pty21')), null);
+  });
+
+  await test('anything that may be a real question still waits for Blue', () => {
+    const cases = {
+      'a question in a turn': (r, id) => { step(r, id, 'working'); r.tick(60000); },
+      'one that comes too soon to be the reminder': (r) => { r.tick(IDLE_REMINDER_MIN_MS - 1); },
+      'one after a brief went in whose turn was never reported': (r, id) => { r.tick(1000); assert.deepEqual(r.calls.write(id, 'more work'), { ok: true }); r.tick(60000); },
+      'one after a state that could not be read': (r, id) => { step(r, id, 'unknown'); r.tick(60000); },
+    };
+    let n = 30;
+    for (const [what, act] of Object.entries(cases)) {
+      const id = `pty${n++}`;
+      const { r } = ended(id);
+      act(r, id);
+      assert.deepEqual(step(r, id, 'attention'), { paneId: id, state: 'needs_you' }, what);
+      assert.equal(r.calls.status(id).state, 'needs_you', what);
+    }
+    const edge = ended('pty42').r;
+    edge.tick(IDLE_REMINDER_MIN_MS);
+    assert.equal(step(edge, 'pty42', 'attention'), null, 'at the limit it is the reminder');
+    assert.equal(IDLE_REMINDER_MIN_MS, 45000);
+    {
+      const blind = ended('pty43', { eventAtThrows: true }).r;
+      blind.tick(60000);
+      assert.deepEqual(step(blind, 'pty43', 'attention'), { paneId: 'pty43', state: 'needs_you' }, 'with no event time nothing is taken for the reminder');
+      assert.equal(blind.logs.filter((l) => /event times can't be read/.test(l)).length, 1, 'said once');
+    }
+    const fresh = rig();
+    fresh.calls.noteLanePane('pty40', FIELDS);
+    step(fresh, 'pty40', 'idle');
+    fresh.tick(60000);
+    assert.deepEqual(step(fresh, 'pty40', 'attention'), { paneId: 'pty40', state: 'needs_you' }, 'a pane that never ran a turn');
+    const { r } = ended('pty41');
+    r.tick(60000);
+    step(r, 'pty41', 'attention');
+    r.calls.noteLanePane('pty41', FIELDS);
+    assert.equal(r.calls.status('pty41').state, 'needs_you', 'a pane id used again starts afresh');
+  });
+
+  await test('a brief for a lane that finished a minute ago is typed, on the real send path; one for a question is queued', async () => {
+    for (const [what, delivery] of [['reminder', 'delivered'], ['question', 'queued_waiting_on_you']]) {
+      const { r } = ended('pty50');
+      if (what === 'question') step(r, 'pty50', 'working');
+      r.tick(60000);
+      step(r, 'pty50', 'attention');
+      const sent = [];
+      const sendPath = createSendPath({
+        write: (id, data) => r.calls.write(id, data), log: { append: () => ({ ok: true }) }, onNotDelivered: () => {},
+        isPaused: () => false, sleep: async () => { r.tick(250); },
+      });
+      const adapter = { status: async (id) => r.calls.status(id), send: async (id, text) => { sent.push(text); r.calls.write(id, text); r.tick(100); step(r, id, 'working'); return {}; } };
+      const res = await sendPath.send(adapter, 'pty50', 'the next brief');
+      assert.equal(res.delivery, delivery, what);
+      assert.equal(sent.length, what === 'reminder' ? 1 : 0, what);
+    }
+  });
+
+  await test('a question after the reminder is seen, though nothing said that the new turn began; no Enter goes into it', async () => {
+    const { r } = ended('pty51');
+    r.tick(60000);
+    step(r, 'pty51', 'attention');
+    let polls = 0;
+    const sendPath = createSendPath({
+      write: (id, data) => r.calls.write(id, data), log: { append: () => ({ ok: true }) }, onNotDelivered: () => {}, isPaused: () => false,
+      sleep: async () => { r.tick(250); if (++polls === 40) step(r, 'pty51', 'attention'); }, // its hooks were lost, and it asks after 10 s
+    });
+    const adapter = { status: async (id) => r.calls.status(id), send: async (id, text) => { r.calls.write(id, text); return {}; } };
+    await sendPath.send(adapter, 'pty51', 'the next brief');
+    assert.equal(r.calls.status('pty51').state, 'needs_you');
+    assert.equal(r.writes.filter((w) => w.data === '\r').length, 1, 'the one retry before the question came, and none after it');
+    assert.equal((await sendPath.send(adapter, 'pty51', 'one more')).delivery, 'queued_waiting_on_you');
+  });
+
+  await test('the hook messages a real Claude Code sends, through the real pane-status registry', () => {
+    let t = Date.parse('2026-12-24T12:00:00.000Z');
+    const registry = createPaneStatusRegistry({ now: () => t, randomToken: () => 'a'.repeat(64), crypto, isVersionSupported: () => true });
+    registry.setOverrideReason(null);
+    const calls = createLanePaneCalls({ writeDirect: () => ({ ok: true }), viewFor: registry.viewFor, now: () => t, eventAt: (id) => registry.stats().panes.find((s) => s.paneId === id).lastEventAt });
+    calls.noteLanePane('pty60', FIELDS);
+    const { token } = registry.enroll('pty60');
+    // The order and kinds of a recorded session: a permission prompt, then the idle reminder (PR #1105's recording).
+    const hook = (e, after) => { t += after; assert.equal(registry.applyMessage({ e, t: token }).ok, true); calls.stateChange(registry.viewFor('pty60')); return calls.status('pty60').state; };
+    assert.deepEqual([
+      hook('SessionStart', 0), hook('UserPromptSubmit', 1000), hook('PreToolUse', 1000), hook('Notification', 6000),
+      hook('PreToolUse', 90000), hook('PostToolUse', 1000), hook('Stop', 1000), hook('Notification', 60000),
+      hook('UserPromptSubmit', 600000), hook('PreToolUse', 1000), hook('Notification', 6000),
+    ], ['starting', 'working', 'working', 'needs_you', 'working', 'working', 'turn_ended', 'turn_ended', 'working', 'working', 'needs_you']);
+  });
+
+  // An Esc from Mako (the Composer's interrupt, or Pause all) ends a turn, and Claude Code sends no hook for it:
+  // pane-status says "working" for good (docs/COMPOSER-CONTRACTS.md; measured with a real Claude Code).
+  const STALE = { state: 'unknown', reason: 'stale' };
+  function escaped(id) {
+    const r = rig();
+    r.calls.noteLanePane(id, FIELDS);
+    step(r, id, 'working');
+    r.tick(5000);
+    again(r, id);
+    assert.deepEqual(r.calls.write(id, '\u001b'), { ok: true });
+    return r;
+  }
+
+  await test('a lane Mako interrupted counts as finished after 10 quiet seconds, and stays so', () => {
+    const r = escaped('pty70');
+    r.tick(ESC_SETTLE_MS - 1);
+    assert.equal(again(r, 'pty70'), null, 'not at once: a question may still be on its way');
+    assert.equal(r.calls.status('pty70').state, 'working');
+    r.tick(1);
+    assert.deepEqual(again(r, 'pty70'), { paneId: 'pty70', state: 'turn_ended' });
+    const { since } = r.calls.status('pty70');
+    r.tick(130000);
+    r.views.set('pty70', { paneId: 'pty70', ...STALE });
+    assert.equal(again(r, 'pty70'), null, 'pane-status ages "working" out after 2 minutes: still finished');
+    assert.deepEqual([r.calls.status('pty70').state, r.calls.status('pty70').since], ['turn_ended', since]);
+    assert.equal(r.logs.length, 1, 'Logs says once why');
+    assert.match(r.logs[0], /pty70.*Esc/);
+    assert.deepEqual(step(r, 'pty70', 'working'), { paneId: 'pty70', state: 'working' }, 'its next turn is seen');
+    r.tick(60000);
+    assert.equal(again(r, 'pty70'), null, 'and the old Esc says nothing about it');
+    assert.equal(r.calls.status('pty70').state, 'working');
+  });
+
+  await test('Claude\'s idle reminder after an Esc leaves it finished; anything else that comes is believed', () => {
+    const a = escaped('pty71');
+    a.tick(ESC_SETTLE_MS);
+    again(a, 'pty71');
+    a.tick(50000);
+    assert.equal(step(a, 'pty71', 'attention'), null, 'the reminder');
+    assert.equal(a.calls.status('pty71').state, 'turn_ended');
+    for (const [id, state, mapped] of [['pty72', 'attention', 'needs_you'], ['pty73', 'working', 'working'], ['pty74', 'exited', 'gone']]) {
+      const r = escaped(id);
+      r.tick(6000);
+      step(r, id, state);
+      r.tick(20000);
+      again(r, id);
+      assert.equal(r.calls.status(id).state, mapped, `${state} 6 s after the Esc`);
+    }
+    const late = escaped('pty75');
+    late.tick(1000);
+    step(late, 'pty75', 'working');
+    late.tick(ESC_SETTLE_MS);
+    assert.deepEqual(again(late, 'pty75'), { paneId: 'pty75', state: 'turn_ended' }, 'a message of the old turn that was still on its way');
+  });
+
+  await test('only an Esc that went into a working lane counts, and only while event times can be read', () => {
+    const quiet = (r, id) => { r.tick(60000); again(r, id); return r.calls.status(id).state; };
+    const typed = rig();
+    typed.calls.noteLanePane('pty76', FIELDS);
+    step(typed, 'pty76', 'working');
+    typed.calls.write('pty76', 'words');
+    assert.equal(quiet(typed, 'pty76'), 'working', 'no Esc');
+    const failed = rig({ writeDirect: () => ({ ok: false, reason: 'x' }) });
+    failed.calls.noteLanePane('pty77', FIELDS);
+    step(failed, 'pty77', 'working');
+    failed.calls.write('pty77', '\u001b');
+    assert.equal(quiet(failed, 'pty77'), 'working', 'the Esc did not go in');
+    const asked = rig();
+    asked.calls.noteLanePane('pty78', FIELDS);
+    step(asked, 'pty78', 'attention');
+    asked.calls.write('pty78', '\u001b');
+    assert.equal(quiet(asked, 'pty78'), 'needs_you', 'an Esc into a question: another may be behind it, so it still waits for Blue');
+    const blind = rig({ eventAtThrows: true });
+    blind.calls.noteLanePane('pty79', FIELDS);
+    step(blind, 'pty79', 'working');
+    blind.calls.write('pty79', '\u001b');
+    assert.equal(quiet(blind, 'pty79'), 'working', 'no event times: nothing is assumed');
+  });
+
+  await test('the next brief for an interrupted lane is typed, on the real send path, and confirmed by its own hook', async () => {
+    const r = escaped('pty80');
+    const sendPath = createSendPath({
+      write: (id, data) => r.calls.write(id, data), log: { append: () => ({ ok: true }) }, onNotDelivered: () => {}, isPaused: () => false,
+      sleep: async () => { r.tick(250); again(r, 'pty80'); },
+    });
+    let hooks = true;
+    const adapter = { status: async (id) => r.calls.status(id), send: async (id, text) => { r.calls.write(id, text); r.tick(100); if (hooks) step(r, id, 'working'); return {}; } };
+    assert.equal((await sendPath.send(adapter, 'pty80', 'the next brief')).delivery, 'queued_waiting_on_you', 'right after the Esc it is queued');
+    r.tick(ESC_SETTLE_MS);
+    const change = again(r, 'pty80');
+    assert.deepEqual(change, { paneId: 'pty80', state: 'turn_ended' });
+    assert.equal((await sendPath.deliverQueued('pty80', change.state)).delivery, 'delivered', 'and goes in at the next look');
+    assert.equal(r.writes.filter((w) => w.data === 'the next brief').length, 1);
+    r.calls.write('pty80', '\u001b');
+    r.tick(ESC_SETTLE_MS);
+    again(r, 'pty80');
+    hooks = false;
+    await assert.rejects(() => sendPath.send(adapter, 'pty80', 'a brief nobody took'), (e) => e.code === 'submit_not_confirmed', 'the old "working" never confirms a new brief');
+  });
+
+  await test('interrupt, or Pause all and Resume all, then a new brief: it goes in, through the real app, core, send path and pane status', async () => {
+    for (const how of ['interrupt', 'pause']) {
+      const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mako-esc-'));
+      let t = Date.parse('2026-12-24T12:00:00.000Z');
+      const registry = createPaneStatusRegistry({ now: () => t, randomToken: () => 'b'.repeat(64), crypto, isVersionSupported: () => true });
+      registry.setOverrideReason(null);
+      const log = createEventLog({ dir });
+      const pasted = [], undelivered = [], events = [];
+      let token = null, app = null;
+      const publish = () => { const c = calls.stateChange(registry.viewFor('pty90')); return c && app.onPaneState(c.paneId, c.state); };
+      const hook = (e) => { assert.equal(registry.applyMessage({ e, t: token }).ok, true); return publish(); };
+      const calls = createLanePaneCalls({
+        // A real Claude Code: a paste starts a turn and its hook, an Esc ends the turn without one.
+        writeDirect: (id, data) => { if (data.startsWith('\u001b[200~')) { pasted.push(data); t += 100; hook('UserPromptSubmit'); } return { ok: true }; },
+        viewFor: registry.viewFor, now: () => t, readStore: () => ({ state: 'none', why: 'not_received' }),
+        eventAt: (id) => registry.stats().panes.find((s) => s.paneId === id).lastEventAt,
+      });
+      app = createComposerApp({
+        net: require('node:net'), platform: process.platform === 'win32' ? 'win32' : 'linux', socketDir: dir, log: () => {},
+        makeGuard: () => createLlmGuard({ masker: createSecretMasker(), detector: { status: () => ({ state: 'ready', reason: null }), async reload() {}, async load() {},
+          async classify(inputs) { return inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0.001, tier2Available: true, tier2SkipReason: null, coverageDegraded: false })); } } }),
+        getEventLog: () => ({ log, records: log.readBack().records }), getSafePhrase: () => null, paneCalls: calls,
+        launch: async (req) => { calls.noteLanePane('pty90', { model: req.model, effort: req.effort, tier: req.tier }); token = registry.enroll('pty90').token; hook('SessionStart'); return { ok: true, pane_id: 'pty90' }; },
+        mintSessionId: () => '00000000-0000-4000-8000-000000000001', fencedRoles: new Set(), repos: () => ['AgentCommandCenter'],
+        buildMode: () => require('../build-mode').effectiveMode({ mode: 'steady' }, new Date(t)),
+        sleep: async (ms) => { t += ms; }, now: () => new Date(t), notify: () => {}, onNotDelivered: (i) => undelivered.push(i), onEvent: (e) => events.push(e.type),
+      });
+      try {
+        assert.equal((await app.start()).ok, true);
+        const core = app.core();
+        const plan = (await core.handle('c1', 'propose_plan', { task_id: 'login-page', title: 'A task', repo: 'AgentCommandCenter',
+          lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] })).ok.plan_id;
+        await core.handle('c1', 'start_pane', { plan_id: plan, lane_id: 'l1' });
+        const brief = (text) => core.handle('c1', 'send_brief', { pane_id: 'pty90', brief: `${text} ${'a'.repeat(200)}`, done_checks: ['the tests pass'] });
+        assert.equal((await brief('First')).ok.delivery, 'delivered');
+        t += 60000;
+        if (how === 'interrupt') assert.equal((await core.handle('c1', 'interrupt', { pane_id: 'pty90' })).ok.sent, 'esc');
+        else { await core.pauseAll('button'); t += 3000; await core.resumeAll('button'); }
+        assert.equal((await brief('Second')).ok.delivery, 'queued_waiting_on_you', `${how}: just after the Esc it waits`);
+        for (let i = 0; i < 4; i++) { t += 5000; await publish(); } // pane-status's heartbeat
+        assert.equal(pasted.length, 2, `${how}: then it goes in by itself`);
+        assert.ok(pasted[1].includes('Second'));
+        assert.equal(undelivered.length, 0);
+        assert.ok(!events.includes('rebrief_allowed') && !events.includes('lane_failed'), `${how}: and the stopped turn is no failure`);
+      } finally { await app.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js gives the Composer these calls, on its one write primitive and pane-status\'s view', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
@@ -284,6 +573,7 @@ function rig(o) {
     assert.ok(at !== -1);
     const block = main.slice(at, main.indexOf('\n});', at));
     assert.match(block, /admissionPtyBoundary\.writeDirect\(paneId, data\)/, 'the one production write primitive');
+    assert.match(block, /eventAt: \(paneId\) => \{[^}]*registry\.stats\(\)/, 'the event time that tells the idle reminder from a question');
     assert.match(block, /paneStatus\.registry \? paneStatus\.registry\.viewFor\(paneId\) : null/);
     assert.doesNotMatch(block, /ptys\.get|\.write\(/, 'no PTY handle is written here directly');
     assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \}/);
