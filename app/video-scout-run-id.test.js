@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { stripComments } = require('./test-helpers/strip-comments');
 const { generateRunId, isValidRunId, formatRunStamp, createRunIdRegistry, RUN_ID_RE, RUN_ID_MAX_LENGTH } =
   require('./video-scout-run-id');
 
@@ -115,7 +116,7 @@ const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace
   assert(!/return \{ ok: true, runId/.test(ptyStart) && !/runId:/.test(ptyStart.slice(ptyStart.lastIndexOf('return { ok: true'))),
     'pty-start does not return the run ID to the renderer');
   // No terminal-output parser introduced for identity.
-  assert(!/parse.*stdout|stdout.*parse/i.test(mainSrc.replace(/\/\/[^\n]*/g, '')), 'main.js introduces no terminal-output parser for the run ID');
+  assert(!/parse.*stdout|stdout.*parse/i.test(stripComments(mainSrc)), 'main.js introduces no terminal-output parser for the run ID');
   // Registry lifecycle: set after spawn, NOT removed on onExit, removed on pty-kill + cleared on shutdown.
   assert(/videoScoutRunIds\.set\(id, acceptedRunId\)/.test(mainSrc), 'main.js registers pane->runId after a successful spawn');
   const onExit = mainSrc.slice(mainSrc.indexOf('p.onExit(('), mainSrc.indexOf('return { ok: true, id, switchMode }', mainSrc.indexOf('p.onExit((')));
