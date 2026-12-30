@@ -5,7 +5,7 @@
 // `mako-e2e-*` profile, cut-checks.js's harness) runs with three projects. By real clicks and keys:
 //   1. a project never set shows Steady, and the dialog asks for no end date;
 //   2. Full tilt with no end date, and with one in the past, is refused on screen, and no file is written;
-//   3. Enter in the date saves it, once when held down, and on the calendar's icon it saves nothing;
+//   3. Enter in the date saves it, once when held down, and on the calendar's icon or the list it saves nothing;
 //      the button says so, and Esc on a later visit changes nothing;
 //   4. a second project still shows Steady and gets its own mode; so does one named "Café R&D (old)";
 //   5. build-mode-read.js, which Mako main runs outside the app, reads the same modes from the file;
@@ -48,6 +48,7 @@ function problems(S) {
   need(S.dialogAfterEnter === false, 'enter-does-nothing');
   need(S.icon.open && S.icon.saved === false, 'enter-on-calendar-saves');
   need(S.heldEnter.open === false && S.heldEnter.text === S.set.alpha.text, 'held-enter');
+  need(S.listEnter.open && S.listEnter.kept, 'enter-on-list-saves');
   need(S.escKeeps, 'esc-changes');
   need(is(S.betaBefore, 'Steady') && is(S.set.beta, 'Off to ', S.ends.beta), 'mode-shared');
   need(is(S.set[ODD], 'Off to ', S.ends[ODD]), 'odd-name-refused');
@@ -154,6 +155,12 @@ function scenario(S, planted) {
       S.heldEnter = { open: await isOpen(), text: (await chip()).text };
       await closeDialog();
       const before = fs.readFileSync(file, 'utf8');
+      // Off picked in the open list with Enter, and Enter on the closed list: neither saves.
+      await m.page.click('#makoBuildMode');
+      await m.page.focus('#makoBuildModeSelect');
+      for (const key of ['Space', 'ArrowDown', 'Enter', 'Enter']) { await m.page.keyboard.press(key); await sleep(300); }
+      S.listEnter = { open: await isOpen(), kept: fs.readFileSync(file, 'utf8') === before };
+      await closeDialog();
       await setMode('off');
       await m.page.keyboard.press('Escape');
       await until(async () => !(await isOpen()), 3000);

@@ -10,14 +10,15 @@
 //
 // How the main chat uses it (AGENTS.md "Build modes" names only this script; its arguments and
 // paths live here). Before it starts a lane, and for each evening merge list, it runs
-//   node app/build-mode-read.js --file <build-modes.json> --repo <name> --applied <name>=<mode it applied>
+//   node app/build-mode-read.js --file <build-modes.json> --repo '<name>' --applied '<name>=<mode it applied>'
 // applies the mode in force, and puts each repository's `mergeListLine` in the merge list.
 //   - The file is the one in the userData folder of the Mako copy Blue uses,
 //     `%APPDATA%\command-center\build-modes.json`; the dev copy's (`command-center-dev`) is not it.
 //   - `--repo` is the name the top bar's switch saved the mode under (the rail's repository name,
 //     such as AgentCommandCenter); a name the file lacks is a NOT READY line listing the names it has.
-//   - Put each `--repo` and `--applied` value in single quotes ('R&D=steady'; a ' in it is written ''
-//     in PowerShell): a folder's name may hold signs a shell acts on, such as & or $.
+//   - Put each `--repo` and `--applied` value in single quotes ('R&D=steady'), in PowerShell or bash,
+//     never in cmd.exe: a folder's name may hold signs a shell acts on, such as & or $. The store
+//     refuses a name with a single quote mark in it, so the quotes always hold.
 //   - A missing file is not readable: set a mode once with the switch before the first read.
 //   - A NOT READY line starts no new lane; the reader never carries on in the last mode it read.
 //

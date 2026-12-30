@@ -100,7 +100,7 @@
     dlg.appendChild(el(doc, 'h2', { className: 'mk-title', id: 'makoBuildModeTitle', text: 'Build mode' }));
     dlg.appendChild(el(doc, 'p', { className: 'mk-meta', text: 'Steady runs until changed (2 lanes). Full tilt (6 lanes) and Off need an end date and drop to steady after it, even while Mako is closed.' }));
     dlg.appendChild(el(doc, 'p', { className: 'mk-meta', id: 'makoBuildModeByHand', text: 'Mako main applies this by hand for now; the cloud workers keep running until it does.' }));
-    // A form, so the browser gives Enter its usual meanings: it saves from a field, and opens the
+    // A form, so the browser gives Enter its usual meanings: it saves from the date, and opens the
     // calendar on the date's own icon. novalidate: main says what is wrong with a date, in the dialog.
     const form = el(doc, 'form', { id: 'makoBuildModeForm', novalidate: '' }, [
       el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeSelect', text: 'Mode ' }, [select]), endsLabel, save, cancel,

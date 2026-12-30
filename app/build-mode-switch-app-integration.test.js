@@ -37,6 +37,7 @@ async function main() {
     ['enter-does-nothing', 'Enter in the date saves'],
     ['enter-on-calendar-saves', 'Enter on the date\'s calendar icon saves nothing'],
     ['held-enter', 'Enter held down saves once and leaves the dialog closed'],
+    ['enter-on-list-saves', 'Enter in the list of modes saves nothing'],
     ['esc-changes', 'Esc closes the dialog and changes nothing'],
     ['mode-shared', 'a second project keeps its own mode'],
     ['odd-name-refused', 'a project with an accent, & and brackets in its name can have a mode'],
