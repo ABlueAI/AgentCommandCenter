@@ -36,6 +36,13 @@ public static class MakoPaneJobs {
     public UIntPtr Affinity;
     public uint PriorityClass, SchedulingClass;
   }
+  // Windows takes the break-away setting only in this longer form.
+  [StructLayout(LayoutKind.Sequential)]
+  struct ExtendedLimits {
+    public BasicLimits Basic;
+    public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+    public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+  }
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   struct ProcessEntry {
     public uint dwSize, cntUsage, th32ProcessID;
@@ -47,7 +54,7 @@ public static class MakoPaneJobs {
   }
 
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref BasicLimits info, int size);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits info, int size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, int size, IntPtr returned);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
@@ -133,9 +140,9 @@ public static class MakoPaneJobs {
     bool kept = false;
     try {
       // Without this, a program that asks to leave its job (some installers and browsers do) can't start.
-      var limits = new BasicLimits();
-      limits.LimitFlags = letBreakAway ? LIMIT_BREAKAWAY_OK : 0;
-      if (!SetInformationJobObject(job, 2, ref limits, Marshal.SizeOf(typeof(BasicLimits)))) throw Failed("the job could not be set up");
+      var limits = new ExtendedLimits();
+      limits.Basic.LimitFlags = letBreakAway ? LIMIT_BREAKAWAY_OK : 0;
+      if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(ExtendedLimits)))) throw Failed("the job could not be set up");
       long since = Assign(job, pid);
       if (since < 0) throw Failed("the pane's shell could not be put in its job");
       // The first pane's shell may have started its agent before this helper was up.
