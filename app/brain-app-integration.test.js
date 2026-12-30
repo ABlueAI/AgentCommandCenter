@@ -303,5 +303,20 @@ process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
   eq(O.canvases, 1, 'old canvas: one canvas in the stage at the end');
 }
 
+process.stdout.write('\nS81: the suggestion chips above the message box, clicked for real\n');
+{
+  const G = (report.scenarios || {}).suggest || {};
+  eq(G.chips, ['Evening summary', 'Read the brief aloud'], 'the two chips that work now are offered; Start is not, while Send is off');
+  eq(G.above, true, 'they sit right above the message box');
+  eq([G.knowsOpened, G.summaryOpen, G.knowsHidden, G.summarySeen], [true, true, true, true], 'Evening summary closes "What Mako knows" and brings the whole summary into view');
+  eq(G.focus, 'makoSummaryMore', 'and the keyboard goes to the summary\'s button');
+  eq(G.said, [['Two pull requests wait for you.', 42]], 'Read the brief aloud hands the whole brief to the voice, once');
+  eq(G.chipsReading, ['Evening summary', 'Stop reading'], 'the chip becomes Stop reading');
+  eq(G.stayed, true, 'and stays under the mouse: the page does not jump');
+  eq([G.stops, G.chipsAfter], [1, ['Evening summary', 'Read the brief aloud']], 'a second click stops it');
+  eq(G.box, ['Start S90: Brain memory engine', 'makoMessageInput'], 'with Send on, Start writes the plan\'s row in the box and puts the keyboard there');
+  eq(G.writes, 0, 'and nothing went to a pane');
+}
+
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

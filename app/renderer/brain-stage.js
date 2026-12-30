@@ -971,6 +971,22 @@
     return { count: String(plan.total), note, error: false, title };
   }
 
+  // S81 (design brief 4.1 item 6): the suggestion chips above the message box, from what the right
+  // panel already read. Only what a click can do now is offered: a note that was not read, a voice
+  // that isn't connected or a Send that is off gives no chip, never a dead one. The plan's row is
+  // the first one its own order gives. -> [{ id, label, title, text? }]
+  function suggestions(right, can) {
+    const r = right || {};
+    const c = can || {};
+    const out = [];
+    const row = c.send && r.plan && r.plan.ok ? r.plan.items[0] : null;
+    if (row) out.push({ id: 'start', label: `Start ${row.id}`, title: `Writes "Start ${row.id}: ${row.title}" in the box. Nothing is sent until you press Send.`, text: `Start ${row.id}: ${row.title}` });
+    if (r.summary && r.summary.state === 'ok') out.push({ id: 'summary', label: 'Evening summary', title: `Shows the evening summary of ${r.summary.date} in the right panel.` });
+    if (c.reading) out.push({ id: 'aloud', label: 'Stop reading', stop: true, title: 'Stops reading the morning brief aloud.' });
+    else if (c.speak && r.brief && r.brief.state === 'ok') out.push({ id: 'aloud', label: 'Read the brief aloud', title: `Reads the morning brief of ${r.brief.date} aloud.` });
+    return out;
+  }
+
   const isoOk = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
   function runnerModel(r) {
     if (!r || typeof r !== 'object') return null;
@@ -1179,6 +1195,22 @@
     convo.appendChild(convoLogHost);
     convo.appendChild(cards);
     convo.appendChild(convoNote);
+    // S81: the suggestion chips (suggestions). The three buttons stay the same elements, shown or
+    // hidden, so a redraw never moves the keyboard off one.
+    const suggestRow = h(doc, 'div', 'mk-chips mk-suggest', null, { id: 'makoSuggest', role: 'group', 'aria-label': 'Suggestions' });
+    const suggestBtn = {};
+    for (const id of ['start', 'summary', 'aloud']) {
+      const b = h(doc, 'button', 'mk-btn mk-suggest-chip', '', { type: 'button', 'data-suggest': id });
+      b.hidden = true;
+      b.addEventListener('click', () => takeSuggestion(id));
+      suggestBtn[id] = b;
+      suggestRow.appendChild(b);
+    }
+    // Why a read didn't start or stop, where Blue clicked: the panel's own line may be out of view.
+    const suggestNote = h(doc, 'span', 'mk-meta mk-shark-error', '', { id: 'makoSuggestNote' });
+    suggestRow.appendChild(suggestNote);
+    suggestRow.hidden = true;
+    convo.appendChild(suggestRow);
     convo.appendChild(box);
 
     left.appendChild(stage);
@@ -1664,29 +1696,7 @@
         btn.setAttribute('title', 'Read aloud isn\'t connected on this screen.');
       } else {
         btn.setAttribute('title', 'Read the morning brief aloud.');
-        btn.addEventListener('click', () => {
-          const words = [`Morning brief, ${b.date}.`, ...b.head, ...b.rest];
-          if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
-          // Each click owns the read until the next one: a late answer from an older read is ignored.
-          const mine = ++a.seq;
-          a.error = null; a.what = 'Not read aloud'; a.live = true; a.state = 'starting';
-          const fail = (e) => {
-            if (mine !== a.seq) return;
-            const reason = refusalOf(e);
-            a.error = reason; a.live = false; a.announce = true;
-            const raw = e && typeof e.message === 'string' ? e.message : String(e);
-            log(`[brain] REFUSED: the brief was not read aloud (${reason})${reason === 'speak-failed' ? `: ${str(raw, 200)}` : ''}\n`);
-            render();
-          };
-          // speak() settles once its read is over. Still live here means no status said so: another
-          // read (a pane's) replaced it, and the statuses from now on are that one's.
-          const ended = () => { if (mine === a.seq && a.live) { a.live = false; a.state = 'idle'; render(); } };
-          try {
-            const r = d.onSpeak(words.join('\n\n'));
-            if (r && typeof r.then === 'function') r.then(ended, fail);
-          } catch (e) { fail(e); return; }
-          render();
-        });
+        btn.addEventListener('click', () => startBriefRead(b));
       }
       row.appendChild(btn);
       // While the read this button started runs, say what the voice is doing, with Stop beside it
@@ -1695,14 +1705,7 @@
         row.appendChild(h(doc, 'span', '', ' '));
         const stop = h(doc, 'button', 'mk-btn mk-right-more', 'Stop', { type: 'button', id: 'makoBriefAloudStop', 'data-action': 'briefAloudStop' });
         if (typeof d.onStopSpeak !== 'function') { stop.disabled = true; stop.setAttribute('title', 'Stop isn\'t connected on this screen; use the voice controls.'); }
-        else stop.addEventListener('click', () => {
-          // A Stop that fails keeps the read live, so Stop stays to try again.
-          try { d.onStopSpeak(); a.live = false; a.error = null; } catch (e) {
-            a.error = refusalOf(e); a.what = 'The voice did not stop'; a.announce = true;
-            log(`[brain] REFUSED: the read-aloud did not stop (${a.error}): ${str(e && typeof e.message === 'string' ? e.message : String(e), 200)}\n`);
-          }
-          render();
-        });
+        else stop.addEventListener('click', stopBriefRead);
         row.appendChild(stop);
       }
       box.appendChild(row);
@@ -1714,6 +1717,40 @@
         a.announce = false;
         box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${a.what || 'Not read aloud'} (${a.error}). The log says more.`, attrs));
       }
+    }
+    // One read and one stop, for the button under the brief and the chip above the message box.
+    function startBriefRead(b) {
+      const a = st.aloud;
+      const words = [`Morning brief, ${b.date}.`, ...b.head, ...b.rest];
+      if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
+      // Each click owns the read until the next one: a late answer from an older read is ignored.
+      const mine = ++a.seq;
+      a.error = null; a.what = 'Not read aloud'; a.live = true; a.state = 'starting';
+      const fail = (e) => {
+        if (mine !== a.seq) return;
+        const reason = refusalOf(e);
+        a.error = reason; a.live = false; a.announce = true;
+        const raw = e && typeof e.message === 'string' ? e.message : String(e);
+        log(`[brain] REFUSED: the brief was not read aloud (${reason})${reason === 'speak-failed' ? `: ${str(raw, 200)}` : ''}\n`);
+        render();
+      };
+      // speak() settles once its read is over. Still live here means no status said so: another
+      // read (a pane's) replaced it, and the statuses from now on are that one's.
+      const ended = () => { if (mine === a.seq && a.live) { a.live = false; a.state = 'idle'; render(); } };
+      try {
+        const r = d.onSpeak(words.join('\n\n'));
+        if (r && typeof r.then === 'function') r.then(ended, fail);
+      } catch (e) { fail(e); return; }
+      render();
+    }
+    function stopBriefRead() {
+      const a = st.aloud;
+      // A Stop that fails keeps the read live, so Stop stays to try again.
+      try { d.onStopSpeak(); a.live = false; a.error = null; } catch (e) {
+        a.error = refusalOf(e); a.what = 'The voice did not stop'; a.announce = true;
+        log(`[brain] REFUSED: the read-aloud did not stop (${a.error}): ${str(e && typeof e.message === 'string' ? e.message : String(e), 200)}\n`);
+      }
+      render();
     }
     function refusalOf(e) {
       const m = e && typeof e.message === 'string' ? e.message : '';
@@ -1733,6 +1770,64 @@
       else a.state = state;
       render();
       return true;
+    }
+
+    // S81: the suggestion chips above the message box.
+    const reading = () => st.aloud.live && st.aloud.state !== 'idle';
+    function suggestNow() {
+      return suggestions(st.right, { send: !send.disabled, speak: typeof d.onSpeak === 'function', reading: reading() && typeof d.onStopSpeak === 'function' });
+    }
+    function renderSuggest() {
+      const list = suggestNow();
+      for (const id of Object.keys(suggestBtn)) {
+        const s = list.find((x) => x.id === id);
+        const b = suggestBtn[id];
+        if (s) { b.textContent = s.label; b.setAttribute('title', s.title); }
+        else if (doc.activeElement === b) input.focus(); // the chip goes; the keyboard stays beside it
+        b.hidden = !s;
+      }
+      const a = st.aloud;
+      const why = a.error ? `${a.what || 'Not read aloud'} (${a.error}). The log says more.` : '';
+      if (suggestNote.textContent !== why) suggestNote.textContent = why;
+      suggestRow.hidden = list.length === 0 && !why;
+    }
+    // The right panel's Right now: nothing over it and no card or list in its place.
+    function showRightNow() {
+      if (!knowsHost.hidden && typeof d.onCloseKnows === 'function') d.onCloseKnows();
+      st.focusId = null; st.flowView = null;
+      if (categoryTasks()) st.expanded = null; // a "by kind" list; a fanned-out repo stays open
+    }
+    // Brings a panel section into view and puts the keyboard on its first button, if it has one (a
+    // redraw keeps the keyboard on a button, not on plain words).
+    function showSection(id, buttonId) {
+      const box = Array.from(right.children).find((n) => n.getAttribute('id') === id);
+      const btn = Array.from(box ? box.querySelectorAll('.mk-btn') : []).find((n) => n.getAttribute('id') === buttonId);
+      if (btn) btn.focus({ preventScroll: true });
+      if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+    }
+    function takeSuggestion(id) {
+      const s = suggestNow().find((x) => x.id === id);
+      if (!s) { render(); return; } // it went between the draw and the click
+      if (id === 'start') {
+        // Written, never sent. Blue's own words stay, with the suggestion on a line of its own.
+        const own = String(input.value || '').trimEnd();
+        if (!own.split('\n').includes(s.text)) {
+          input.value = own ? `${own}\n${s.text}` : s.text;
+          // As if typed, so whatever follows the box (a draft, Send's state) sees it.
+          if (typeof Event === 'function' && typeof input.dispatchEvent === 'function') input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        input.focus();
+        return;
+      }
+      if (id === 'summary') {
+        showRightNow();
+        st.summaryOpen = true;
+        render();
+        showSection('makoRightSummary', 'makoSummaryMore');
+        return;
+      }
+      if (s.stop) { stopBriefRead(); return; }
+      startBriefRead(st.right.brief); // the view stays where it is; the chip becomes Stop
     }
 
     // S18: the evening summary's own first lines, the rest one click away (brain-right.js readSummary).
@@ -2052,6 +2147,7 @@
       const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited');
       if (finished.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-finished-line', `${finished.length} finished: ${finished.slice(-4).map((x) => x.title).join(', ')}`));
       renderRight();
+      renderSuggest();
     }
 
     /**
@@ -2254,7 +2350,7 @@
         if (shown.runner && shown.runner.ok === false && shown.runner.pushesLastHour === undefined && prev && prev.pushesLastHour !== undefined) {
           shown.runner = Object.assign({}, prev, { ok: false, reason: shown.runner.reason, at: prev.at });
         }
-        if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
+        if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused) { if (st.focusId) renderSuggest(); else render(); } }
         return valid;
       },
       noteActivity,
@@ -2285,7 +2381,7 @@
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
     usageRows, USAGE_WARN_PERCENT, USAGE_STALE_MS,
-    planModel, inboxWords,
+    planModel, inboxWords, suggestions,
     runnerWords, RUNNER_QUIET_MS,
     READY_SHOWN,
   };

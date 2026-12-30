@@ -2198,6 +2198,70 @@ function await_(...fns) { steps.push(...fns); }
       for (const k of Object.keys(sizes)) delete Node.prototype[k];
     }
   }
+
+  // S81 (design brief 4.1 item 6): the suggestion chips above the message box.
+  process.stdout.write('\nsuggestion chips above the message box\n');
+  {
+    const plan = { ok: true, total: 2, items: [{ id: 'S90', title: 'Brain memory engine' }, { id: 'S98', title: 'Star map' }], at: null };
+    const briefC = { state: 'ok', date: '2026-12-23', head: ['Brief first.'], rest: [], cut: 0 };
+    const summaryC = { state: 'ok', date: '2026-12-22', head: ['Merged: #741.'], rest: ['Waits on you'], cut: 0 };
+    const all = { brief: briefC, summary: summaryC, plan };
+    const ids = (r, can) => B.suggestions(r, can).map((x) => x.id);
+    eq(ids(null, { send: true, speak: true }), [], 'nothing read yet: no chip');
+    eq(ids(all, { send: true, speak: true }), ['start', 'summary', 'aloud'], 'all three, in the brief\'s order');
+    eq(ids(all, {}), ['summary'], 'no Send and no voice: only the chip that works');
+    eq(ids({ brief: { state: 'none', days: 7 }, summary: { state: 'error', reason: 'x', detail: '' }, plan: { ok: false, total: 0, items: [], reason: 'x' } }, { send: true, speak: true }), [], 'a missing or unread note or plan gives no chip');
+    eq(ids({ plan: { ok: true, total: 0, items: [] } }, { send: true }), [], 'no row ready: no Start');
+    const hostC = new Node('div');
+    const said = []; let stops = 0; let closed = 0; let speakFails = false;
+    const live = { w1: pane('w1', 'working', { title: 'One' }) };
+    const sC = B.createBrainStage({ doc, host: hostC, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => ({ ok: true }), onOpenPane: () => {},
+      onSpeak: (t) => { if (speakFails) throw new Error('voice-engine-failed'); said.push(t); return new Promise(() => {}); }, onStopSpeak: () => { stops += 1; },
+      onCloseKnows: () => { closed += 1; sC.knowsHost.hidden = true; } });
+    const chip = (id) => byAttr(hostC, 'data-suggest', id)[0];
+    const row = byId(hostC, 'makoSuggest');
+    eq([row.hidden, chip('start').hidden, chip('summary').hidden, chip('aloud').hidden], [true, true, true, true], 'before the first read the row is not there');
+    const convo = byId(hostC, 'makoConvo');
+    eq(convo.children.indexOf(row), convo.children.indexOf(byId(hostC, 'makoMessageBox')) - 1, 'the row sits right above the message box');
+    const data = { ok: true, brief: briefC, summary: summaryC, plan, merges: { ok: true, total: 0, items: [], sources: {} } };
+    eq(sC.setRight(data), true, 'the answer is taken');
+    eq([row.hidden, chip('start').hidden, chip('summary').textContent, chip('aloud').textContent], [false, true, 'Evening summary', 'Read the brief aloud'], 'Start is not offered while Send is off');
+    // The summary, with a card in the panel and "What Mako knows" over it.
+    sC.update([live.w1]); sC.focusTask('w1'); sC.knowsHost.hidden = false;
+    assert(byId(hostC, 'makoRightSummary') === null, 'a card covers the summary');
+    const kept = chip('summary');
+    chip('summary').click();
+    eq([closed, sC.state().focusId, byId(hostC, 'makoSummaryRest') !== null], [1, null, true], 'the chip closes both and opens the whole summary');
+    assert(byId(hostC, 'makoSummaryMore').focused === true && chip('summary') === kept, 'the keyboard goes to its button; the chip is the same element after a redraw');
+    // Read aloud: the same read as the panel's own button, then the chip stops it.
+    sC.focusTask('w1');
+    chip('aloud').click();
+    eq([said, sC.state().focusId], [['Morning brief, 2026-12-23.\n\nBrief first.'], 'w1'], 'the chip reads the brief once; the card in the panel stays');
+    eq(chip('aloud').textContent, 'Stop reading', 'and becomes Stop');
+    chip('aloud').click();
+    eq([stops, said.length, chip('aloud').textContent], [1, 1, 'Read the brief aloud'], 'a second click stops it');
+    speakFails = true; chip('aloud').click();
+    eq([byId(hostC, 'makoSuggestNote').textContent, chip('aloud').textContent], ['Not read aloud (voice-engine-failed). The log says more.', 'Read the brief aloud'], 'a voice that fails is said beside the chip, which offers it again');
+    speakFails = false; chip('aloud').click(); chip('aloud').click();
+    eq(byId(hostC, 'makoSuggestNote').textContent, '', 'and a read that works clears it');
+    // Start, once Send works (the Composer pane's part turns it on): it writes, and never sends.
+    byId(hostC, 'makoMessageSend').disabled = false; sC.update([live.w1]);
+    const box = byId(hostC, 'makoMessageInput');
+    let submits = 0; byId(hostC, 'makoMessageBox').addEventListener('submit', () => { submits += 1; });
+    eq([chip('start').hidden, chip('start').textContent], [false, 'Start S90'], 'with Send on, the plan\'s first ready row is offered');
+    chip('start').click();
+    eq([box.value, box.focused, submits], ['Start S90: Brain memory engine', true, 0], 'a click writes it in the box, puts the keyboard there and sends nothing');
+    chip('start').click();
+    eq(box.value, 'Start S90: Brain memory engine', 'a second click does not write it twice');
+    box.value = 'Do this first.\n'; chip('start').click();
+    eq(box.value, 'Do this first.\nStart S90: Brain memory engine', 'Blue\'s own words stay, with it on a line below');
+    // A chip that goes while the keyboard is on it leaves the keyboard in the box.
+    box.focused = false; doc.activeElement = chip('summary');
+    sC.setRight(Object.assign({}, data, { summary: { state: 'none', days: 7 } }));
+    doc.activeElement = undefined;
+    eq([chip('summary').hidden, box.focused], [true, true], 'a chip that goes hands the keyboard to the box');
+    assert(/onCloseKnows: \(\) => knowsToggle\(false\),/.test(require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8')), 'app.js closes "What Mako knows" for the chips');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);

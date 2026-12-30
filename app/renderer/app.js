@@ -2620,6 +2620,8 @@ function startBrainStage() {
         : { ok: false, reason: 'bad-pr-number' }),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
+      // S81: a suggestion chip that shows something in the right panel closes what lies over it.
+      onCloseKnows: () => knowsToggle(false),
       // S18: the morning brief's "Read it aloud" and its Stop (brainReadAloud, defined with the
       // voice controls below, so this surface names no voice module itself).
       onSpeak: (text) => brainReadAloud(text),

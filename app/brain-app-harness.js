@@ -714,6 +714,61 @@ async function scenarioKnows() {
   return out;
 }
 
+// S81: the suggestion chips above the message box, each clicked by a real mouse event. Main's
+// brain-right-read answers with a made-up brief, summary and plan only while this runs, and the
+// voice is a stand-in (its model is never loaded here): what is checked is the way to it and back.
+async function scenarioSuggest() {
+  const d = new Date();
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const long = (word) => Array.from({ length: 40 }, (_, i) => `${word} line ${i + 1}`);
+  ipcMain.handle('brain-right-read', () => ({
+    ok: true,
+    brief: { state: 'ok', date: day, ranAt: `${day} 07:30`, head: ['Two pull requests wait for you.'], rest: long('Brief'), cut: 0 },
+    summary: { state: 'ok', date: day, ranAt: `${day} 22:00`, head: ['Merged today: #741.'], rest: long('Summary'), cut: 0 },
+    merges: { ok: true, total: 0, items: [], sources: {} },
+    plan: { ok: true, total: 1, items: [{ id: 'S90', title: 'Brain memory engine' }], at: d.toISOString(), asOf: d.toISOString() },
+  }));
+  const out = {};
+  try {
+    await open('suggest', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+    await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => !document.getElementById('makoShark').disabled && !document.getElementById('makoSuggest').hidden && window.ccTTS)`);
+    await run(`window.__said = []; window.__stops = 0;
+      window.ccTTS.speak = (t) => { window.__said.push(t); return new Promise(() => {}); };
+      window.ccTTS.stop = () => { window.__stops += 1; }; true`);
+    const chips = `Array.from(document.querySelectorAll('#makoSuggest button')).filter((b) => !b.hidden).map((b) => b.textContent)`;
+    const inView = (id) => `(() => { const n = document.getElementById('${id}'); if (!n) return null; const r = n.getBoundingClientRect(); const p = document.getElementById('makoBrainRight').getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + 5); return r.top >= p.top - 1 && r.top < p.bottom && !!top && n.contains(top); })()`;
+    out.chips = await run(chips);
+    out.above = await run(`(() => { const s = document.getElementById('makoSuggest').getBoundingClientRect(); const b = document.getElementById('makoMessageBox').getBoundingClientRect(); return s.height > 0 && s.bottom <= b.top && b.top - s.bottom < 40; })()`);
+    // "What Mako knows" lies over the right panel; the chip closes it and shows the summary.
+    await realClick('#makoShark');
+    out.knowsOpened = await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden)`);
+    await realClick('[data-suggest="summary"]');
+    out.summaryOpen = await run(`window.__t.waitFor(() => /Summary line 40/.test((document.getElementById('makoSummaryRest') || {}).textContent || ''))`);
+    out.knowsHidden = await run(`document.getElementById('makoKnows').hidden`);
+    out.summarySeen = await run(inView('makoRightSummary'));
+    out.focus = await run(`document.activeElement && document.activeElement.id`);
+    await shot('suggestion-chips-summary');
+    await realClick('[data-suggest="aloud"]');
+    await run(`window.__t.waitFor(() => window.__said.length > 0)`);
+    out.said = await run(`window.__said.map((t) => [t.split('\\n\\n')[1], t.split('\\n\\n').length])`);
+    out.chipsReading = await run(chips);
+    out.stayed = await run(`(() => { const b = document.querySelector('[data-suggest="aloud"]'); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`);
+    await realClick('[data-suggest="aloud"]');
+    await run(`window.__t.waitFor(() => window.__stops > 0)`);
+    out.stops = await run(`window.__stops`);
+    out.chipsAfter = await run(chips);
+    // Send is off on this build, so Start is not offered. Once it is on, a click writes, never sends.
+    await run(`document.getElementById('makoMessageSend').disabled = false; window.dispatchEvent(new Event('mako-shell-change')); window.__t.waitFor(() => !document.querySelector('[data-suggest="start"]').hidden)`);
+    await realClick('[data-suggest="start"]');
+    await run(`window.__t.waitFor(() => document.getElementById('makoMessageInput').value)`);
+    out.box = await run(`[document.getElementById('makoMessageInput').value, document.activeElement && document.activeElement.id]`);
+    out.writes = ipc.ptyWrite.length;
+    if (SHOT_DIR) { await sleep(400); await shot('suggestion-chips'); }
+  } finally { ipcMain.removeHandler('brain-right-read'); }
+  await park();
+  return out;
+}
+
 app.whenReady().then(async () => {
   const ses = session.fromPartition('brain-app-harness', { cache: false });
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -814,7 +869,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['suggest', scenarioSuggest], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
