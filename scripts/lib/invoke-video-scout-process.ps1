@@ -21,20 +21,29 @@ function Get-VideoScoutStandardErrorTail {
 # note when the read didn't finish, so neither reads as "nothing went wrong". Pure, like the above.
 function Format-VideoScoutStandardErrorTail {
     param([AllowNull()][AllowEmptyString()][string]$Text, [bool]$ReadFinished, [int]$Max = 4000)
-    if (-not $ReadFinished) { return '(its stderr could not be read within 2 seconds of exit)' }
     $tail = Get-VideoScoutStandardErrorTail -Text $Text -Max $Max
+    if (-not $ReadFinished) {
+        if (-not $tail) { return '(its stderr could not be read within 2 seconds of exit)' }
+        return "(its stderr was still open 2 seconds after exit; the last of what came) $tail"
+    }
     if ($Text -and $tail.Length -lt $Text.Length) { return "(stderr cut to its last $($tail.Length) characters) $tail" }
     return $tail
 }
 
-# One line of the Gemini CLI's stderr as a plain sentence for the pane, when it says a try failed and it
-# will try again, else ''. Only the try's number and the status are taken from it, never its words.
+# One line of the Gemini CLI's stderr as a plain sentence for the pane, when it says a try failed, else
+# ''. Only the try's number and the status are taken from it, never its words. The forms are the CLI's
+# own (retryWithBackoff and logRetryAttempt in 0.49.0 and 0.73.0). "Attempt N failed: <words>" is its
+# request-limit form; those words can run over more lines, so whether it tries again isn't known here.
 function Get-GeminiRetryNotice {
     param([AllowNull()][AllowEmptyString()][string]$Line)
-    if ($Line -cnotmatch '^Attempt ([0-9]{1,3}) failed(?: with status ([0-9]{3}))?\. Retrying') { return '' }
+    if ($Line -cmatch 'Max attempts reached') { return '' }
+    if ($Line -cmatch '^Attempt ([0-9]{1,3}) failed: ') {
+        return "Google's Gemini service turned down try $($Matches[1]), often because of a limit on requests."
+    }
+    if ($Line -cnotmatch '^Attempt ([0-9]{1,3}) failed(?: with (?:status ([0-9]{3})|(429|5xx) error[^.]*))?\. Retrying') { return '' }
     $try = $Matches[1]
-    $status = $Matches[2]
-    $why = if (-not $status) { "No answer from Google's Gemini service" }
+    $status = "$($Matches[2])$($Matches[3])"
+    $why = if (-not $status) { "No answer from Google's Gemini service (if this goes on, check the internet connection)" }
         elseif ($status -eq '429') { 'Google is limiting requests to Gemini (status 429)' }
         elseif ($status -eq '503') { "Google's Gemini service is busy (status 503)" }
         else { "Google's Gemini service answered with an error (status $status)" }
@@ -48,6 +57,8 @@ function Read-VideoScoutProcessWithNotices {
     param([System.Diagnostics.Process]$Process, [System.Text.StringBuilder]$StandardError, [ref]$ReadFinished, [double]$QuietSeconds)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $quietSince = 0.0
+    # GetResult, not .Result: a read that failed then throws, where PowerShell would give $null for the
+    # property, which reads as the end of the output.
     $output = $Process.StandardOutput.ReadLineAsync()
     $errors = $Process.StandardError.ReadLineAsync()
     while ($null -ne $output) {
@@ -59,7 +70,7 @@ function Read-VideoScoutProcessWithNotices {
             continue
         }
         if ($null -ne $errors -and $errors.IsCompleted) {
-            $line = $errors.Result
+            $line = $errors.GetAwaiter().GetResult()
             if ($null -eq $line) { $errors = $null }
             else {
                 [void]$StandardError.AppendLine($line)
@@ -72,7 +83,7 @@ function Read-VideoScoutProcessWithNotices {
             }
         }
         if ($output.IsCompleted) {
-            $line = $output.Result
+            $line = $output.GetAwaiter().GetResult()
             if ($null -eq $line) { $output = $null }
             else {
                 Write-Output $line
@@ -85,14 +96,14 @@ function Read-VideoScoutProcessWithNotices {
     # so a helper of the child that keeps the pipe open can't hold the pane.
     $exited = $null
     while ($null -ne $errors) {
-        if ($errors.Wait(100)) {
-            if ($null -eq $errors.Result) { $errors = $null; break }
-            [void]$StandardError.AppendLine($errors.Result)
+        if ($null -eq $exited -and $Process.HasExited) { $exited = $clock.Elapsed.TotalSeconds }
+        if ($null -ne $exited -and $clock.Elapsed.TotalSeconds - $exited -gt 2) { break }
+        if (-not $errors.Wait(100)) { continue }
+        $line = $errors.GetAwaiter().GetResult()
+        if ($null -eq $line) { $errors = $null }
+        else {
+            [void]$StandardError.AppendLine($line)
             $errors = $Process.StandardError.ReadLineAsync()
-        }
-        elseif ($Process.HasExited) {
-            if ($null -eq $exited) { $exited = $clock.Elapsed.TotalSeconds }
-            elseif ($clock.Elapsed.TotalSeconds - $exited -gt 2) { break }
         }
     }
     $ReadFinished.Value = $null -eq $errors
@@ -119,6 +130,10 @@ function Invoke-VideoScoutProcess {
     )
     if (-not [System.IO.Path]::IsPathRooted($Executable) -or [IO.Path]::GetExtension($Executable) -ne '.exe') {
         throw 'Video Scout requires a native executable for this step. Launch refused.'
+    }
+    $withNotices = $GeminiNoticeSeconds -gt 0
+    if ($withNotices -and (-not $DiscardStandardError -or $Deadline -ne [datetime]::MaxValue)) {
+        throw 'Video Scout: -GeminiNoticeSeconds needs -DiscardStandardError and takes no deadline. Launch refused.'
     }
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $Executable
@@ -156,9 +171,7 @@ function Invoke-VideoScoutProcess {
         $process.StandardInput.Close()
         # Read stderr asynchronously so a full stderr pipe can never block the child.
         $stderrRead = $null
-        $withNotices = $DiscardStandardError -and $GeminiNoticeSeconds -gt 0
         if ($withNotices) {
-            if ($Deadline -ne [datetime]::MaxValue) { throw 'Video Scout: a child process with notices takes no deadline.' }
             $stderrLines = New-Object System.Text.StringBuilder
             $stderrFinished = $false
             Read-VideoScoutProcessWithNotices -Process $process -StandardError $stderrLines `

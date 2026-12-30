@@ -42,17 +42,21 @@ Describe 'Invoke-VideoScoutProcess: launch refusals (no process starts)' {
 }
 
 Describe 'Get-GeminiRetryNotice: what the pane is told when Google makes the Gemini CLI try again' {
-    # The lines are the real CLI's own (0.49.0 and 0.73.0, read 2026-12-30 against a local stand-in service).
+    # The lines are the real CLI's own, from its source (0.49.0 and 0.73.0, read 2026-12-30).
     $cases = @(
         @{ Line = 'Attempt 2 failed with status 503. Retrying with backoff... _ApiError: {"error":{}}'; Says = "Google's Gemini service is busy (status 503) on try 2. The Gemini CLI waits and tries again by itself." },
         @{ Line = 'Attempt 1 failed with status 429. Retrying with backoff... x'; Says = 'Google is limiting requests to Gemini (status 429) on try 1. The Gemini CLI waits and tries again by itself.' },
         @{ Line = 'Attempt 3 failed with status 500. Retrying with backoff... x'; Says = "Google's Gemini service answered with an error (status 500) on try 3. The Gemini CLI waits and tries again by itself." },
-        @{ Line = 'Attempt 1 failed. Retrying with backoff... Error: fetch failed'; Says = "No answer from Google's Gemini service on try 1. The Gemini CLI waits and tries again by itself." }
+        @{ Line = 'Attempt 1 failed. Retrying with backoff... Error: fetch failed'; Says = "No answer from Google's Gemini service (if this goes on, check the internet connection) on try 1. The Gemini CLI waits and tries again by itself." },
+        @{ Line = 'Attempt 4 failed with 429 error (no Retry-After header). Retrying with backoff... x'; Says = 'Google is limiting requests to Gemini (status 429) on try 4. The Gemini CLI waits and tries again by itself.' },
+        @{ Line = 'Attempt 5 failed with 5xx error. Retrying with backoff... x'; Says = "Google's Gemini service answered with an error (status 5xx) on try 5. The Gemini CLI waits and tries again by itself." },
+        # The rest of this one ("Suggested retry after 60s.. Retrying after 60000ms...") comes on a line of its own.
+        @{ Line = 'Attempt 6 failed: You have exhausted your capacity on this model.'; Says = "Google's Gemini service turned down try 6, often because of a limit on requests." }
     )
     foreach ($case in $cases) {
         It "says it plainly for: $($case.Line.Substring(0, 34))" { Get-GeminiRetryNotice -Line $case.Line | Should BeExactly $case.Says }
     }
-    foreach ($line in @('', 'Warning: 256-color support not detected.', 'said: Attempt 1 failed with status 503. Retrying', 'Attempt 10 failed with status 503. Giving up')) {
+    foreach ($line in @('', 'Warning: 256-color support not detected.', 'said: Attempt 1 failed with status 503. Retrying', 'Attempt 10 failed with status 503. Giving up', 'Attempt 10 failed: made up. Max attempts reached', 'Attempt 10 failed. Max attempts reached', 'Suggested retry after 60s.. Retrying after 60000ms...')) {
         It "says nothing for: '$line'" { Get-GeminiRetryNotice -Line $line | Should BeNullOrEmpty }
     }
 }
@@ -84,7 +88,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     It 'says that Google is busy and that it still waits, and keeps output, exit code and stderr as they were' {
         $r = Invoke-QuietChild -Notice 1
-        $r.Notices[0] | Should Match 'busy \(status 503\) on try 1'
+        @($r.Notices | Where-Object { $_ -match 'busy \(status 503\) on try 1' }).Count | Should Be 1
         @($r.Notices | Where-Object { $_ -match '^Still waiting for Gemini \(\d+ seconds so far\)\.$' }).Count | Should BeGreaterThan 0
         ($r.Notices -join ' ') | Should Not Match 'PRIVATE-WORDS'
         ($r.Out -join '|') | Should BeExactly 'line one|line two'
@@ -98,6 +102,33 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         $r.Notices.Count | Should Be 0
         ($r.Out -join '|') | Should BeExactly 'line one|line two'
         $r.Code | Should Be 3
+    }
+
+    # A helper of the child keeps stderr open for 20 seconds after the child has ended, silent or writing.
+    foreach ($helper in 'silent', 'writing') {
+        It "is not held by a $helper helper the child leaves behind, and still shows the stderr that came" {
+            [IO.File]::WriteAllText($script, @"
+if (process.argv[2]) { setInterval(() => { if (process.argv[2] === 'writing') process.stderr.write('.\n'); }, 20); setTimeout(() => process.exit(), 20000); }
+else {
+  process.stderr.write('the real reason\n');
+  require('child_process').spawn(process.execPath, [__filename, '$helper'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] }).unref();
+  console.log('line one'); process.exitCode = 3;
+}
+"@)
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $r = Invoke-QuietChild -Notice 30
+            $clock.Elapsed.TotalSeconds | Should BeLessThan 15
+            ($r.Out -join '|') | Should BeExactly 'line one'
+            $r.Code | Should Be 3
+            $r.Tail | Should Match '^\(its stderr was still open 2 seconds after exit'
+            $r.Tail | Should Match 'the real reason'
+        }
+    }
+
+    It 'refuses notices without the stderr they are read from, before anything starts' {
+        $code = 0
+        { Invoke-VideoScoutProcess -Executable $node -Arguments @('--version') -WorkingDirectory ([IO.Path]::GetTempPath()) `
+            -Environment @{} -ExitCode ([ref]$code) -GeminiNoticeSeconds 1 } | Should Throw 'needs -DiscardStandardError'
     }
 
     Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
