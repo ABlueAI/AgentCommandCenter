@@ -94,8 +94,12 @@ function createLaneWatch(deps) {
   }
 
   // The last brief's turn was counted with a report that says done, and the pane has not worked since
-  // (work Blue typed there himself counts as work).
+  // (work Blue typed there himself counts as work). A report can be read a moment before the turn's
+  // end is seen, so the caller checks that the turn has ended.
   const restsDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnHandled && lanes.get(paneId).turnDone;
+
+  // A brief may have been typed into the pane without Mako seeing it taken: it rests no more.
+  const maybeTyped = (paneId) => { if (lanes.has(paneId)) lanes.get(paneId).turnDone = false; };
 
   // Before a brief goes in: null when it may, or a refusal { code, reason }. `rebrief` says this
   // brief is the one re-brief V3a allows, so the core checks the lane's tier for it.
@@ -272,7 +276,7 @@ function createLaneWatch(deps) {
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
-    l.turnDone = !!done && ended(l, nowMs);
+    l.turnDone = !!done;
     if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
     if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
@@ -306,7 +310,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, maybeTyped, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

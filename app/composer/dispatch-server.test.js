@@ -61,8 +61,9 @@ function rig(opts) {
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
+  if (o.receipt) { const real = adapter.receipt; adapter.receipt = async (id) => o.receipt(await real(id)); }
   const events = [];
-  const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
+  const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => { if (o.onSend) o.onSend(); }, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   function writesRaw(id, d) { writes.push([id, d]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; }
   let clock = Date.parse('2026-12-08T08:00:00Z');
   const core = createDispatchCore({ unguardedAdaptersForTests: true,
@@ -216,7 +217,7 @@ async function main() {
     const held = await start(f, f.id, 'b');
     assert(refused(held, 'lane_conflict') && /the pane of lane a is still open/.test(held.refusal.message) && !/is running/.test(held.refusal.message), 'a lane whose report says failed keeps its files for its retry, and the reason says its pane is open');
     const w = await ran({ running: true });
-    assert(refused(await start(w, w.id, 'b'), 'lane_conflict'), 'a lane still at work keeps its files');
+    assert(refused(await start(w, w.id, 'b'), 'lane_conflict'), 'a lane still at work: the later one waits for it to finish');
     const t = await ran();
     await t.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
     await t.core.onPaneState('pane-1', 'working'); await t.core.onPaneState('pane-1', 'turn_ended');
@@ -235,12 +236,52 @@ async function main() {
     assert(refused(await brief(c, 'pane-1'), 'lane_conflict') && refused(await brief(c, 'pane-2'), 'lane_conflict'), 'and neither earlier lane gets a brief');
 
     const bad = await ran({ claimCheck: async () => ({ state: 'mismatch', mismatches: [{ kind: 'file_not_in_git', detail: 'x.js was not changed' }], not_checked: [] }) });
-    assert(refused(await start(bad, bad.id, 'b'), 'lane_conflict'), 'a done report that does not match git keeps the files: that lane has work left');
+    const badly = await start(bad, bad.id, 'b');
+    assert(refused(badly, 'lane_conflict') && /does not match git or CI/.test(badly.refusal.message), 'a done report that does not match git keeps the files: that lane has work left');
 
     const lo = {};
     const l = await ran(lo);
     lo.launchRefuses = true;
-    assert(!(await start(l, l.id, 'b').catch(() => ({}))).ok && (await brief(l, 'pane-1')).ok, 'a later lane that failed to launch leaves the first one free to be briefed');
+    assert(refused(await start(l, l.id, 'b'), 'launcher_guard_denied') && (await brief(l, 'pane-1')).ok, 'a later lane that failed to launch leaves the first one free to be briefed');
+
+    // The report is read before Mako sees the turn end.
+    const e = await ran({ running: true });
+    await e.core.onPaneState('pane-1', 'working');
+    await e.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    await end(e, 'pane-1');
+    assert((await start(e, e.id, 'b')).ok, 'a done report read a moment before the turn\'s end still hands the files over');
+
+    // A report that says done but doesn't fit its contract holds the lane.
+    const k = await ran({ receipt: (r) => ({ ...r, receipt: { ...r.receipt, tests: 'all fine' } }) });
+    const kept = await start(k, k.id, 'b');
+    assert(refused(kept, 'lane_conflict') && !!k.core.laneHeld('pane-1') && /held for Blue/.test(kept.refusal.message), 'a held lane keeps its files, and the reason says so');
+
+    // A brief whose submit was never confirmed may still sit in the first pane's input box.
+    const uo = {};
+    const v = await ran(uo);
+    uo.submitWorks = false;
+    assert(refused(await brief(v, 'pane-1'), 'submit_not_confirmed'), 'a second brief to the first lane is not confirmed');
+    assert(refused(await start(v, v.id, 'b'), 'lane_conflict') && v.launches.length === 1, 'and that lane keeps its files');
+
+    // A brief queued for the first lane while it works.
+    const qo = { running: true };
+    const q = await ran(qo);
+    assert((await brief(q, 'pane-1')).ok.delivery === 'queued_waiting_on_you', 'a brief for a lane at work is queued');
+    q.live.get('pane-1').state = 'turn_ended';
+    const waits = await start(q, q.id, 'b');
+    assert(refused(waits, 'lane_conflict') && /a brief is on its way/.test(waits.refusal.message), 'a lane with a queued brief keeps its files');
+    qo.submitWorks = false; // the pane never reports the queued brief, so its delivery stays open
+    let during = null;
+    qo.onSend = () => { if (!during) during = start(q, q.id, 'b'); };
+    await q.core.onPaneState('pane-1', 'turn_ended');
+    assert(during && refused(await during, 'lane_conflict') && q.launches.length === 1, 'also while that queued brief is being typed');
+    qo.onSend = null;
+    assert(refused(await start(q, q.id, 'b'), 'lane_conflict'), 'and after it was not confirmed');
+
+    // Panes that handed their files over still count toward the 3 agents.
+    const m = await ran(null, chain([LANE({ lane_id: 'c', files: ['x.js'], after: ['b'] }), LANE({ lane_id: 'd', files: ['x.js'], after: ['c'] })]));
+    for (const [lane, pane] of [['b', 'pane-2'], ['c', 'pane-3']]) { await start(m, m.id, lane); await brief(m, pane); await end(m, pane); }
+    assert(refused(await start(m, m.id, 'd'), 'agent_cap_reached'), 'a fourth in the chain waits: three panes are open');
 
     // A start and a brief at the same moment: only one of them gets the files.
     let gate = null;

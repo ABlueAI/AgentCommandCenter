@@ -365,11 +365,34 @@ function createDispatchCore(deps) {
   }
 
   // V3 "they run one after another": a finished lane whose pane is still open lets a lane of its own
-  // plan that waits for it write the files they share. Only when its report says done and no check
-  // found it false, the pane has not worked since, it is not held or stopped, and no brief is queued
-  // for it or on its way.
-  const handsOver = (p) => watch.restsDone(p.pane_id) && !/^red\|/.test(claimMarks.get(p.pane_id) || '') && !heldLanes.has(p.pane_id) && !stopped.has(p.pane_id)
-    && !sending.get(p.pane_id) && !d.sendPath.isQueued(p.pane_id);
+  // plan that waits for it write the files they share. whyKept: why it doesn't yet, in fixed words, or
+  // null when it does. It awaits nothing, so its answer holds until the caller's next await.
+  function whyKept(p) {
+    const id = p.pane_id;
+    if (heldLanes.has(id)) return 'it is held for Blue';
+    if (stopped.has(id)) return 'it was stopped for writing outside its files';
+    if (sending.get(id) || d.sendPath.isQueued(id)) return 'a brief is on its way to it';
+    if (watch.unsettled(id)) return 'its report is not in yet; try again in a few seconds';
+    if (!watch.restsDone(id)) return 'it left no done report since its last brief or work';
+    if (/^red\|/.test(claimMarks.get(id) || '')) return 'its report does not match git or CI';
+    return null;
+  }
+  // Runs one delivery into a pane. While it runs the lane hands no file over; when the brief may have
+  // been typed without Mako seeing it taken, neither until a later report says done.
+  async function typing(id, deliver) {
+    sending.set(id, (sending.get(id) || 0) + 1);
+    try {
+      const res = await deliver();
+      if (res && res.delivery === 'not_delivered' && res.code !== 'llm_guard_refused') watch.maybeTyped(id);
+      return res;
+    } catch (e) {
+      const nothingTyped = (e instanceof SendError && e.code !== 'submit_not_confirmed') || (e && e.code === 'llm_guard_refused');
+      if (!nothingTyped && !(e instanceof Refused)) watch.maybeTyped(id);
+      throw e;
+    } finally {
+      if (sending.get(id) > 1) sending.set(id, sending.get(id) - 1); else sending.delete(id);
+    }
+  }
   // From then on that finished lane gets no brief while the later lane's pane is open.
   async function filesTaken(p) {
     for (const [laneId, paneId] of handedTo.get(p.pane_id) || []) {
@@ -402,7 +425,7 @@ function createDispatchCore(deps) {
         const paneId = plan.started.get(after);
         if (!paneId) { unfinished.push(after); continue; }
         const s = await liveState(panes.get(paneId));
-        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
+        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // ended or gone; whether its files are free is judged below
       }
       // The lanes it waits for, directly or through others, that write its files and have finished.
       const ended = new Set();
@@ -413,7 +436,11 @@ function createDispatchCore(deps) {
         ended.add(p);
       }
       // One that hands its files over still counts as an open pane, but holds no files here.
-      const running = (await runningLanes((p) => p.repo === plan.repo)).map((p) => (ended.has(p) && handsOver(p) ? { ...p, lane: { ...p.lane, files: [] }, handing: p } : p));
+      const running = (await runningLanes((p) => p.repo === plan.repo)).map((p) => {
+        if (!ended.has(p)) return p;
+        const kept = whyKept(p);
+        return kept ? { ...p, lane: { ...p.lane, kept } } : { ...p, lane: { ...p.lane, files: [] }, handing: p };
+      });
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
       checkBuildMode(plan, lane, running.length);
@@ -429,14 +456,14 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const startedAt = now();
       const since = watch.mark();
-      // Looked at again with no await before the launch: a brief or new work may have come meanwhile.
+      // Looked at again right before the launch, for any await that comes to stand between the two.
       const handing = running.filter((p) => p.handing).map((p) => p.handing);
-      check(policy.runtimeLaneConflict(lane, handing.filter((p) => !handsOver(p)).map((p) => p.lane), []));
+      check(policy.runtimeLaneConflict(lane, handing.filter(whyKept).map((p) => ({ ...p.lane, kept: whyKept(p) })), []));
       for (const p of handing) handedTo.set(p.pane_id, new Map(handedTo.get(p.pane_id)).set(lane.lane_id, null));
       let res = null;
       try {
         res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
-      } finally { // a launch that failed gives the files back
+      } finally { // a start that threw gives the files back; its error names a pane that may have opened anyway
         for (const p of handing) { if (res) handedTo.get(p.pane_id).set(lane.lane_id, res.pane_id); else handedTo.get(p.pane_id).delete(lane.lane_id); }
       }
       approvals.delete(key); // one approval covers one lane, once
@@ -640,15 +667,9 @@ function createDispatchCore(deps) {
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
 
-  // A brief is counted while it is on its way, so a start can't take that lane's files over meanwhile.
+  // A brief is on its way from the call on, so a start can't take that lane's files over meanwhile.
   const sendBrief = tools.send_brief;
-  tools.send_brief = async (caller, args) => {
-    const id = args.pane_id;
-    sending.set(id, (sending.get(id) || 0) + 1);
-    try { return await sendBrief(caller, args); } finally {
-      if (sending.get(id) > 1) sending.set(id, sending.get(id) - 1); else sending.delete(id);
-    }
-  };
+  tools.send_brief = (caller, args) => typing(args.pane_id, () => sendBrief(caller, args));
 
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
   // (fail closed): it is never treated as Blue. Blue's words clear only S77's taint; the S92 label
@@ -948,9 +969,12 @@ function createDispatchCore(deps) {
     }
     const at = now();
     const since = watch.mark();
-    const res = shown(id, await d.sendPath.deliverQueued(id, state));
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
-    return res;
+    const deliver = async () => {
+      const res = shown(id, await d.sendPath.deliverQueued(id, state));
+      if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
+      return res;
+    };
+    return d.sendPath.isQueued(id) ? typing(id, deliver) : deliver();
   }
 
   // A brief held for a turn that is now counted goes in, whichever path counted it (read_receipt,

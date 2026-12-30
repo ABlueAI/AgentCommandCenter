@@ -218,14 +218,15 @@ function sharedFiles(a, b) {
 
 // At start: a lane can't start while the pane of another lane that writes one of its files is open
 // (any plan, same repo), or while a lane it waits for hasn't finished. A finished lane that hands its
-// files over comes in with none (dispatch-server.js handsOver).
+// files over comes in with none (dispatch-server.js whyKept); one that
+// doesn't yet says why in `kept`.
 function runtimeLaneConflict(lane, running, unfinishedAfter) {
   if (unfinishedAfter && unfinishedAfter.length) {
     return refuse('lane_conflict', `lane ${lane.lane_id} waits for ${unfinishedAfter.join(', ')} to finish`);
   }
   for (const r of running || []) {
     const shared = sharedFiles(lane, r);
-    if (shared.length) return refuse('lane_conflict', `the pane of lane ${r.lane_id} is still open and that lane writes ${shared.slice(0, 3).join(', ')}`);
+    if (shared.length) return refuse('lane_conflict', `the pane of lane ${r.lane_id} is still open and that lane writes ${shared.slice(0, 3).join(', ')}${r.kept ? ` (${r.kept})` : ''}`);
   }
   return null;
 }
