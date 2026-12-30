@@ -518,6 +518,7 @@
     return left.map((l, i) => Math.min(Math.max(0, l), W - w[i]));
   }
   const NODE_GAP = 8;
+  const EMBLEM_MIN_WIDTH = 160; // px: a folded repo's node narrower than this shows no emblem
 
   /**
    * Issue #873: the widest each of n nodes may be so that the row, gaps included, fits a stage W
@@ -615,7 +616,6 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
-   *         emblem(repoName) -> { letter, slot } or null (optional: the rail's emblem for a folded repo),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
@@ -1064,7 +1064,8 @@
 
     // S18 (brief 4.2): a folded repo carries its emblem from the rail: same letter, same colour. The
     // node's words already name the repo, so the letter is drawn by the style sheet from data-letter
-    // and is not read out. Without a usable emblem the node stays as it is.
+    // and is not read out. d.emblem(repoName) -> { letter, slot (1 to 8) } or null, optional; without a
+    // usable one the node stays as it is.
     function addEmblem(b, repoName) {
       if (typeof d.emblem !== 'function') return;
       let e = null;
@@ -1072,7 +1073,12 @@
         if (!st.emblemLogged) log(`[brain] REFUSED: a folded repo's emblem could not be worked out (emblem-failed: ${String((err && err.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`);
         st.emblemLogged = true;
       }
-      if (!e || !Number.isInteger(e.slot) || e.slot < 1 || e.slot > 8) return;
+      if (!e) return;
+      if (!Number.isInteger(e.slot) || e.slot < 1 || e.slot > 8 || !str(e.letter, 2)) {
+        if (!st.emblemLogged) log('[brain] REFUSED: a folded repo\'s emblem has no letter or no known colour (emblem-bad-value)\n');
+        st.emblemLogged = true;
+        return;
+      }
       b.className += ' mk-node-with-emblem';
       b.appendChild(h(doc, 'span', `mk-node-emblem mk-emblem-${e.slot}`, null, { 'aria-hidden': 'true', 'data-letter': str(e.letter, 2) }));
     }
@@ -1087,10 +1093,10 @@
         // S81 (V8, zoom web): a folded level keeps a short preview, its most urgent task's title,
         // so nothing in it is out of sight before it is fanned out.
         if (item.top && item.top.title) b.appendChild(h(doc, 'span', 'mk-node-preview', `Top: ${str(item.top.title, 60)}`, { 'data-preview': item.top.id }));
+        if (item.mode === 'repo') addEmblem(b, label);
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
-        if (item.mode === 'repo') addEmblem(b, label);
         b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
         return b;
       }
@@ -1574,12 +1580,16 @@
         // nodes is narrowed to an equal share of the stage (fitWidth; the label is cut with an
         // ellipsis and the full title stays in the tooltip), so each node's centre is its own and a
         // click there reaches it. The narrowing is undone first, so a wider stage gets it back.
-        for (const p of row) p.b.style.maxWidth = '';
+        for (const p of row) { p.b.style.maxWidth = ''; p.b.className = p.b.className.replace(' mk-node-no-room', ' mk-node-with-emblem'); }
         const measure = () => row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
         let sizes = measure();
         if (sizes.reduce((a, z) => a + z.w, 0) + (row.length - 1) * NODE_GAP > W) {
           const fit = fitWidth(row.length, W, NODE_GAP);
-          for (const p of row) p.b.style.maxWidth = `${fit}px`;
+          for (const p of row) {
+            p.b.style.maxWidth = `${fit}px`;
+            // Too narrow for the emblem and the repo's name and count: the words stay.
+            if (fit < EMBLEM_MIN_WIDTH) p.b.className = p.b.className.replace(' mk-node-with-emblem', ' mk-node-no-room');
+          }
           sizes = measure();
         }
         const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);

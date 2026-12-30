@@ -464,6 +464,22 @@ async function scenarioStage() {
       size: [Math.round(r.width), Math.round(r.height)], name: ((l) => [l.clientWidth, l.scrollWidth])(node.querySelector('.mk-node-label')), inside: r.left >= n.left && r.top >= n.top && r.bottom <= n.bottom, clear: r.right <= right };
   })()`);
   if (SHOT_DIR) { await sleep(600); await shot('brain-tab-folded-repo'); }
+  // Many repos at once, each with its own colour; then a stage too narrow for them side by side.
+  out.emblemRow = await run(`(() => {
+    const field = document.getElementById('makoStageField');
+    window.__brainSaved.forEach(([b], i) => { b.repo = 'Repo ' + String.fromCharCode(65 + (i % 4)); });
+    const read = () => Array.from(field.querySelectorAll('.mk-node[data-group]')).map((n) => { const e = n.querySelector('.mk-node-emblem'), l = n.querySelector('.mk-node-label');
+      return { letter: e.getAttribute('data-letter'), colour: getComputedStyle(e).backgroundColor, shown: getComputedStyle(e).display !== 'none', left: n.offsetLeft, right: n.offsetLeft + n.offsetWidth, name: l.clientWidth >= l.scrollWidth }; });
+    const old = field.style.width;
+    field.style.width = '1100px'; brainRefresh(); const wide = read();
+    field.style.width = '300px'; brainRefresh(); const narrow = read();
+    field.style.width = '1100px'; brainRefresh(); const again = read();
+    field.style.width = old;
+    for (const [b] of window.__brainSaved) b.repo = '';
+    brainRefresh();
+    const none = { groups: window.__t.groups().map((g) => g.key), emblems: field.querySelectorAll('.mk-node-emblem').length };
+    return { wide, narrow, again, none };
+  })()`);
   await run(`(() => { for (const [b, repo, fixed] of window.__brainSaved) { b.repo = repo; b.projectFixed = fixed; } brainRefresh(); return true; })()`);
   out.nodesWhenGrouped = await run(`window.__t.nodes().length`);
   await run(`document.querySelector('#makoStageField .mk-node[data-group]').click(); true`);

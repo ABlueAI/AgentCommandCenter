@@ -118,12 +118,21 @@ eq((S.groups || []).length, 1, 'nine tasks in one repo: one group node');
 assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its count');
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
 {
+  assert(/^Repo unknown/.test(((S.groups || [])[0] || {}).key || ''), 'S18: the group is the one of panes whose repo is unknown');
   eq(S.unknownRepoEmblems, 0, 'S18: panes whose repo is not known yet get no emblem');
   const e = S.groupEmblem || {};
   assert(typeof e.letter === 'string' && e.letter === e.railLetter && e.letter.length === 1, `S18: the folded repo carries the rail's letter (got ${JSON.stringify(e)})`);
   assert(e.sameColour === true && !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(e.colour), 'S18: in the rail\'s colour');
   assert(Array.isArray(e.name) && e.name[0] > 0 && e.name[0] >= e.name[1], `S18: the repo's name and count are whole beside it (width, needed: ${JSON.stringify(e.name)})`);
   assert(e.inside === true && e.clear === true && JSON.stringify(e.size) === '[26,26]', `S18: a round emblem inside the node, clear of the state dot and the words (got ${JSON.stringify(e)})`);
+}
+{
+  const r = S.emblemRow || {};
+  eq((r.wide || []).map((n) => n.letter + n.shown + n.name).sort(), ['Rtruetrue', 'Rtruetrue', 'Rtruetrue', 'Rtruetrue'], 'S18: four folded repos at once, each with its emblem and its whole name');
+  assert(new Set((r.wide || []).map((n) => n.colour)).size > 1, `S18: repos with the same letter differ by colour (got ${JSON.stringify((r.wide || []).map((n) => n.colour))})`);
+  assert((r.narrow || []).length === 4 && r.narrow.some((n) => !n.shown) && r.narrow.every((n) => n.right <= 300), `S18: on a stage too narrow for them the emblem goes and the nodes stay inside (got ${JSON.stringify(r.narrow)})`);
+  eq(r.none, { groups: ['No repo'], emblems: 0 }, 'S18: panes with no repo get no emblem in the real app');
+  assert((r.again || []).length === 4 && r.again.every((n) => n.shown), 'S18: and with room it is back');
 }
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.zoomFolded, { groups: 1, nodes: 0 }, 'S81: the grouping select folds the group back');

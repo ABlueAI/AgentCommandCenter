@@ -803,7 +803,8 @@ input:focus { outline: none; border-color: var(--accent); }
 /* S18: a folded repo's emblem, the rail's letter and colour at the left; the state dot stays beside it. */
 .mk-node-with-emblem { padding-left: 42px; max-width: 254px; }
 /* Its "Top:" and "marked" lines go under the words: under the dot, a long one pushed the repo's name out of the node. */
-.mk-node-with-emblem .mk-node-preview, .mk-node-with-emblem .mk-node-mark { grid-column: 2; }
+.mk-node-with-emblem .mk-node-preview, .mk-node-with-emblem .mk-node-mark, .mk-node-no-room .mk-node-preview, .mk-node-no-room .mk-node-mark { grid-column: 2; }
+.mk-node-no-room .mk-node-emblem { display: none; } /* a crowded row (brain-stage.js fitNodes) */
 .mk-node-emblem { position: absolute; left: 8px; top: 50%; width: 26px; height: 26px; margin-top: -13px; border-radius: 50%; color: var(--mk-emblem-ink); font: 600 13px/26px var(--mk-sans); text-align: center; }
 .mk-node-emblem::before { content: attr(data-letter); }
 .mk-node-needs .mk-node-dot { width: 12px; height: 12px; background: var(--mk-status-needs); box-shadow: 0 0 0 4px rgba(242, 96, 107, 0.25); }
