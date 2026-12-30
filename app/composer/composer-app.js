@@ -311,6 +311,16 @@ function createComposerApp(deps) {
     return r;
   }
 
+  // The open questions for the brain tab's cards, each with its lane's name when the core knows the
+  // pane, and the listener's state, so "no question" is never confused with "workers can't ask".
+  function questions() {
+    if (!built) return { state: 'not_started', reason, questions: [] };
+    const { state: listener, reason: why2 } = built.workers.status();
+    const { panes } = built.composer.core.snapshot();
+    const laneOf = (id) => { const p = panes.find((x) => x.pane_id === id); return p ? p.lane_id : null; };
+    return { state: listener, reason: why2, questions: built.broker.pending().map((q) => ({ ...q, lane_id: laneOf(q.pane_id) })) };
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -327,7 +337,7 @@ function createComposerApp(deps) {
       closePane: (id) => (built ? built.workers.closePane(id) : false),
       mcpConfig: (input) => { if (!built) throw new Error(`composer app: workers.mcpConfig before start() (${reason || 'not started'})`); return built.workers.mcpConfig(input); },
       status: () => (built ? built.workers.status() : { state: 'not_started', reason }),
-      questions: () => (built ? built.broker.pending() : []),
+      questions,
       answer: answerQuestion,
     },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),

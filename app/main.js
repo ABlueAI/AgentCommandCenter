@@ -3693,7 +3693,7 @@ handleTrustedIpc('composer-open-held', (input) => composerApp.openHeld(input));
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // S80 part 2c (d): a worker's questions (composer/worker-wiring.js) and Blue's answer, each its own
 // fixed IPC call (sender checked first). The question is the worker's text: data for the card, never
-// logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).
+// logged. composerApp checks the answer's fields; brain-conversation.js draws the card.
 handleTrustedIpc('composer-questions-read', () => composerApp.workers.questions());
 handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answer(input));
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,

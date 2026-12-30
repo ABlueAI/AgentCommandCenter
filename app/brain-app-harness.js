@@ -19,6 +19,7 @@ const { createVaultKnows } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes } = require('./composer/daily-notes');
+const { createAskBroker } = require('./composer/worker-server');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -248,6 +249,51 @@ async function openPanes(n) {
   const end = Date.now() + 10000;
   while (ipc.ptyStart.length < before + n && Date.now() < end) await sleep(25);
   return ipc.ptyStart.slice(before);
+}
+
+let askBroker = null;
+// S80 part 2c (d): a worker's question as a card, answered by real clicks and real typing.
+async function scenarioQuestions() {
+  await open('questions', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  // The page can shift between measuring a button and the click landing, so a click that hit nothing
+  // is made again, as a person would. A sent answer leaves no button, so none is sent twice.
+  const clickUntil = async (selector, done, label) => {
+    for (let i = 0; i < 5; i++) {
+      if (await run(`!!document.querySelector(${JSON.stringify(selector)})`)) await realClick(selector);
+      const end = Date.now() + 1500;
+      while (Date.now() < end) { if (await done()) return; await sleep(50); }
+    }
+    throw new Error(`${label}: the card says ${JSON.stringify(await text())}`);
+  };
+  const track = (p) => { const t = { got: null }; p.then((a) => { t.got = a; }); return t; };
+  const text = () => run(`document.getElementById('makoWorkerQuestions') ? document.getElementById('makoWorkerQuestions').textContent : null`);
+  await run(`window.__t.waitFor(() => document.getElementById('makoWorkerQuestions'))`);
+  out.quiet = await text();
+  const first = track(askBroker.ask('pane-1', { question: 'Which store? <img src=x onerror="window.__askXss=1">', options: ['Adapter', 'Port'] }));
+  await run(`window.__t.waitFor(() => document.querySelector('[data-question]'))`);
+  await shot('worker-question');
+  out.shown = await run(`window.__t.shown('[data-question]')`);
+  out.text = await text();
+  await run(`document.querySelector('[data-question] [data-action="answer"]').click(); true`);
+  await sleep(700); // a click right after a card appears is refused
+  out.afterCodeClick = askBroker.pending().length;
+  await clickUntil('[data-question] [data-action="answer"]:nth-child(2)', () => first.got, 'the first answer');
+  out.first = first.got;
+  await run(`window.__t.waitFor(() => !document.querySelector('[data-question]'))`);
+  out.gone = await run(`!document.querySelector('[data-question]')`);
+  const second = track(askBroker.ask('pane-1', { question: 'What should the button say?' }));
+  await run(`window.__t.waitFor(() => document.querySelector('[data-question] textarea'))`);
+  await clickUntil('[data-question] textarea', () => run(`document.activeElement === document.querySelector('[data-question] textarea')`), 'the text box');
+  await win.webContents.insertText('Save now');
+  await sleep(6000); // a refresh happens while he types
+  out.typed = await run(`document.querySelector('[data-question] textarea').value`);
+  out.focused = await run(`document.activeElement === document.querySelector('[data-question] textarea')`);
+  await shot('worker-question-typed');
+  await clickUntil('[data-question] [data-action="answer"]', () => second.got, 'the typed answer');
+  out.second = second.got;
+  out.xss = await run(`window.__askXss === 1`);
+  return out;
 }
 
 async function scenarioStage() {
@@ -761,6 +807,10 @@ app.whenReady().then(async () => {
       { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
     ],
   }));
+  // S80 part 2c (d): the real ask broker; main's two calls answer in composer-app.js's shape.
+  askBroker = createAskBroker({ log: { append: () => ({ ok: true }) }, onEvent: () => {} });
+  ipcMain.handle('composer-questions-read', () => ({ state: 'listening', reason: null, questions: askBroker.pending().map((q) => ({ ...q, lane_id: 'login-page' })) }));
+  ipcMain.handle('composer-question-answer', (_e, a) => { const r = askBroker.answer(a.question_id, a.answer); return r.ok && !r.delivered ? { ok: false, delivered: false, reason: r.reason } : r; });
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
@@ -814,7 +864,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['questions', scenarioQuestions], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
