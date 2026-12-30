@@ -141,8 +141,9 @@ function createCodexReviewStart(deps) {
   // After the review: the folder it ran in, as the read before it named it.
   async function readAfter(dir) {
     if (typeof dir !== 'string' || !path.isAbsolute(dir)) return { state: 'unreadable', reason: 'the reviewed folder is not a full path' };
-    try { fsi.lstatSync(dir); } catch (e) {
-      return { state: 'unreadable', reason: `the reviewed folder could not be opened (${why(e)})`, ...(e && e.code === 'ENOENT' ? { gone: true } : {}) };
+    // Its .git file, not the folder: Windows keeps the emptied folder while the review's pane is open in it.
+    try { fsi.lstatSync(path.join(dir, '.git')); } catch (e) {
+      return { state: 'unreadable', reason: e && e.code === 'ENOENT' ? 'the reviewed folder is gone, or no longer a worktree' : `the reviewed folder could not be opened (${why(e)})`, ...(e && e.code === 'ENOENT' ? { gone: true } : {}) };
     }
     return d.readState(dir);
   }

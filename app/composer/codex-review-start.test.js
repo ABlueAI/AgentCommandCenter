@@ -42,8 +42,9 @@ git(shared, 'commit', '-q', '-m', 'first');
 const treeA = path.join(tmp, 'lane-a');
 const treeB = path.join(tmp, 'lane-b');
 const treeC = path.join(tmp, 'lane-c');
+const treeD = path.join(tmp, 'lane-d');
 const treeSettings = path.join(tmp, 'lane-settings');
-for (const [dir, b] of [[treeA, 'a'], [treeB, 'b'], [treeC, 'c'], [treeSettings, 's']]) git(shared, 'worktree', 'add', '-q', '-b', b, dir);
+for (const [dir, b] of [[treeA, 'a'], [treeB, 'b'], [treeC, 'c'], [treeD, 'd'], [treeSettings, 's']]) git(shared, 'worktree', 'add', '-q', '-b', b, dir);
 
 fs.mkdirSync(path.join(treeSettings, '.codex'));
 // Shaped like a submodule: a .git file, but not a linked worktree's.
@@ -126,10 +127,11 @@ async function throughTheCore() {
   process.stdout.write('A plan with one worker and its review, on the real core, adapters and git\n');
   const NEW_PLAN = 'another plan and a second folder came while it ran';
   const GONE = 'the reviewed folder was removed while it ran';
-  for (const what of ['a clean review', 'a review that wrote a file', NEW_PLAN, GONE]) {
+  const EMPTIED = 'the reviewed worktree was removed but its empty folder stayed';
+  for (const what of ['a clean review', 'a review that wrote a file', NEW_PLAN, GONE, EMPTIED]) {
     process.stdout.write(` ${what}\n`);
     const writes = what === 'a review that wrote a file';
-    const tree = what === GONE ? treeC : treeA;
+    const tree = { [GONE]: treeC, [EMPTIED]: treeD }[what] || treeA;
     const c = chain({ writes, tree });
     const lanes = [LANE(), REVIEW()];
     const p = await c.core.handle('c1', 'propose_plan', { task_id: 'task-a', title: 'Change a', repo: REPO, lanes });
@@ -145,12 +147,13 @@ async function throughTheCore() {
       c.plans.push({ repo: REPO, lanes: [LANE({ lane_id: 'b' }), REVIEW({ after: ['b'] })] });
       c.folders.push(treeB);
     }
-    if (what === GONE) git(shared, 'worktree', 'remove', '--force', treeC);
+    if (what === GONE || what === EMPTIED) git(shared, 'worktree', 'remove', '--force', tree);
+    if (what === EMPTIED) fs.mkdirSync(tree);
     await c.tick();
     await c.tick();
     const card = c.events.filter((e) => e.type === 'codex_review').pop().card;
-    if (what === GONE) {
-      assert(card.state === 'failed' && /could not be checked after the review: the reviewed folder could not be opened \(ENOENT\)/.test(card.reason) && card.findings.length === 1, `the card is red, names the reason and keeps the finding (got ${JSON.stringify(card)})`);
+    if (what === GONE || what === EMPTIED) {
+      assert(card.state === 'failed' && /could not be checked after the review: the reviewed folder is gone, or no longer a worktree/.test(card.reason) && card.findings.length === 1, `the card is red, names the reason and keeps the finding (got ${JSON.stringify(card)})`);
     } else if (!writes) {
       assert(card.state === 'passed' && card.findings.length === 1 && card.findings[0].severity === 'LOW', `the card shows its finding (got ${JSON.stringify(card)})`);
     } else {
