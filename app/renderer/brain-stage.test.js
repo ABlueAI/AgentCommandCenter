@@ -1111,6 +1111,33 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
+process.stdout.write('\nDOM: a folded repo carries its emblem (S18, brief 4.2)\n');
+{
+  const R = require('./emblem-rail');
+  const host = new Node('div');
+  const logs = [];
+  let emblem = (name) => (name === 'No repo' ? null : { letter: R.emblemLetter(name), slot: R.colourSlot(name) });
+  const stage = B.createBrainStage({ doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F, onKeys: () => {}, onOpenPane: () => {}, emblem: (n) => emblem(n) });
+  const panes = Array.from({ length: 9 }, (_, i) => pane(`e${i}`, 'working', { title: `Task ${i}`, repo: i < 4 ? 'AgentCommandCenter' : i < 8 ? 'business' : '' }));
+  const node = (key) => host.all((n) => n.attrs['data-group'] === key)[0];
+  const em = (key) => node(key).all((n) => n.className.split(' ')[0] === 'mk-node-emblem').map((n) => [n.className, n.attrs['data-letter'], n.attrs['aria-hidden'], n.textContent]);
+  stage.update(panes);
+  eq(em('AgentCommandCenter'), [[`mk-node-emblem mk-emblem-${R.colourSlot('AgentCommandCenter')}`, 'A', 'true', '']], 'the rail\'s letter and colour, not read out twice');
+  eq(em('business').map((x) => x[1]), ['B'], 'each repo its own');
+  eq(node('business').all((n) => n.className === 'mk-node-label')[0].textContent, 'business · 4', 'the name and the count stay');
+  assert(em('No repo').length === 0 && !/with-emblem/.test(node('No repo').className), 'tasks with no repo get none, and no gap for one');
+  node('business').click();
+  eq(host.all((n) => /mk-node-emblem/.test(n.className)).length, 1, 'a fanned-out repo\'s tasks carry none; the folded one keeps its own');
+  const sel = byId(host, 'makoStageGroup');
+  sel.value = 'kind'; sel.fire('change');
+  eq(host.all((n) => /mk-node-emblem/.test(n.className)).length, 0, 'a kind is not a repo: no emblem');
+  sel.value = 'repo'; sel.fire('change');
+  for (const bad of [null, { letter: 'A', slot: 9 }, { letter: 'A', slot: '3 x' }]) { emblem = () => bad; stage.update(panes); eq([em('business').length, logs.length], [0, 0], `no usable emblem (${JSON.stringify(bad)}): the node stays plain`); }
+  emblem = () => { throw new TypeError('x'); };
+  stage.update(panes); stage.update(panes);
+  assert(!!node('business') && logs.length === 1 && /emblem-failed: TypeError/.test(logs[0]), 'a fault costs the emblem, never the node, and Logs say so once');
+}
+
 process.stdout.write('\nDOM: the right panel\'s Category state, after a "group by kind" group is clicked (brief 4.1)\n');
 {
   const host = new Node('div');

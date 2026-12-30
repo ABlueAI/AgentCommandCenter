@@ -615,6 +615,7 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
+   *         emblem(repoName) -> { letter, slot } or null (optional: the rail's emblem for a folded repo),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
@@ -1061,6 +1062,21 @@
       try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : 'open-failed'}.`); }
     }
 
+    // S18 (brief 4.2): a folded repo carries its emblem from the rail: same letter, same colour. The
+    // node's words already name the repo, so the letter is drawn by the style sheet from data-letter
+    // and is not read out. Without a usable emblem the node stays as it is.
+    function addEmblem(b, repoName) {
+      if (typeof d.emblem !== 'function') return;
+      let e = null;
+      try { e = d.emblem(repoName); } catch (err) {
+        if (!st.emblemLogged) log(`[brain] REFUSED: a folded repo's emblem could not be worked out (emblem-failed: ${String((err && err.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`);
+        st.emblemLogged = true;
+      }
+      if (!e || !Number.isInteger(e.slot) || e.slot < 1 || e.slot > 8) return;
+      b.className += ' mk-node-with-emblem';
+      b.appendChild(h(doc, 'span', `mk-node-emblem mk-emblem-${e.slot}`, null, { 'aria-hidden': 'true', 'data-letter': str(e.letter, 2) }));
+    }
+
     function nodeButton(item) {
       if (item.type === 'group') {
         const label = item.key;
@@ -1074,6 +1090,7 @@
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
+        if (item.mode === 'repo') addEmblem(b, label);
         b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
         return b;
       }

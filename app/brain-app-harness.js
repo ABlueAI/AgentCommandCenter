@@ -446,6 +446,25 @@ async function scenarioStage() {
   await openPanes(6);
   await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.groups().length >= 1)`);
   out.groups = await run(`window.__t.groups()`);
+  // S18: the folded repo's emblem, beside the rail's own for the same repo: letter, colour, and that
+  // it sits inside the node without covering the state dot or the words. Here the agent list is not
+  // read, so the panes' repo is unknown and has none; the panes are given the picked repo for a moment.
+  out.unknownRepoEmblems = await run(`document.querySelectorAll('.mk-node-emblem').length`);
+  await run(`(() => { window.__brainSaved = [...terms.values()].filter((t) => t.brain).map((t) => [t.brain, t.brain.repo, t.brain.projectFixed]);
+    for (const [b] of window.__brainSaved) { b.repo = aquariumRepoLabel(); b.projectFixed = true; } brainRefresh(); return true; })()`);
+  out.groupEmblem = await run(`(() => {
+    const node = document.querySelector('#makoStageField .mk-node[data-group]');
+    const e = node && node.querySelector('.mk-node-emblem');
+    const rail = document.querySelector('#makoRail .mk-emblem');
+    if (!e || !rail) return { found: !!e, rail: !!rail };
+    const r = e.getBoundingClientRect(), n = node.getBoundingClientRect();
+    const right = Math.min(...['.mk-node-dot', '.mk-node-label'].map((q) => node.querySelector(q).getBoundingClientRect().left));
+    return { letter: getComputedStyle(e, '::before').content.replace(/"/g, ''), railLetter: (rail.firstChild || rail).textContent.slice(0, 1),
+      sameColour: getComputedStyle(e).backgroundColor === getComputedStyle(rail).backgroundColor, colour: getComputedStyle(e).backgroundColor,
+      size: [Math.round(r.width), Math.round(r.height)], name: ((l) => [l.clientWidth, l.scrollWidth])(node.querySelector('.mk-node-label')), inside: r.left >= n.left && r.top >= n.top && r.bottom <= n.bottom, clear: r.right <= right };
+  })()`);
+  if (SHOT_DIR) { await sleep(600); await shot('brain-tab-folded-repo'); }
+  await run(`(() => { for (const [b, repo, fixed] of window.__brainSaved) { b.repo = repo; b.projectFixed = fixed; } brainRefresh(); return true; })()`);
   out.nodesWhenGrouped = await run(`window.__t.nodes().length`);
   await run(`document.querySelector('#makoStageField .mk-node[data-group]').click(); true`);
   out.nodesFanned = await run(`window.__t.nodes().length`);

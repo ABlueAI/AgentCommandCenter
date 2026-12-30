@@ -117,6 +117,14 @@ eq(S.findNone, 'No task matches.', 'no match says so');
 eq((S.groups || []).length, 1, 'nine tasks in one repo: one group node');
 assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its count');
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
+{
+  eq(S.unknownRepoEmblems, 0, 'S18: panes whose repo is not known yet get no emblem');
+  const e = S.groupEmblem || {};
+  assert(typeof e.letter === 'string' && e.letter === e.railLetter && e.letter.length === 1, `S18: the folded repo carries the rail's letter (got ${JSON.stringify(e)})`);
+  assert(e.sameColour === true && !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(e.colour), 'S18: in the rail\'s colour');
+  assert(Array.isArray(e.name) && e.name[0] > 0 && e.name[0] >= e.name[1], `S18: the repo's name and count are whole beside it (width, needed: ${JSON.stringify(e.name)})`);
+  assert(e.inside === true && e.clear === true && JSON.stringify(e.size) === '[26,26]', `S18: a round emblem inside the node, clear of the state dot and the words (got ${JSON.stringify(e)})`);
+}
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.zoomFolded, { groups: 1, nodes: 0 }, 'S81: the grouping select folds the group back');
 assert(typeof S.zoomExpectedId === 'string' && S.zoomExpectedId.length > 0, 'S81: the folded group holds the task whose question mentions history');
