@@ -8,7 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createLaneTokens, REASONS } = require('./lane-tokens');
+const { createLaneTokens, laneTokenCounter, REASONS } = require('./lane-tokens');
 
 let passed = 0, failed = 0;
 function assert(cond, label, got) {
@@ -71,7 +71,6 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
       [`${AGENTS}/agent-a1.jsonl`]: agent,
       [`${AGENTS}/workflows/wf_1/agent-b2.jsonl`]: lines(reply('msg_b', usage(100, 0, 0, 0))),
       [`${AGENTS}/agent-a1.meta.json`]: '{"not":"counted"}',
-      [`${AGENTS}/notes.jsonl`]: 'not a record',
       [`C--work-lane-1/${SID}/tool-results/x.txt`]: 'x',
       [`C--work-lane-1/${OTHER}.jsonl`]: lines(reply('msg_o', usage(5000, 0, 0, 0))),
       [`C--work-lane-1/${OTHER}/subagents/agent-c3.jsonl`]: lines(reply('msg_c', usage(5000, 0, 0, 0))),
@@ -82,14 +81,28 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
     const dir = projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), 'elsewhere/agent-z.jsonl': lines(reply('msg_z', usage(900, 0, 0, 0))) });
     fs.mkdirSync(path.join(dir, 'C--work-lane-1', SID));
     fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(dir, ...AGENTS.split('/')), 'junction');
+    const unexpected = (r) => !r.ok && r.reason === 'unexpected-file';
     const linked = await read(dir);
-    assert(linked.ok && linked.tokens === 1, 'a linked folder is not followed', linked);
+    assert(unexpected(linked), 'a linked subagents folder is not followed, and the rest is not passed off as the whole', linked);
+    const inner = projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), [`${AGENTS}/agent-a.jsonl`]: lines(reply('msg_a', usage(1, 0, 0, 0))), 'elsewhere/agent-z.jsonl': lines(reply('msg_z', usage(900, 0, 0, 0))) });
+    fs.symlinkSync(path.join(inner, 'elsewhere'), path.join(inner, ...AGENTS.split('/'), 'more'), 'junction');
+    const within = await read(inner);
+    assert(unexpected(within), 'nor is a link inside it', within);
+    const away = path.join(root, 'away');
+    fs.mkdirSync(away);
+    fs.writeFileSync(path.join(away, `${SID}.jsonl`), lines(reply('msg_1', usage(900, 0, 0, 0))));
+    const top = projects({});
+    fs.symlinkSync(away, path.join(top, 'C--linked'), 'junction');
+    const outside = await read(top);
+    assert(!outside.ok && outside.reason === 'no-record', 'nor a linked project folder', outside);
+    const renamed = await read(projects({ [MAIN]: lines(reply('msg_1', usage(1, 0, 0, 0))), [`${AGENTS}/helper-a.jsonl`]: lines(reply('msg_a', usage(1, 0, 0, 0))) }));
+    assert(unexpected(renamed), 'a record under a name not known here means no number', renamed);
   }
 
   process.stdout.write('\nNo number unless the whole record was read\n');
   {
     const good = lines(reply('msg_1', usage(1, 1, 1, 1)));
-    const why = async (label, reason, p) => { const r = await p; assert(!r.ok && r.reason === reason && REASONS.includes(reason) && !('tokens' in r) && Object.keys(r).length === 2, `${label}: ${reason}`, r); };
+    const why = async (label, reason, p) => { const r = await p; assert(!r.ok && r.reason === reason && REASONS.includes(reason) && !('tokens' in r) && Object.keys(r).length === (reason === 'unreadable' ? 3 : 2), `${label}: ${reason}`, r); };
     await why('no projects folder', 'no-record', read(path.join(root, 'missing')));
     await why('no file for the session', 'no-record', read(projects({ [`C--work-lane-1/${OTHER}.jsonl`]: good })));
     await why('no reply yet', 'no-usage', one(lines(user('go'))));
@@ -111,6 +124,15 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
     await why('too slow', 'too-slow', one(good, { now: () => (t += 2000) }));
     const denied = { promises: { ...fs.promises, open: async () => { throw Object.assign(new Error('C:\\secret\\path'), { code: 'EACCES' }); } } };
     await why('a file that can\'t be opened (its message stays inside)', 'unreadable', one(good, { fs: denied }));
+    const coded = await one(good, { fs: denied });
+    assert(coded.code === 'EACCES' && !JSON.stringify(coded).includes('secret'), 'it carries the system\'s code and nothing else', coded);
+    const hung = { promises: { ...fs.promises, open: () => new Promise(() => {}) } };
+    await why('a disk that never answers', 'too-slow', one(good, { fs: hung, limits: { ms: 50 } }));
+    // A helper caught in the middle of a line: whole at the second look.
+    const dir = projects({ [MAIN]: good + '{"type":"assis' });
+    setTimeout(() => fs.writeFileSync(path.join(dir, ...MAIN.split('/')), good + lines(reply('msg_2', usage(1, 1, 1, 1)))), 50);
+    const again = await read(dir);
+    assert(again.ok && again.tokens === 6, 'a line still being written is read at the second look', again);
     for (const bad of [null, '', '..', `${SID}/..`, SID.toUpperCase(), 7]) await why(`session id ${JSON.stringify(bad)}`, 'bad-session-id', createLaneTokens({ projectsDir: root }).read(bad));
     for (const bad of [undefined, '', 'relative/projects']) { let e = null; try { createLaneTokens({ projectsDir: bad }); } catch (x) { e = x; } assert(e instanceof TypeError, `projectsDir ${JSON.stringify(bad)} is refused`); }
   }
@@ -130,9 +152,20 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
 
   process.stdout.write('\nPlugged in\n');
   {
+    const home = path.join(root, 'home');
+    const put = (dir, k) => { const p = path.join(dir, 'projects', 'C--x', `${SID}.jsonl`); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, lines(reply('msg_1', usage(k, 0, 0, 5)))); };
+    put(path.join(home, '.claude'), 11);
+    put(path.join(root, 'profile', '.claude'), 22);
+    put(path.join(root, 'config'), 33);
+    const said = [];
+    const ask = (env, sid) => laneTokenCounter({ env, home: () => home, log: (l) => said.push(l) })(sid || SID);
+    const got = [await ask({}), await ask({ USERPROFILE: path.join(root, 'profile') }), await ask({ USERPROFILE: path.join(root, 'profile'), CLAUDE_CONFIG_DIR: path.join(root, 'config') })];
+    assert(JSON.stringify(got) === '[11,22,33]' && !said.length, 'the bare number, from the folder Claude Code uses: home, USERPROFILE, CLAUDE_CONFIG_DIR', got);
+    const none = await ask({}, OTHER);
+    assert(none === null && said.length === 1 && said[0] === '[composer] the tokens of the worker with session 283a2c66 are unknown: no-record', 'no number is null, and Logs say which worker and why', said);
     const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
     const main = src('../main.js');
-    assert(/createLaneTokens\(\{ projectsDir: [^\n]+\}\)\.read\(sessionId\)/.test(main) && /const composerApp = createComposerApp\(\{[\s\S]{0,3000}?\n {2}laneTokens,\n/.test(main), 'main.js hands the reader to the Composer');
+    assert(/const laneTokens = laneTokenCounter\(\{ env: process\.env, home: \(\) => app\.getPath\('home'\), log: /.test(main) && /const composerApp = createComposerApp\(\{[\s\S]{0,3000}?\n {2}laneTokens,\n/.test(main), 'main.js hands the reader to the Composer');
     assert(/laneTokens: d\.laneTokens,/.test(src('composer-app.js')) && /adapterDeps\.laneTokens = d\.laneTokens/.test(src('composer-core.js')), 'and it is passed on to the Claude adapter');
   }
 

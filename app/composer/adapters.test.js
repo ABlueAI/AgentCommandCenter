@@ -191,18 +191,62 @@ async function main() {
     answer = async () => 9999;
     await a.receipt('pane-1');
     assert(recs().length === 1 && asked.length === 1, 'the same receipt read again is not counted or written again');
-    for (const [bad, what] of [[async () => null, 'an unknown count'], [async () => 0, 'a zero'], [async () => 1.5, 'a broken number'], [async () => '12', 'a text'], [() => { throw new Error('x'); }, 'a throw'], [async () => { throw new Error('x'); }, 'a rejection']]) {
+    message = msg('unknown');
+    answer = async () => null;
+    const told = await a.receipt('pane-1');
+    assert(!told.warnings && recs().length === 2 && !('tokens' in recs()[1]), 'a count that can\'t be told: the receipt is recorded without one, and Logs have the reason already');
+    for (const [bad, what] of [[async () => 0, 'a zero'], [async () => 1.5, 'a broken number'], [async () => '12', 'a text'], [() => { throw new Error('x'); }, 'a throw'], [async () => { throw new Error('x'); }, 'a rejection']]) {
       message = msg(what);
       answer = bad;
       const before = recs().length;
       const r = await a.receipt('pane-1');
-      assert(r.receipt_state === 'ok' && !r.warnings && recs().length === before + 1 && !('tokens' in recs()[before]), `${what}: the receipt is still recorded, without a count`);
+      assert(r.receipt_state === 'ok' && /tokens could not be counted/.test(r.warnings.join()) && recs().length === before + 1 && !('tokens' in recs()[before]), `${what}: the receipt is still recorded, without a count, with a warning`);
     }
     message = msg('two reads at once');
     answer = () => new Promise((resolve) => setTimeout(() => resolve(7), 20));
     const before = recs().length;
     await Promise.all([a.receipt('pane-1'), a.receipt('pane-1')]);
     assert(recs().length === before + 1 && recs()[before].tokens === 7, 'two reads at once write one record');
+
+    // The count is still running when something newer comes for the pane.
+    let finish;
+    const slow = () => new Promise((resolve) => { finish = resolve; });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const tail = (k) => readAll().slice(-k).map((r) => `${r.kind}${r.action ? `:${r.action}` : ''}${r.receipt ? `:${r.receipt.open_questions[0]}` : ''}${r.tokens ? `:${r.tokens}` : ''}`).join(' ');
+    message = msg('same');
+    answer = slow;
+    const waiting = a.receipt('pane-1');
+    await settle();
+    const late = finish;
+    await a.send('pane-1', 'the next brief');
+    assert((await waiting).receipt_state === 'ok' && tail(2) === 'receipt:same intent:send', 'a brief sent meanwhile: the old report is written before it, uncounted, and its reader is let go', tail(3));
+    late(50);
+    answer = async () => 60;
+    await a.receipt('pane-1');
+    assert(tail(3) === 'receipt:same intent:send receipt:same:60', 'the next turn\'s equal report is recorded with its own count, and the late one changes nothing', tail(4));
+    message = msg('older');
+    answer = slow;
+    const first = a.receipt('pane-1');
+    await settle();
+    message = msg('newer');
+    answer = async () => 80;
+    await a.receipt('pane-1');
+    finish(70);
+    await first;
+    await a.receipt('pane-1');
+    assert(tail(2) === 'receipt:older receipt:newer:80', 'a newer report read meanwhile comes after the older one, once', tail(4));
+  }
+  {
+    const { deps, readAll } = rig({ lastMessage: () => 'no block' });
+    let fail = 1, asked = 0;
+    const real = deps.log;
+    const a = createClaudeAdapter({ ...deps, log: { ...real, append: (e) => (e.kind === 'receipt' && fail-- > 0 ? { ok: false, reason: 'disk full' } : real.append(e)) }, laneTokens: async () => { asked++; return 5; } });
+    await a.start(SPEC);
+    const bad = await a.receipt('pane-1');
+    assert(/not recorded: disk full/.test((bad.warnings || []).join()), 'a counted record that can\'t be written is a warning');
+    await a.receipt('pane-1');
+    const recs = readAll().filter((r) => r.kind === 'receipt');
+    assert(recs.length === 1 && recs[0].tokens === 5 && asked === 2, 'and the next read writes it, once');
   }
 
   process.stdout.write('\nThe intent must be on record, or nothing happens\n');

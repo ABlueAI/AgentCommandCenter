@@ -8,7 +8,10 @@
 //     { ok: true, tokens, cached }   tokens: what went in new, what was put in the cache, and what came
 //                                    out; cached: what was read again from the cache, kept apart because
 //                                    it is many times larger and costs about a tenth
-//     { ok: false, reason }          a code from REASONS: the lane is "tokens unknown", never 0
+//     { ok: false, reason, code? }   a code from REASONS: the lane is "tokens unknown", never 0; code is
+//                                    the system's own (EBUSY) or the error's name, for 'unreadable'
+//   laneTokenCounter({ env, home, log })   what main.js uses: async (sessionId) -> tokens or null, with the
+//                                    reason in Logs
 //
 // The record holds the whole conversation. Only its counts leave this file: no text, no path, no error
 // message. It writes nothing.
@@ -18,6 +21,9 @@
 //   <projectsDir>/<folder>/<session id>/subagents/**/agent-*.jsonl  the same, for each subagent
 //   One reply is written as several "assistant" lines with the same message.id, each with the whole
 //   reply's usage, so a reply is counted once.
+// The record is whole, the last reply included, when the Stop hook runs (4 of 4 runs of 2.1.358); the
+// hook's own input has only the size of the context window. A helper still at work can be caught in the
+// middle of a line, so a broken line is looked at once more.
 // The folder is not worked out from the lane's worktree: the id is unique, so every folder is looked in.
 //
 // A record that can't be read whole gives no number: a sum with a line missing would look like a real one.
@@ -26,9 +32,10 @@ const nodeFs = require('node:fs');
 const path = require('node:path');
 const { schemas } = require('./contracts');
 
-const LIMITS = Object.freeze({ bytes: 256 * 1024 * 1024, lineBytes: 32 * 1024 * 1024, files: 1000, depth: 4, ms: 3000 });
+const LIMITS = Object.freeze({ bytes: 256 * 1024 * 1024, lineBytes: 32 * 1024 * 1024, files: 1000, depth: 4, ms: 2000 });
+const AGAIN_MS = 200;
 const CHUNK = 1024 * 1024;
-const REASONS = Object.freeze(['bad-session-id', 'no-record', 'no-usage', 'unreadable', 'unreadable-line', 'unreadable-usage', 'too-large', 'too-many-files', 'too-slow']);
+const REASONS = Object.freeze(['bad-session-id', 'no-record', 'no-usage', 'unreadable', 'unreadable-line', 'unreadable-usage', 'too-large', 'too-many-files', 'too-slow', 'unexpected-file']);
 const AGENT_FILE = /^agent-[A-Za-z0-9_-]{1,200}\.jsonl$/;
 
 class Unknown extends Error {
@@ -54,8 +61,8 @@ function usageOf(line) {
 
 /**
  * createLaneTokens({ projectsDir, fs, now, limits }) -> { read(sessionId) }
- * projectsDir: Claude Code's own `projects` folder. read() never throws. It gives up after limits.ms
- * between two disk reads, so it can't hold a receipt for long.
+ * projectsDir: Claude Code's own `projects` folder. read() never throws, and answers within limits.ms even
+ * when the disk doesn't.
  */
 function createLaneTokens(deps) {
   const d = deps || {};
@@ -64,8 +71,7 @@ function createLaneTokens(deps) {
   const now = typeof d.now === 'function' ? d.now : () => performance.now();
   const max = { ...LIMITS, ...(d.limits || {}) };
 
-  async function count(sessionId) {
-    const end = now() + max.ms;
+  async function count(sessionId, end) {
     const inTime = () => { if (now() > end) throw new Unknown('too-slow'); };
     const replies = new Map();
     let bytes = 0;
@@ -110,20 +116,22 @@ function createLaneTokens(deps) {
       } finally { await h.close(); }
     }
 
-    // Links are never followed: a worker can write here, and only this session's own files count.
-    const kindOf = async (p) => {
+    // Links are never followed: a worker can write here, and only this session's own files count. A link,
+    // or a record under a name not known here, would leave a part out unseen, so it means no number.
+    const is = async (p, kind) => {
       inTime();
       let st;
-      try { st = await fsp.lstat(p); } catch (e) { if (gone(e)) return null; throw e; }
-      return st.isFile() ? 'file' : st.isDirectory() ? 'dir' : null;
+      try { st = await fsp.lstat(p); } catch (e) { if (gone(e)) return false; throw e; }
+      if (kind === 'file' ? st.isFile() : st.isDirectory()) return true;
+      throw new Unknown('unexpected-file');
     };
     async function readAgents(dir, depth) {
-      if (await kindOf(dir) !== 'dir') return;
       if (depth > max.depth) throw new Unknown('too-many-files');
       for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) await readAgents(p, depth + 1);
         else if (e.isFile() && AGENT_FILE.test(e.name)) await readFile(p);
+        else if (!e.isFile() || e.name.endsWith('.jsonl')) throw new Unknown('unexpected-file');
       }
     }
 
@@ -133,10 +141,11 @@ function createLaneTokens(deps) {
     for (const f of folders) {
       if (!f.isDirectory()) continue;
       const base = path.join(d.projectsDir, f.name, sessionId);
-      if (await kindOf(`${base}.jsonl`) !== 'file') continue;
+      if (!await is(`${base}.jsonl`, 'file')) continue;
       found = true;
       await readFile(`${base}.jsonl`);
-      if (await kindOf(base) === 'dir') await readAgents(path.join(base, 'subagents'), 1);
+      const agents = path.join(base, 'subagents');
+      if (await is(base, 'dir') && await is(agents, 'dir')) await readAgents(agents, 1);
     }
     if (!found) throw new Unknown('no-record');
 
@@ -148,13 +157,32 @@ function createLaneTokens(deps) {
     return { ok: true, tokens, cached: sum[3] };
   }
 
+  const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
   async function read(sessionId) {
     if (!schemas.SessionId.safeParse(sessionId).success) return { ok: false, reason: 'bad-session-id' };
-    try { return await count(sessionId); } catch (e) {
-      return { ok: false, reason: e instanceof Unknown ? e.reason : 'unreadable' };
-    }
+    const end = now() + max.ms;
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, reason: 'too-slow' }), max.ms); });
+    const counted = count(sessionId, end)
+      .catch((e) => { if (e instanceof Unknown && e.reason === 'unreadable-line') return sleep(AGAIN_MS).then(() => count(sessionId, end)); throw e; })
+      .catch((e) => (e instanceof Unknown ? { ok: false, reason: e.reason } : { ok: false, reason: 'unreadable', code: codeOf(e) }));
+    try { return await Promise.race([counted, late]); } finally { clearTimeout(timer); }
   }
   return { read };
 }
 
-module.exports = { createLaneTokens, LIMITS, REASONS };
+// Fixed words only: an error's message can hold a path.
+const codeOf = (e) => [e && e.code, e && e.name].find((c) => typeof c === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(c)) || 'unknown';
+
+// env: main's, which a worker's pane inherits (pty-env.js); home(): Blue's own folder, asked when needed.
+function laneTokenCounter({ env, home, log }) {
+  return async (sessionId) => {
+    const claudeDir = env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || home(), '.claude');
+    const r = await createLaneTokens({ projectsDir: path.resolve(claudeDir, 'projects') }).read(sessionId);
+    if (r.ok) return r.tokens;
+    log(`[composer] the tokens of the worker with session ${String(sessionId).slice(0, 8)} are unknown: ${r.reason}${r.code ? ` (${r.code})` : ''}`);
+    return null;
+  };
+}
+
+module.exports = { createLaneTokens, laneTokenCounter, LIMITS, REASONS };
