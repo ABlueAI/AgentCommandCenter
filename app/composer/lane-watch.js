@@ -124,6 +124,8 @@ function createLaneWatch(deps) {
     l.unknownSince = null;
     l.unknownTold = false;
     l.readErrorTold = false;
+    l.failedStreak = 0; // a new brief's failures are a new run, told again
+    l.streakTold = false;
     if (Number.isInteger(since)) {
       let started = false;
       for (const e of l.recent) if (e.seq > since) { if (e.state === 'working') started = true; replay(l, e, started); }
@@ -190,6 +192,7 @@ function createLaneWatch(deps) {
     if (Number.isNaN(when.getTime())) return { type: 'warning', pane_id: paneId, warnings: ['a usage stop came with no readable reset time'] };
     const same = l.resetAt !== null && l.resetAt === when.getTime();
     l.resetAt = when.getTime();
+    if (!same) { l.failedStreak = 0; l.streakTold = false; } // failures after the reset are a new run
     return same ? null : { type: 'waiting_for_reset', pane_id: paneId, reset_at: when.toISOString().replace(/\.\d{3}Z$/, 'Z'), label: `waiting for reset at ${formatTime(when)}` };
   }
   const isWaitingForReset = (paneId) => lanes.has(paneId) && lanes.get(paneId).resetAt !== null && lanes.get(paneId).resetAt > t();
@@ -198,7 +201,7 @@ function createLaneWatch(deps) {
   // run of failures; a success ends the run.
   function onToolResult(paneId, ok) {
     const l = lane(paneId);
-    if (ok) { l.failedStreak = 0; l.streakTold = false; return null; }
+    if (ok) { l.failedStreak = 0; l.streakTold = false; l.resetAt = null; return null; } // the same reset time is told again if it stops again
     l.failedStreak += 1;
     if (l.failedStreak >= triesLimit && !l.streakTold && !isWaitingForReset(paneId)) {
       l.streakTold = true;
@@ -297,7 +300,7 @@ function createLaneWatch(deps) {
   const view = (paneId) => {
     if (!lanes.has(paneId)) return null;
     const l = lanes.get(paneId);
-    return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
+    return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId), turn_over: l.gone || l.idleSince !== null };
   };
 
   return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
