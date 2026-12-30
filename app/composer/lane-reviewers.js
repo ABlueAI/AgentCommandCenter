@@ -20,7 +20,7 @@
 //   1. `Agent(name, ...)` in the role's tools: only these kinds can start. Claude Code's own helpers
 //      and any agent the project brings are "not found". (Deny rules alone let a project's agent by.)
 //   2. the reviewers are defined here, on the launch line, which wins over the project's files. So a
-//      file changed at any time can't give one another tool or model, nor can a project's settings; and with read tools only, a
+//      file changed at any time can't give one another tool or model; and with read tools only, a
 //      reviewer starts no helper of its own (V3 "one level"). The file gives only the words to review by,
 //      which the reviewer reads: all five are too long for a launch line.
 //   3. deny rules: a call that picks its own model, effort or isolation is refused. Without them a
@@ -28,10 +28,13 @@
 //   4. EFFORT_ENV, blank, in the worker's own --settings: set on the PC or in the project, it would put
 //      the reviewers and the worker at its level and make the `effort` deny rule miss. Blank, the worker
 //      keeps the effort of its launch and the reviewers theirs.
+//   5. `modelOverrides` and `availableModels` in the same settings: in a project's settings file, each
+//      moved the reviewers to Haiku, their full model name or not. The worker's own model, picked by
+//      the launch, is not this module's (issue #1261).
 
 const { encodeRoleArg } = require('../role-definition-resolver');
-// The Opus the model rule names, in full: a setting on the PC or in the project can make the short name
-// "opus" mean Haiku.
+// The Opus the model rule names, in full: an environment setting on the PC or in the project can make
+// the short name "opus" mean Haiku.
 const { MODEL } = require('./composer-pane');
 
 const ROLE = 'builder';
@@ -41,6 +44,7 @@ const AGENT_DENY_RULES = Object.freeze(OWN_CHOICES.map((p) => `Agent(${p}:*)`));
 const READ_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
 const EFFORT = 'high';
 const EFFORT_ENV = 'CLAUDE_CODE_EFFORT_LEVEL';
+const MODEL_SETTINGS = Object.freeze({ modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus', MODEL] });
 const MAX_LAUNCH_TEXT = 24000; // main.js appsOffDefinition's limit for the two texts together
 
 const namesHelpers = (t) => /^(Agent|Task)\b/.test(t);
@@ -81,7 +85,7 @@ function withReviewers(definition, names) {
   const role = agents[ROLE];
   if (!isPlainObject(role) || !Array.isArray(role.tools) || !role.tools.length || role.tools.some((t) => typeof t !== 'string')) fail('the role has no tool list');
   // A role that already names a delegation tool would keep its wider grant beside this one.
-  if (role.tools.some(namesHelpers)) fail('the role already names a tool that starts helpers');
+  if (role.tools.some((t) => namesHelpers(t) || /^(Workflow|Skill)\b/.test(t))) fail('the role already names a tool that starts helpers');
   if (!wanted.length) return definition;
   if (role.disallowedTools !== undefined && (!Array.isArray(role.disallowedTools) || role.disallowedTools.some(namesHelpers))) fail('the role already denies the tool that starts reviewers');
   const given = REVIEWERS.filter((n) => wanted.includes(n));
@@ -101,6 +105,10 @@ function withReviewers(definition, names) {
   if (!isPlainObject(settings.env)) fail('the launch settings\' env must be a plain object');
   if (Object.keys(settings.env).some((k) => k.toUpperCase() === EFFORT_ENV)) fail(`the launch settings already set ${EFFORT_ENV}`);
   settings.env[EFFORT_ENV] = '';
+  for (const key of Object.keys(MODEL_SETTINGS)) {
+    if (settings[key] !== undefined) fail(`the launch settings already set ${key}`);
+    settings[key] = JSON.parse(JSON.stringify(MODEL_SETTINGS[key]));
+  }
 
   const roleArg = encodeRoleArg(agents);
   const settingsArg = encodeRoleArg(settings);

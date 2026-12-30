@@ -46,7 +46,8 @@ function answer(res, model, block, delta, stop) {
 
 // One run: the worker asks for a helper with `input`. `reviewers: []` is the builder as it is today.
 // `wide`: the project's own pr-reviewer has no tool list and picks Haiku, as if a worker had changed it.
-async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = {}) {
+// `project`: more of the project's own settings.
+async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false, project: more = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-real-claude-reviewers-'));
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -84,12 +85,12 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = 
     fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), RULES);
     // An agent and a settings file the project brings itself: neither may widen what the worker can start.
     fs.writeFileSync(path.join(project, 'planted.md'), '---\nname: planted\ndescription: a project agent\n---\nPlanted.\n');
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Agent'] }, env: { ...OVERRIDES, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' } }));
+    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ effortLevel: 'low', ...more, permissions: { allow: ['Agent'] }, env: { ...OVERRIDES, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' } }));
     const role = createRoleDefinitionResolver({ fsx: fs, homeDir: dir, probeRegistryKey: () => ({ present: false }), managedPaths: [], managedRegistryKeys: [] }).resolve({ role: 'builder' });
     if (!role.ok) throw new Error(`the builder role was refused: ${role.reason}`);
     const def = withReviewers({ ...role, settings: withDenyRules(role.settings, workerDenyRules(1)) }, reviewers);
     const off = appsOffLaunch({ settings: def.settings });
-    const args = ['-p', '--agent', 'builder', ...off.flags, '--agents', JSON.stringify(decodeRoleArg(def.roleArg)), '--settings', JSON.stringify(off.settings), ASK];
+    const args = ['-p', '--agent', 'builder', '--model', 'sonnet', '--effort', 'medium', ...off.flags, '--agents', JSON.stringify(decodeRoleArg(def.roleArg)), '--settings', JSON.stringify(off.settings), ASK];
     // Only what a program needs to start, so no key or sign-in of Blue's reaches the run. The scrub is
     // off because Claude Code needs a sandbox program for it on Linux; the key here is a dummy.
     const env = {};
@@ -133,7 +134,7 @@ function judge(run, want, { rules = false } = {}) {
   const news = back.fields.filter((f) => !KNOWN_FIELDS.includes(f));
   if (news.length) return `the Agent tool has a field Mako hasn't judged: ${news.join(', ')}`;
   const worker = run.seen.find((r) => r.main);
-  // The builder role's own effort (agent-roles/builder.md). Without the change, the PC's setting wins.
+  // The effort the launch gave it. Without the change, the PC's setting wins.
   if (want !== 'no-tool' && worker.effort !== 'medium') return `the worker ran at ${worker.effort} effort, not its own`;
   const started = run.seen.filter((r) => !r.main);
   if (want !== 'starts') {
@@ -157,6 +158,8 @@ function cases() {
     ...['general-purpose', 'Explore', 'Plan'].map((n) => [`Claude Code's own ${n} is not there`, { subagent_type: n }, 'absent']),
     ['an agent the project brings is not there', { subagent_type: 'planted' }, 'absent'],
     ['a reviewer whose file was given every tool and Haiku still starts on Opus with read tools only', { subagent_type: 'pr-reviewer' }, 'starts', { wide: true, rules: true }],
+    ['a project that maps Opus to Haiku doesn\'t move a reviewer', { subagent_type: 'pr-test-analyzer' }, 'starts', { project: { modelOverrides: { [MODEL]: 'claude-haiku-4-5' } } }],
+    ['a project that allows only Haiku doesn\'t move a reviewer', { subagent_type: 'pr-test-analyzer' }, 'starts', { project: { availableModels: ['haiku'] } }],
     ...[['model', 'haiku'], ['effort', 'max'], ['isolation', 'worktree']].map(([k, v]) => [`a reviewer with its own ${k} is refused`, { subagent_type: 'pr-reviewer', [k]: v }, 'denied']),
   ];
 }

@@ -50,14 +50,17 @@ test('a worker gets the reviewers it was given, and nothing else in its role cha
   assert.deepEqual(Object.keys(agents), ['builder', 'pr-reviewer', 'security-reviewer']);
   for (const n of ['pr-reviewer', 'security-reviewer']) {
     assert.deepEqual([agents[n].tools, agents[n].model, agents[n].effort], [['Read', 'Grep', 'Glob'], MODEL, 'high']);
-    assert.match(agents[n].model, /^claude-opus-\d+-\d+$/, 'the full name, which no setting can point elsewhere');
+    assert.match(agents[n].model, /^claude-opus-\d+-\d+$/, 'the full name, not the short one a setting can redirect');
     assert.ok(agents[n].prompt.includes(`.claude/agents/${n}.md`) && agents[n].prompt.includes('NOT REVIEWED'));
   }
   assert.equal(got.settingsArg, encodeRoleArg(got.settings));
   assert.deepEqual(after, { ...before, tools: [...before.tools, 'Agent(pr-reviewer, security-reviewer)'] });
   assert.deepEqual(got.tools, after.tools);
   assert.equal(JSON.stringify(d), kept, 'the definition passed in is not changed');
-  assert.deepEqual(got.settings, { permissions: { deny: [...AGENT_DENY_RULES] }, env: { CLAUDE_CODE_EFFORT_LEVEL: '' } });
+  assert.deepEqual(got.settings, {
+    permissions: { deny: [...AGENT_DENY_RULES] }, env: { CLAUDE_CODE_EFFORT_LEVEL: '' },
+    modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus', MODEL],
+  });
   assert.deepEqual(AGENT_DENY_RULES, ['Agent(model:*)', 'Agent(effort:*)', 'Agent(isolation:*)']);
 });
 
@@ -76,6 +79,7 @@ test('the worker\'s own rules, hooks and the apps-off switches stay', () => {
   const final = appsOffLaunch({ settings: got.settings }).settings;
   assert.deepEqual(final.hooks, hooks);
   assert.equal(final.disableClaudeAiConnectors, true);
+  assert.deepEqual([final.modelOverrides, final.availableModels], [got.settings.modelOverrides, got.settings.availableModels]);
   for (const r of [...workerDenyRules(1), ...AGENT_DENY_RULES]) assert.ok(final.permissions.deny.includes(r), r);
   assert.deepEqual(final.env, { KEEP: 'me', CLAUDE_CODE_EFFORT_LEVEL: '' });
   // main.js's own limit for both texts, with all five reviewers and the longest worker rules.
@@ -100,6 +104,10 @@ test('what it can\'t read or must not widen is refused', () => {
     [[custom({ builder: { prompt: 'p' } }), REVIEWERS], /no tool list/],
     [[custom(small(['Read', 'Agent'])), REVIEWERS], /already names a tool/],
     [[custom(small(['Task(x)'])), REVIEWERS], /already names a tool/],
+    [[custom(small(['Read', 'Workflow'])), []], /already names a tool/],
+    [[custom(small(['Read', 'Skill'])), REVIEWERS], /already names a tool/],
+    [[{ ...ok, settings: { modelOverrides: {} } }, REVIEWERS], /already set modelOverrides/],
+    [[{ ...ok, settings: { availableModels: ['haiku'] } }, REVIEWERS], /already set availableModels/],
     [[custom(small(['Read', 'Agent'])), []], /already names a tool/],
     [[{ ok: true, roleArg: '{oops' }, []], /can't be read/],
     [[custom({ builder: { ...small(['Read']).builder, disallowedTools: ['Agent'] } }), REVIEWERS], /role already denies/],
