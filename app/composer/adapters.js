@@ -28,6 +28,8 @@
 //                         (claim-check.js compareReceipt); when given, every "ok" receipt carries its
 //                         answer as claim_check. A throw or a malformed answer is "not_checked" with
 //                         the reason, never a match.
+//   laneTokens(session_id)  optional (S80, V14 "Metrics"): the tokens the lane's session has used so
+//                         far, or null when they can't be read; put on the receipt's log record only
 //   mintSessionId()       a new lower-case UUID (crypto.randomUUID in the app)
 //   fencedRoles           Set of fenced role names (main.js FENCED_ROLES)
 //   isPaused()            true while Pause all is on (then nothing is resumed); a throw or any
@@ -142,13 +144,36 @@ function common(deps, provider) {
       ...(out.receipt_state === 'ok' ? { receipt: out.receipt } : {}),
       ...(out.receipt_state === 'unreadable' ? { reason: sliceWhole(String(out.reason), 300) } : {}) };
   }
-  function logReceipt(paneId, out, warnings) {
-    const event = receiptEvent(paneId, out);
-    const key = JSON.stringify(event);
-    if (lastReceipt.get(paneId) === key) return;
-    const res = deps.log.append(event);
+  function writeReceipt(paneId, key, event, warnings) {
+    let res;
+    try { res = deps.log.append(event); } catch (e) { res = { ok: false, reason: `the event log threw: ${e && e.message ? e.message : String(e)}` }; }
     if (!res || res.ok !== true) { warnings.push(`receipt not recorded: ${(res && res.reason) || 'no answer from the event log'}`); return; }
     lastReceipt.set(paneId, key);
+  }
+  // countTokens: optional (V14 "Metrics"), asked only for a record about to be written; null means it
+  // can't be told, and the record goes without. While it counts, the record waits in `counting`: the same
+  // receipt read again adds nothing, and flushReceipt() writes it at once, uncounted, before anything
+  // newer for that pane (a brief, another receipt), so the log keeps its order.
+  const counting = new Map();
+  const flushReceipt = (paneId) => { const p = counting.get(paneId); if (p) p.write(null); };
+  async function logReceipt(paneId, out, warnings, countTokens) {
+    const event = receiptEvent(paneId, out);
+    const key = JSON.stringify(event);
+    if (counting.has(paneId) && counting.get(paneId).key === key) return;
+    flushReceipt(paneId);
+    if (lastReceipt.get(paneId) === key) return;
+    if (!countTokens) { writeReceipt(paneId, key, event, warnings); return; }
+    await new Promise((resolve) => {
+      const p = { key, write(n) {
+        if (counting.get(paneId) !== p) return;
+        counting.delete(paneId);
+        writeReceipt(paneId, key, n === null ? event : { ...event, tokens: n }, warnings);
+        resolve();
+      } };
+      counting.set(paneId, p);
+      const failed = () => { if (counting.get(paneId) === p) warnings.push('the tokens could not be counted'); p.write(null); };
+      Promise.resolve().then(countTokens).then((n) => (n === null || (Number.isSafeInteger(n) && n > 0) ? p.write(n) : failed()), failed);
+    });
   }
   const newTurn = (paneId) => { lastReceipt.delete(paneId); };
   async function vetted(out, opts) {
@@ -291,7 +316,7 @@ function common(deps, provider) {
     });
   }
 
-  return { book, fenced, logOrRefuse, logAfter, logReceipt, newTurn, vetted, launchAndRecord, parseSpec, resume, once };
+  return { book, fenced, logOrRefuse, logAfter, logReceipt, flushReceipt, newTurn, vetted, launchAndRecord, parseSpec, resume, once };
 }
 
 // S91: the claim check's answer for a receipt, checked against its contract. A throw or an answer
@@ -351,6 +376,7 @@ function createClaudeAdapter(deps) {
       if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SEND_CHARS) throw new AdapterError('invalid_arguments', `text must be 1 to ${MAX_SEND_CHARS} characters`);
       if (TYPED_CONTROL.test(text)) throw new AdapterError('invalid_arguments', 'text holds a control character');
       const brief = schemas.EventRecord.safeParse({ v: 1, seq: 1, at: '2026-01-01T00:00:00Z', ...intentFor(t, 'send', { brief: text }) }).success;
+      c.flushReceipt(paneId);
       c.logOrRefuse(intentFor(t, 'send', brief ? { brief: text } : {}));
       c.newTurn(paneId);
       writeOrThrow(paneId, PASTE_START + text + PASTE_END + '\r');
@@ -372,7 +398,7 @@ function createClaudeAdapter(deps) {
 
     // opts.vet(result): LLM Guard's check (guard.js), run before the record is written.
     async receipt(paneId, opts) {
-      taskFor(paneId);
+      const t = taskFor(paneId);
       // S78: readReceipt (receipt-store.js) reads the worker's Stop-hook record and checks it;
       // without it, lastMessage is the hook's message as text.
       const r = typeof deps.readReceipt === 'function' ? deps.readReceipt(paneId) : parseReceiptMessage(deps.lastMessage(paneId));
@@ -381,7 +407,8 @@ function createClaudeAdapter(deps) {
         ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(check ? { claim_check: check } : {}),
         ...(r.why ? { why: r.why } : {}) }, opts);
       const warnings = [...((out && out.warnings) || [])];
-      c.logReceipt(paneId, out, warnings);
+      await c.logReceipt(paneId, out, warnings,
+        typeof deps.laneTokens === 'function' && t.session_id ? () => deps.laneTokens(t.session_id) : null);
       return { ...out, ...(warnings.length ? { warnings } : {}) };
     },
 
@@ -594,7 +621,7 @@ function createCodexAdapter(deps) {
       // Mako's own read error isn't a result: it is read again at the next tick, so it is not logged
       // (one record per tick would fill the event log while an error lasts). A review LLM Guard held
       // back is one too (guard.js returns it as read_error): it is logged once the check runs.
-      if (out.why !== 'read_error') c.logReceipt(paneId, out, warnings);
+      if (out.why !== 'read_error') await c.logReceipt(paneId, out, warnings);
       return { ...out, ...(warnings.length ? { warnings } : {}) };
     },
 

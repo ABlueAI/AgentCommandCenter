@@ -444,6 +444,9 @@ const EventRecord = z.discriminatedUnion('kind', [
     receipt_state: z.enum(['ok', 'unreadable', 'none']),
     receipt: Receipt.optional(),
     reason: Text(300).optional(),
+    // V14 "Metrics": the lane's tokens so far, counted by the app (lane-tokens.js), never by the worker.
+    // Absent when the count can't be read: "tokens unknown", never 0.
+    tokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   })),
   z.strictObject({
     ...EventBase,

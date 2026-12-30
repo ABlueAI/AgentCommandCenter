@@ -147,7 +147,7 @@ file), `at` and `kind`:
 |---|---|
 | `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, and (S76) optional `session_id`, `role` and `repo` |
 | `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason`, and (S76) optional `session_id` |
-| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`, and (V14 "Metrics") optional `tokens`: what the lane has used so far, counted by the app from Claude Code's session record (`lane-tokens.js`: new input, cache writes and output, the lane's subagents included; tokens read again from the cache are left out), absent when it can't be read |
 | `refusal` | `tool`, optional `pane_id`, `code`, `message` |
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
