@@ -900,6 +900,33 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
 }
 
+process.stdout.write('\nS18: the finished card\'s READY TO MERGE or NOT READY line (prVerdict)\n');
+{
+  const H1 = 'a'.repeat(40), H2 = 'b'.repeat(40);
+  const pr = (over) => Object.assign({ number: 9, headRefName: 'claude/x', state: 'OPEN', isDraft: true, headRefOid: H1 }, over);
+  const at = new Date(2026, 11, 27, 9, 5).getTime();
+  const say = (prs, over) => B.prVerdict(Object.assign({ worktree: 'C:/wt/x', repo: 'C:/r', worktrees: [{ path: 'C:/wt/x', branch: 'claude/x', head: H1 }], prs, readAt: at, githubUrl: '' }, over));
+  eq(say([pr()]), 'NOT READY: PR #9 is still a draft (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'a draft (also with no GitHub link: only Open PR needs one)');
+  eq(say([pr({ isDraft: false })]), 'PR #9 is marked ready on GitHub (list Mako last got at 09:05, up to about 20 minutes behind GitHub). Its TLDR says whether it is READY TO MERGE.', 'marked ready: where the verdict is');
+  assert(/^NOT READY: .*can't tell if it is a draft/.test(say([pr({ isDraft: undefined })])), 'a PR whose draft state was not read is never called ready');
+  eq(say([pr({ state: 'CLOSED', isDraft: false })]), 'NOT READY: PR #9 was closed without a merge (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'closed');
+  eq(say([pr({ state: 'MERGED', isDraft: false })]), 'PR #9 is merged (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'merged');
+  eq(say([pr({ state: 'MERGED', isDraft: false, headRefOid: H2 })]), 'PR #9 is merged, but this agent\'s folder is on another commit now (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'merged, and the agent has worked on since');
+  eq(say([pr({ state: 'MERGED', isDraft: false }), pr({ number: 12 })]), 'NOT READY: PR #12 is still a draft (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'an open PR on the branch comes before a merged one, as in Open PR');
+  eq(say([]), 'NOT READY: no PR on its branch (list Mako last got at 09:05, up to about 20 minutes behind GitHub).', 'no PR on the branch: says which list');
+  eq(say([], { readAt: null }), 'NOT READY: no PR on its branch.', 'an unknown read time is left out');
+  for (const over of [{ prs: null }, { prs: [], prsNote: 'signed out' }, { worktreesListed: false }]) assert(/^PR not known\. /.test(say([], over)), `lists not read in full: not known, never "no PR" (${JSON.stringify(over)})`);
+  assert(/not been read \(yet, or at all/.test(say(null)), 'while the first read runs it does not say that something failed');
+  assert(/^PR not known\. The last one Mako knows is PR #9 \(merged\), but its PR list is incomplete/.test(say([pr({ state: 'MERGED', isDraft: false })], { prsNote: 'signed out' })), 'an incomplete list with a merged PR: a newer one may be missing, so not "merged"');
+  assert(/^NOT READY: PR #9 is still a draft/.test(say([pr()], { prsNote: 'signed out' })), 'an open PR it does hold is still told');
+  assert(/^PR #9 is merged \(/.test(say([pr({ state: 'MERGED', isDraft: false })], { worktrees: [{ path: 'C:/wt/x', branch: 'claude/x', head: '' }] })), 'an unknown commit is not "another commit"');
+  for (const p of [pr({ number: 99999 }), pr({ number: 99999, isDraft: undefined }), pr({ number: 99999, isDraft: false }), pr({ number: 99999, state: 'MERGED', headRefOid: H2 }), pr({ number: 99999, state: 'CLOSED' })]) assert(say([p]).length <= 200, `the line fits the card's 200 characters (${say([p]).length})`);
+  for (const over of [{ worktree: 'C:/wt/other' }, { repo: '' }]) assert(/^PR not known\. This agent is not in the agent list of the project selected/.test(say([pr()], { branch: 'claude/x', ...over })), `an agent with a branch, while another project (or none) is selected, is told, not left out (${JSON.stringify(over)})`);
+  eq(say([pr()], { branch: 'main', worktree: 'C:/other' }), '', 'a shell in another project\'s own folder gets no line');
+  eq(say(null, { agentsFailed: true }), `PR not known. ${B.OPEN_PR_TEXT['agents-not-read']}`, 'after a failed agent refresh: the reason Open PR gives');
+  for (const over of [{ worktree: '' }, { worktree: 'C:/r' }, { worktree: 'C:/wt/other' }, { repo: '' }, { worktrees: [{ path: 'C:/wt/x', branch: '(detached)' }] }]) eq(say([pr()], over), '', `a pane with no branch of its own gets no line (${JSON.stringify(over)})`);
+}
+
 process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prLinkFor)\n');
 {
   const GH = 'https://github.com/ABlueAI/AgentCommandCenter';
@@ -951,6 +978,69 @@ process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prL
   for (const r of ['agents-not-read', 'failed', 'prs-incomplete', 'no-folder', 'no-repo-selected', 'main-folder', 'not-agent-folder', 'worktrees-not-listed', 'no-branch', 'prs-not-read', 'no-pr', 'no-github-link', 'open-failed', 'not-blue', 'view-paused', 'pane-closed']) {
     assert(typeof B.OPEN_PR_TEXT[r] === 'string' && B.OPEN_PR_TEXT[r].length > 10, `the reason ${r} has its words`);
   }
+}
+
+process.stdout.write('\nDOM: a finished card\'s line about its PR that fails costs the line, never the card (S18)\n');
+{
+  const host = new Node('div');
+  const logs = [];
+  let verdict = () => { throw new TypeError('x'); };
+  const f1 = pane('f1', 'turn ended', { title: 'Write the report' });
+  const stage = B.createBrainStage({ doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F, onKeys: () => {}, onOpenPane: () => {}, onOpenPr: () => {}, verdict: (id) => verdict(id) });
+  stage.update([f1]);
+  stage.focusTask('f1');
+  const right = () => byId(host, 'makoBrainRight');
+  const line = () => right().all((n) => n.className.split(' ')[0] === 'mk-verdict').map((n) => n.textContent);
+  const failures = () => logs.filter((l) => /verdict-failed/.test(l));
+  stage.update([f1]);
+  eq(line(), ['PR not known: Mako failed to work it out. See Logs.'], 'the card says so');
+  eq(right().all((n) => n.attrs['data-action'] === 'openPr').length, 1, 'and still has its buttons');
+  assert(failures().length === 1 && /for f1 .*verdict-failed: TypeError/.test(failures()[0]), `Logs name the pane and the kind of fault, once over the redraws (got ${JSON.stringify(failures())})`);
+  verdict = (id) => `NOT READY: ${id}`;
+  stage.update([f1]);
+  eq(line(), ['NOT READY: f1'], 'the next good answer shows');
+  verdict = () => { throw new Error('y'); };
+  stage.update([f1]);
+  eq(failures().length, 2, 'and a new fault is logged again');
+  verdict = () => '';
+  stage.update([f1]);
+  eq(line(), [], 'an empty answer draws no line');
+}
+
+process.stdout.write('\nS81: Held by Blue, the violet node (heldByBlue)\n');
+{
+  const pr = (over) => Object.assign({ number: 9, headRefName: 'claude/x', state: 'OPEN', isDraft: true, headRefOid: 'a'.repeat(40), waitsOnBlue: 'needs-blue' }, over);
+  const input = (prs, over) => Object.assign({ worktree: 'C:/wt/x', repo: 'C:/r', worktrees: [{ path: 'C:/wt/x', branch: 'claude/x', head: 'a'.repeat(40) }], prs, readAt: NOW, githubUrl: '' }, over);
+  const held = (prs, over) => B.heldByBlue(input(prs, over));
+  eq([held([pr()]), held([pr({ isDraft: false, waitsOnBlue: 'hold' })])], [true, true], 'an open PR, draft or not, with a label that waits on Blue');
+  eq([held([pr({ waitsOnBlue: '' })]), held([pr({ waitsOnBlue: undefined })]), held([pr({ state: 'MERGED' })]), held([pr({ state: 'CLOSED' })]), held([])], [false, false, false, false, false], 'no such label, merged, closed, or no PR: not held');
+  eq([held([pr({ state: 'CLOSED', number: 20 }), pr({ waitsOnBlue: '' })]), held([pr({ headRefName: 'claude/other' })])], [false, false], 'only the pane\'s own open PR counts');
+  eq([held([pr()], { worktree: 'C:/r' }), held([pr()], { worktree: '' })], [false, false], 'a pane in the project\'s own folder, or in none, is never held');
+  eq([held(null), held([], { prsNote: 'signed out' }), held([pr()], { worktreesListed: false }), held([pr()], { repo: 'C:/other', worktrees: [] }), held([pr()], { agentsFailed: true }), B.heldByBlue(null)],
+    [null, null, null, null, null, null], 'lists not read, incomplete, or another project\'s: not known, so the caller keeps its last answer');
+  assert(/^NOT READY: PR #9 waits for your answer on GitHub, by its label needs-blue \(list/.test(B.prVerdict(input([pr({ isDraft: false })]))), 'the card\'s line says why, also for a PR marked ready');
+  assert(/^NOT READY: PR #9 is on hold, by its label on GitHub \(list/.test(B.prVerdict(input([pr({ waitsOnBlue: 'hold' })]))), 'and names a hold');
+  assert(B.prVerdict(input([pr({ number: 99999 })])).length <= 200, 'the line fits the card\'s 200 characters');
+  assert(/^PR #9 is merged/.test(B.prVerdict(input([pr({ state: 'MERGED' })]))), 'a label left on a merged PR changes nothing');
+
+  for (const status of ['turn ended', 'idle']) {
+    const t = B.buildTask(pane('h', status, { prHeld: true }), NOW);
+    const card = B.focusTask(t, NOW);
+    eq([t.state, t.word, card.state, card.held, card.heldBy], ['held', 'Held by Blue', 'finished', true, 'Blue'], `${status}: violet, with the finished card's buttons (Open PR), not Pause or Interrupt`);
+  }
+  for (const [status, over] of [['working', {}], ['unknown', { staleFrom: 'working' }], ['unknown', {}], ['attention', { lines: QUESTION_LINES }], ['failed', {}], ['turn ended', { usageResetAt: NOW + MIN }]]) {
+    const bare = B.buildTask(pane('h', status, over), NOW);
+    const t = B.buildTask(pane('h', status, { ...over, prHeld: true }), NOW);
+    eq([t.state, t.word, t.prHeld], [bare.state, bare.word, undefined], `${status} ${JSON.stringify(Object.keys(over))}: its own state shows, never violet`);
+  }
+  eq(B.focusTask(B.buildTask(pane('h', 'turn ended'), NOW), NOW).held, false, 'an ordinary finished card has no such mark');
+
+  const host = new Node('div');
+  const stage = B.createBrainStage({ doc, host, log: () => {}, now: () => NOW, inFocus: F, onKeys: () => {}, onOpenPane: () => {} });
+  stage.update([pane('h1', 'turn ended', { title: 'Write the report', prHeld: true, statusSince: NOW - 12 * MIN }), pane('e1', 'turn ended', { title: 'Other' })]);
+  eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 1 · On agents 0 · Ready 1', 'it counts under "Waiting on you", not under "Ready"');
+  const row = byId(host, 'makoBrainRight').all((n) => n.className === 'mk-side-item' && n.attrs['data-task'] === 'h1').map((n) => n.textContent);
+  assert(row.includes('Write the report · 12 min · Held by Blue'), `and is named in that list (got ${JSON.stringify(row)})`);
 }
 
 process.stdout.write('\nDOM: the finished card\'s Open PR opens the pane\'s PR on Blue\'s own click only (S18)\n');

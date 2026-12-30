@@ -510,6 +510,8 @@ async function scenarioStage() {
     const pid = JSON.stringify(ids[2]);
     await realClick(`.mk-node[data-task=${pid}]`);
     await sleep(100);
+    const verdict = () => run(`(() => { brainRefresh(); const v = document.querySelector('#makoBrainRight .mk-verdict'); return v ? v.textContent : null; })()`);
+    out.verdictShell = await verdict();
     out.openPrDisabled = await run(`(() => { const b = document.querySelector('#makoBrainRight [data-action=openPr]'); return b ? b.disabled : null; })()`);
     const o0 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
@@ -528,7 +530,30 @@ async function scenarioStage() {
     await sleep(150);
     out.openPrUnlistedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
     out.openPrUnlistedOpened = ipc.openExternal.slice(oU);
+    out.verdictUnlisted = await verdict();
     await run(`(() => { worktreesListedFor = state.repo; return true; })()`);
+    out.verdictDraft = await verdict();
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], isDraft: false }]; true`);
+    out.verdictReady = await verdict();
+    // S81: the PR gets a label that waits on Blue. The node turns violet, stays so while another
+    // project is selected, and goes back to Working when the agent works again.
+    const heldNode = () => run(`(() => { brainRefresh(); const n = document.querySelector('.mk-node[data-task=' + JSON.stringify(${pid}) + ']'); const c = document.querySelector('#makoBrainRight .mk-chip'); return { state: n && n.dataset.state, sub: n && n.querySelector('.mk-node-sub').textContent, dot: n && getComputedStyle(n.querySelector('.mk-node-dot')).backgroundColor, chip: c && c.textContent, chipColour: c && getComputedStyle(c).color }; })()`);
+    await run(`(() => { const s = document.getElementById('makoStageGroup'); window.__groupSaved = s.value; s.value = 'none'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], waitsOnBlue: 'needs-blue' }]; true`);
+    out.held = await heldNode();
+    out.heldVerdict = await verdict();
+    out.heldOtherProject = await run(`(() => { const r = state.repo; try { state.repo = 'D:\\\\Elsewhere'; brainRefresh(); const n = document.querySelector('.mk-node[data-task=' + JSON.stringify(${pid}) + ']'); return n && n.dataset.state; } finally { state.repo = r; brainRefresh(); } })()`);
+    send('pane-status-view', { paneId: ids[2], state: 'working' });
+    await sleep(100);
+    out.heldWorking = await heldNode();
+    send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+    await sleep(100);
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], waitsOnBlue: '' }]; true`);
+    out.heldAnswered = await heldNode();
+    await run(`(() => { const s = document.getElementById('makoStageGroup'); s.value = window.__groupSaved; s.dispatchEvent(new Event('change')); return true; })()`);
+    await run(`agentRefreshFailedFor = state.repo; true`);
+    out.verdictFailedRefresh = await verdict();
+    await run(`agentRefreshFailedFor = ''; true`);
     const o1 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
     await sleep(150);

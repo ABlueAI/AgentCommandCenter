@@ -29,6 +29,9 @@
   // in the queued colour, never "Working".
   const QUEUED_CHIP = Object.freeze({ token: 'status-idle', word: 'Queued', cls: 'idle' });
 
+  // S81 (V8): an agent that stopped while its PR waits on Blue has the finished buttons and this chip.
+  const HELD_CHIP = Object.freeze({ token: 'status-held', word: 'Held by Blue', cls: 'held' });
+
   // Properties, in the brief's order.
   const PROPERTIES = Object.freeze([
     ['heldBy', 'Held by'], ['repo', 'Repo'], ['role', 'Role'], ['model', 'Model'], ['authority', 'Authority'],
@@ -61,8 +64,9 @@
 
   /**
    * Build the card for one task.
-   * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
+   * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: the line about its PR (brain-stage.js prVerdict),
    *         queued?: true with state 'working' for a pane that is not working (#872), word?: its chip word,
+   *         held?: true with state 'finished' for an agent whose PR waits on Blue,
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
    * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
    * click event is passed on so a caller can check it was Blue's own click (S81).
@@ -79,10 +83,12 @@
     const head = h(doc, 'div', 'mk-card-head');
     head.appendChild(h(doc, 'p', 'mk-overline', 'In focus'));
     const queued = t.state === 'working' && t.queued === true;
+    const held = t.state === 'finished' && t.held === true;
     const chip = queued
       ? h(doc, 'span', `mk-chip mk-chip-${QUEUED_CHIP.cls}`, text(t.word, 60) || QUEUED_CHIP.word)
+      : held ? h(doc, 'span', `mk-chip mk-chip-${HELD_CHIP.cls}`, HELD_CHIP.word)
       : h(doc, 'span', `mk-chip mk-chip-${t.state}`, CHIP[t.state].word);
-    chip.setAttribute('data-token', queued ? QUEUED_CHIP.token : CHIP[t.state].token);
+    chip.setAttribute('data-token', queued ? QUEUED_CHIP.token : held ? HELD_CHIP.token : CHIP[t.state].token);
     if (queued) card.setAttribute('data-queued', 'true');
     head.appendChild(chip);
     card.appendChild(head);
@@ -127,5 +133,5 @@
     return card;
   }
 
-  return { STATES, CHIP, QUEUED_CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, buildInFocusCard };
+  return { STATES, CHIP, QUEUED_CHIP, HELD_CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, buildInFocusCard };
 });

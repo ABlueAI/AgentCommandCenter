@@ -1139,7 +1139,7 @@ const LEDGER = 'admission-ledger.json';
         assert(fetchCalls.length >= 1 && fetchCalls.every((u) => u.startsWith('https://api.github.com/repos/example-owner/example-repo/')),
           `the public fallback reads the origin's repository on GitHub (got ${JSON.stringify(fetchCalls)})`);
         assert(ghCalls.length === 1 && ghCalls[0].file === helpers.path('gh')
-          && ghCalls[0].args.join(' ') === 'pr list --repo github.com/example-owner/example-repo --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
+          && ghCalls[0].args.join(' ') === 'pr list --repo github.com/example-owner/example-repo --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository,labels'
           && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
           `concurrent requests share one gh pr list, pinned to the origin's repository, for the newest 1000 PRs with a 16 MiB buffer (got ${JSON.stringify(ghCalls.map((c) => c.args))})`);
         assert(!sameFolder(ghCalls[0].cwd, repo) && sameFolder(ghCalls[0].cwd, os.tmpdir()),
@@ -1169,13 +1169,14 @@ const LEDGER = 'admission-ledger.json';
         const repo2 = path.join(projects, 'repo2');
         realGit(['init', '-q', '-b', 'main', repo2]);
         withOrigin(repo2, 'git@github.com:example-owner/repo2.git');
-        const good = { number: 7, title: 'S73: <b>x</b>', state: 'MERGED', isDraft: false, headRefName: 'claude/s73', headRefOid: 'f'.repeat(40), isCrossRepository: false, extra: 'dropped' };
+        const good = { number: 7, title: 'S73: <b>x</b>', state: 'MERGED', isDraft: false, headRefName: 'claude/s73', headRefOid: 'f'.repeat(40), isCrossRepository: false, labels: [{ name: 'sensitive' }, { name: 'Needs-Blue' }], extra: 'dropped' };
         ghOutcomes.push({ error: null, stdout: JSON.stringify([good]) });
         const ok = await agentPrs(trusted, repo2);
         assert(ghCalls[ghCalls.length - 1].args.slice(2, 4).join(' ') === '--repo github.com/example-owner/repo2',
           'an ssh origin pins gh to the same github.com repository');
         assert(ok.ok === true && ok.prs.length === 1 && ok.prs[0].title === good.title && !('extra' in ok.prs[0]),
           'well-formed gh output is passed on with only the known fields');
+        assert(ok.prs[0].waitsOnBlue === 'needs-blue' && !('labels' in ok.prs[0]), 'S81: a PR\'s labels reach the page only as the one fixed word that says it waits on Blue');
         fs.rmSync(repo2, { recursive: true, force: true });
         const repo3 = path.join(projects, 'repo3');
         realGit(['init', '-q', '-b', 'main', repo3]);
@@ -1187,6 +1188,16 @@ const LEDGER = 'admission-ledger.json';
         assert(r.record.mainErrors.slice(shapeLinesBefore).some((l) => /refused \(entry 0: field headRefOid is not as expected\)/.test(l)),
           'the refusal names the first failing entry and field, on the error channel');
         fs.rmSync(repo3, { recursive: true, force: true });
+        {
+          const repoL = path.join(projects, 'repo-labels');
+          realGit(['init', '-q', '-b', 'main', repoL]);
+          withOrigin(repoL);
+          ghOutcomes.push({ error: null, stdout: JSON.stringify([Object.assign({}, good, { labels: 'needs-blue' })]) });
+          const before = r.record.mainErrors.length;
+          const badLabels = await agentPrs(trusted, repoL);
+          assert(badLabels.ok === false && r.record.mainErrors.slice(before).some((l) => /entry 0: field labels is not as expected/.test(l)), 'S81: labels of an unexpected shape are refused and named, never read as "no label"');
+          fs.rmSync(repoL, { recursive: true, force: true });
+        }
         // A fresh repo per case: the cache is per repo.
         const freshRepo = (name) => { const dir = path.join(projects, name); realGit(['init', '-q', '-b', 'main', dir]); withOrigin(dir); return dir; };
         // Issue #731: no github.com origin, or none at all: gh is never run, and Logs says why

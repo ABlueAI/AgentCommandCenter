@@ -12,9 +12,11 @@
 //      fresh worktree is never Finished. A merge from another owner (a fork) is left out, as gh's
 //      isCrossRepository entries are.
 //   2. GitHub's public REST API with no token (commander-read.js getJson, as daily-notes.js reads it),
-//      for titles and "ready for review": open PRs and the newest 100 closed ones, two requests,
-//      at most once per repository per PUBLIC_TTL_MS. The whole PC shares 60 unauthenticated requests
-//      an hour, so a failed read is cached for the same time and never retried in a loop.
+//      for titles and "ready for review": the open PRs, one request a page of 100 up to
+//      MAX_OPEN_PAGES pages, and the newest 100 closed ones, at most once per repository per
+//      PUBLIC_TTL_MS. More open PRs than that is `partial`, which noteFor names. The whole PC shares
+//      60 unauthenticated requests an hour (brain-ready.js lists who else uses them), so a failed
+//      read is cached for the same time and never retried in a loop.
 //
 // Everything here returns entries in gh's own shape (number, title, state, isDraft, headRefName,
 // headRefOid, isCrossRepository), so main.js runs them through the same checks as gh's output.
@@ -23,7 +25,9 @@
 const commander = require('./commander-read');
 
 const PUBLIC_TTL_MS = 15 * 60 * 1000;
-const PUBLIC_REQUESTS = 2; // per repository per PUBLIC_TTL_MS
+const PAGE_SIZE = 100; // GitHub's most per request
+const MAX_OPEN_PAGES = 3; // this repository had 186 open PRs on 2026-12-30: 2 pages, 12 requests an hour with the closed ones
+const PUBLIC_REQUESTS = MAX_OPEN_PAGES + 1; // at most, per repository per PUBLIC_TTL_MS
 const MERGE_LOG_LIMIT = 3000;
 const FETCH_TIMEOUT_MS = 20000;
 // The default branch as last fetched: origin/HEAD when the clone has it, else main, else master.
@@ -112,11 +116,21 @@ function fromApi(pr, owner, name) {
   return {
     number: pr.number, title: pr.title, state, isDraft: pr.draft === true ? true : (pr.draft === false ? false : pr.draft),
     headRefName: pr.head.ref, headRefOid: pr.head.sha, isCrossRepository: headRepo !== full,
+    labels: pr.labels,
   };
 }
 
+// S81 (the violet node, "Held by Blue"): the label that says a PR waits on Blue, or ''. AGENTS.md puts
+// `needs-blue` on a PR with an open question for him; `hold` is one he parked. Only this fixed word
+// goes on, never a label's own text. GitHub's label names ignore case.
+const BLUE_LABELS = Object.freeze(['needs-blue', 'hold']);
+function blueLabel(labels) {
+  const names = Array.isArray(labels) ? labels.map((l) => (l && typeof l.name === 'string' ? l.name.toLowerCase() : '')) : [];
+  return BLUE_LABELS.find((name) => names.includes(name)) || '';
+}
+
 // The public API reader, with its own cache and request budget per repository.
-// deps: { fetch, now() }. read(owner, name) -> { ok: true, list, at } | { ok: false, error, status, at }
+// deps: { fetch, now() }. read(owner, name) -> { ok: true, list, partial, at } | { ok: false, error, status, at }
 function createPublicPrReader(deps) {
   const d = deps || {};
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
@@ -135,16 +149,23 @@ function createPublicPrReader(deps) {
     if (budgetLeft(key, t) < PUBLIC_REQUESTS) return { ok: false, error: 'budget-spent', status: 0, at: t };
     const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`;
     const list = [];
+    let partial = true; // until an open page that is not full: a full last page may not be the end
+    const ask = async (query) => {
+      spent.get(key).push(t); // the read's own time, so the budget window and the cache window match
+      const got = await commander.getJson(fetchImpl, `${base}?${query}`);
+      list.push(...got);
+      return got.length;
+    };
     try {
-      for (const url of [`${base}?state=open&per_page=100`, `${base}?state=closed&sort=updated&direction=desc&per_page=100`]) {
-        spent.get(key).push(t); // the read's own time, so the budget window and the cache window match
-        list.push(...await commander.getJson(fetchImpl, url));
+      for (let page = 1; page <= MAX_OPEN_PAGES && partial; page++) {
+        partial = await ask(`state=open&per_page=${PAGE_SIZE}&page=${page}`) >= PAGE_SIZE;
       }
+      await ask(`state=closed&sort=updated&direction=desc&per_page=${PAGE_SIZE}`);
     } catch (e) {
       const code = e instanceof commander.ReadError ? e.code : 'internal-error';
       return { ok: false, error: code, status: e && Number.isInteger(e.status) ? e.status : 0, at: t };
     }
-    return { ok: true, list: list.map((pr) => fromApi(pr, owner, name)), at: t };
+    return { ok: true, list: list.map((pr) => fromApi(pr, owner, name)), partial, at: t };
   }
   function read(owner, name) {
     const key = `${owner}/${name}`.toLowerCase();
@@ -180,7 +201,7 @@ const PUBLIC_WORDS = Object.freeze({
   'network-error': 'GitHub could not be reached',
   'http-error': 'GitHub refused the request',
   'bad-response': 'GitHub\'s answer was not readable',
-  'budget-spent': 'it was read twice in the last 15 minutes',
+  'budget-spent': 'it was already read in the last 15 minutes',
   'not-github': 'the repository is not on github.com',
   'origin-unreadable': 'git could not read the repository\'s origin',
   'internal-error': 'Mako hit an error reading it',
@@ -188,19 +209,21 @@ const PUBLIC_WORDS = Object.freeze({
 function noteFor(gitRes, apiRes, ownerKnown = true) {
   const gitOk = gitRes && gitRes.ok === true;
   const apiOk = apiRes && apiRes.ok === true;
-  if (gitOk && apiOk) return '';
+  // Any note makes the brain tab say "PR not known", not "no PR" (brain-stage.js panePr, prVerdict).
+  const cut = apiOk && apiRes.partial === true ? `Only the newest ${MAX_OPEN_PAGES * PAGE_SIZE} open PRs were read, so an older open PR may be missing here.` : '';
+  if (gitOk && apiOk) return cut;
   // With no github.com origin, no merge can be told from a fork's, so nothing is Finished.
   if (!ownerKnown && !apiOk) {
     const why = apiRes && apiRes.error === 'origin-unreadable' ? 'git could not read the repository\'s origin' : 'the repository\'s origin is not a github.com address Mako reads';
     return `Pull-request data can't be read: ${why}, so nothing is marked Finished or ready for review.`;
   }
   if (!gitOk && !apiOk) return 'Pull-request data can\'t be read (no gh sign-in, no merge history in git, and GitHub not readable): nothing is marked Finished or ready for review.';
-  if (!gitOk) return `Merged work can't be read from git (${(gitRes && gitRes.error) || 'git-failed'}): only the newest 100 closed PRs can mark an agent Finished.`;
+  if (!gitOk) return `Merged work can't be read from git (${(gitRes && gitRes.error) || 'git-failed'}): only the newest 100 closed PRs can mark an agent Finished.${cut && ` ${cut}`}`;
   const why = PUBLIC_WORDS[apiRes && apiRes.error] || 'it could not be read';
   return `Open PRs' titles and "ready for review" are missing: ${why}. Finished, and merged PRs' titles, still come from git.`;
 }
 
 module.exports = {
-  PUBLIC_TTL_MS, PUBLIC_REQUESTS, DEFAULT_REFS, MERGE_SUBJECT,
-  githubRepoOf, parseMergeLog, readMergedFromGit, fromApi, createPublicPrReader, combine, noteFor,
+  PUBLIC_TTL_MS, PUBLIC_REQUESTS, MAX_OPEN_PAGES, DEFAULT_REFS, MERGE_SUBJECT,
+  githubRepoOf, parseMergeLog, readMergedFromGit, fromApi, blueLabel, createPublicPrReader, combine, noteFor,
 };
