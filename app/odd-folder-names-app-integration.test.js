@@ -57,7 +57,7 @@ async function main() {
   const P = await run(true);
   const p = (P.projects || [])[0] || {};
   assert(p.picked === true && p.shellHere === false && p.oldHere === false && !!p.oldCwd,
-    'planted: panes one folder too high are noticed, both the shell and the agent', { shell: p.prompt, agent: p.oldCwd });
+    'planted: panes opened in another project are noticed, both the shell and the agent', { shell: p.prompt, agent: p.oldCwd });
 
   process.stdout.write(`\nodd-folder-names-app-integration: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);

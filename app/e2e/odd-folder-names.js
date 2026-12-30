@@ -15,7 +15,7 @@
 //      the same session in the same folder.
 // And a project whose name holds signs Mako refuses (an apostrophe, &, brackets): + Shell and New agent
 // say so on screen, naming the folder and the signs, and leave no pane behind.
-// The planted run opens every pane one folder too high, which the folder checks must notice.
+// The planted run opens every pane in another project, which the folder checks must notice.
 //
 // Off Windows a stand-in for PowerShell starts the panes, and 3 and the old agent's Remove are left out.
 // Not covered: a Windows user name with such letters, a network or OneDrive folder, a real Claude Code.
@@ -69,7 +69,7 @@ function scenario(S, planted) {
     id: planted ? 'odd-folder-names-planted' : 'odd-folder-names',
     steps: [],
     rows: ['S74'],
-    title: planted ? 'planted: every pane opens one folder too high' : 'projects with spaces, signs and accents in their folder names',
+    title: planted ? 'planted: every pane opens in another project' : 'projects with spaces, signs and accents in their folder names',
     async run(ctx) {
       const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'),
         ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args],
@@ -133,11 +133,10 @@ function scenario(S, planted) {
 
       let m = await ctx.launch({ tempDir });
       if (planted) {
-        await m.app.evaluate((_, mainFile) => {
-          const pty = process.getBuiltinModule('module').createRequire(mainFile)('@lydell/node-pty');
-          const spawn = pty.spawn;
-          pty.spawn = (file, args, o) => spawn(file, args, Object.assign({}, o, { cwd: `${o.cwd}/..` }));
-        }, path.join(__dirname, '..', 'main.js'));
+        await m.page.evaluate((other) => {
+          const open = window.openInAppTerminal;
+          window.openInAppTerminal = (o) => open({ ...o, worktree: other });
+        }, real(ctx.repo('plain')));
       }
       if (!planted) {
         const said = async () => { await until(() => m.dialogs.length > 0); return m.dialogs.splice(0).map((d) => d.message); };
