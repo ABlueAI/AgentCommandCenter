@@ -47,6 +47,16 @@ function localDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Which stub call is the Builder's and which the Plain pane's. The panes start one after another
+// (renderer/launch-crew.js), but Mako waits only for the Builder's shell to start, not for `claude`
+// inside it, so the stub's log can hold the two in either order (issue #1120). A role pane always starts with
+// `--agent <role>` (main.js buildAgentCommand) and a plain one never has it; the task is not what
+// tells them apart, so a Builder pane that lost its task still fails its check.
+function crewCalls(two) {
+  const role = (c) => { const i = c.argv.indexOf('--agent'); return i < 0 ? null : c.argv[i + 1]; };
+  return { builder: two.find((c) => role(c) === 'builder'), plain: two.find((c) => role(c) === null) };
+}
+
 // A made-up 45-line evening summary: a heading, 38 merged PRs, then "Still blocked" with its four.
 function summaryNote(date) {
   const lines = [`# Evening summary, ${date}`, '## Merged today'];
@@ -150,11 +160,10 @@ const SCENARIO = {
     const end = Date.now() + STEP_MS * 2;
     while (calls().length < before + 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
     const two = calls().slice(before);
-    const builder = two[0];
-    const plain = two[1];
+    const { builder, plain } = crewCalls(two);
     ctx.check('4: the crew started both panes', two.length === 2, JSON.stringify(two.map((c) => c.argv)));
-    ctx.check('4: the Builder pane got its task as its opening message', !!builder && builder.argv.includes(CREW_TASK), builder ? builder.argv.join(' ') : 'no call');
-    ctx.check('4: the Plain pane got no opening message', !!plain && !plain.argv.includes('A plain pane task'), plain ? plain.argv.join(' ') : 'no call');
+    ctx.check('4: the Builder pane got its task as its opening message', !!builder && builder.argv.includes(CREW_TASK), builder ? builder.argv.join(' ') : `no builder launch among ${JSON.stringify(two.map((c) => c.argv))}`);
+    ctx.check('4: the Plain pane got no opening message', !!plain && !plain.argv.includes('A plain pane task'), plain ? plain.argv.join(' ') : `no plain launch among ${JSON.stringify(two.map((c) => c.argv))}`);
     await m.page.click('.tab[data-tab="terminals"]');
     // xterm draws on a canvas, so the pane's text is read from each terminal's own buffer.
     const printed = await m.waitFor((task) => [...terms.values()].some((t) => {
@@ -492,4 +501,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIO, SUMMARY_LINES, LAST_LINE, CREW_TASK, NODE_WIDTHS, summaryNote };
+module.exports = { SCENARIO, SUMMARY_LINES, LAST_LINE, CREW_TASK, NODE_WIDTHS, summaryNote, crewCalls };
