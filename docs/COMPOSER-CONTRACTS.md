@@ -480,6 +480,16 @@ them with the task's lanes, and `agent_cap_reached` says how many of the agents 
   out of the 3; a new session in it, as after `/clear`, brings it back with its count. `subagentView`
   still gives the kept count of a gone pane, so the card reads the pane's state first.
 
+**A finished worker frees its place (issue #1280).** The 3 agents, and the build mode's lanes, are
+counted "at once": a worker whose turn has ended with a done report no longer counts, though its pane
+stays open. Every other open pane does: never briefed, failed (its one retry keeps its place), held,
+stopped, waiting for Blue, with a brief queued or being typed, no report counted yet, or a state that
+can't be read. A finished worker's own subagents count while they run, and its pane still holds its
+files (the lane check). `send_brief` to a finished worker takes a place first, in the same chain as
+the starts, and is refused with `agent_cap_reached`, `build_mode_limit` or `build_mode_unreadable`
+when it can't have one; nothing is typed and no approval is used up. Build mode off stops starts, not
+briefs. If Blue types into a finished pane himself, nothing stops it and `agents_over_cap` tells him.
+
 Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
 nothing draws the warning.
 

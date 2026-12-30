@@ -72,6 +72,7 @@ function createLaneWatch(deps) {
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
+        reportedDone: false, // the last brief's turn was counted with a report that says done
         recent: [], // the last state events: { seq, state, ms }
       });
     }
@@ -119,6 +120,7 @@ function createLaneWatch(deps) {
     l.turnStart = at.toISOString();
     l.turnOpen = true;
     l.turnHandled = false;
+    l.reportedDone = false;
     l.excused = false;
     l.idleSince = null;
     l.unknownSince = null;
@@ -145,6 +147,12 @@ function createLaneWatch(deps) {
     if (l.recent.length > RECENT_MAX) l.recent.shift();
     return e;
   }
+  // The worker has nothing of Mako's left to do: its last brief was counted with a done report. A report can be
+  // read a moment before the turn's end is seen, so the caller checks the pane's state too. A turn Blue
+  // typed there himself doesn't change it: while it runs the state says so.
+  const reportedDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).reportedDone;
+  // A brief may have been typed into the pane without Mako seeing it taken.
+  const maybeTyped = (paneId) => { if (lanes.has(paneId)) lanes.get(paneId).reportedDone = false; };
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
@@ -267,6 +275,7 @@ function createLaneWatch(deps) {
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
+    l.reportedDone = !!done;
     if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
     if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
@@ -300,7 +309,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, reportedDone, maybeTyped, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };
