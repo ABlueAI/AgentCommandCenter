@@ -288,6 +288,29 @@ async function main() {
   const pub = mainSrc.indexOf('publishView: (view) => {');
   assert(pub !== -1 && mainSrc.indexOf('lanePaneCalls.stateChange(view)', pub) < mainSrc.indexOf('return delivered;', pub), 'inside publishView, before it returns');
 
+  process.stdout.write('Blue\'s edit of a lane on the plan card (V3)\n');
+  {
+    const r0 = await createComposerApp(rig().deps).editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(r0.ok === false && r0.code === 'not_started', 'before the build an edit is refused');
+    const eRig = rig();
+    const ce = createComposerApp(eRig.deps);
+    assert((await ce.start()).ok === true, 'built for the edit case');
+    const none = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'SECRET-WORDS' } });
+    assert(none.ok === false && none.code === 'unknown_plan' && eRig.logs.includes('[composer] a plan edit was refused (unknown_plan)') && !eRig.logs.some((l) => l.includes('SECRET-WORDS')), 'the real core refuses a plan it never proposed; Logs name the code, never Blue\'s text');
+    const got = [];
+    ce.core().editLane = async (x) => { got.push(x); return { lane: { lane_id: 'l1' }, fields: ['does'], lane_check: { ok: true, conflicts: [] } }; };
+    for (const [input, what] of [[null, 'no input'], [[], 'an array'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: {}, kind: 'start' }, 'an extra field'], [{ caller_id: 'pty1', plan_id: 'plan-abc', changes: { does: 'x' } }, 'no lane'], [{ caller_id: 'pty1', plan_id: '../x', lane_id: 'l1', changes: { does: 'x' } }, 'a plan id that is not an id']]) {
+      const r = await ce.editLane(input);
+      assert(r.ok === false && r.code === 'bad_edit' && got.length === 0, `refused before the core: ${what}`);
+    }
+    const good = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(good.ok === true && good.fields[0] === 'does' && got.length === 1 && got[0].changes.does === 'x', 'a checked edit reaches the core and its answer comes back');
+    ce.core().editLane = () => { throw new Error('core broke'); };
+    const broke2 = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(broke2.ok === false && broke2.code === 'edit_failed' && broke2.reason === 'core broke' && eRig.logs.includes('[composer] a plan edit failed (Error)') && !eRig.logs.some((l) => l.includes('core broke')), 'a throw from the core is answered, never thrown; Logs name its type only');
+    await ce.stop();
+  }
+
   process.stdout.write('Blue\'s approval from the plan card (composer-approve)\n');
   const earlyA = rig();
   const ca0 = createComposerApp(earlyA.deps);
