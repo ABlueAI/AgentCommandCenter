@@ -30,6 +30,7 @@
 
 const nodeFs = require('node:fs');
 const path = require('node:path');
+const { sliceWhole } = require('../slice-whole');
 const { schemas } = require('./contracts');
 
 const LIMITS = Object.freeze({ bytes: 256 * 1024 * 1024, lineBytes: 32 * 1024 * 1024, files: 1000, depth: 4, ms: 2000 });
@@ -131,6 +132,7 @@ function createLaneTokens(deps) {
     async function readAgents(dir, depth) {
       if (depth > max.depth) throw new Unknown('too-many-files');
       for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
+        inTime();
         const p = path.join(dir, e.name);
         if (e.isDirectory()) await readAgents(p, depth + 1);
         else if (e.isFile() && AGENT_FILE.test(e.name)) await readFile(p);
@@ -184,7 +186,7 @@ function laneTokenCounter({ env, home, log }) {
     const claudeDir = env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || home(), '.claude');
     const r = await createLaneTokens({ projectsDir: path.resolve(claudeDir, 'projects') }).read(sessionId);
     if (r.ok) return r.tokens;
-    log(`[composer] the tokens of the worker with session ${String(sessionId).slice(0, 8)} are unknown: ${r.reason}${r.code ? ` (${r.code})` : ''}`);
+    log(`[composer] the tokens of the worker with session ${sliceWhole(String(sessionId), 8)} are unknown: ${r.reason}${r.code ? ` (${r.code})` : ''}`);
     return null;
   };
 }

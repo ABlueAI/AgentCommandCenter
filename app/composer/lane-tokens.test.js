@@ -123,6 +123,9 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
     await why('folders too deep', 'too-many-files', read(projects({ [MAIN]: good, [`${AGENTS}/a/b/c/d/agent-a.jsonl`]: good })));
     let t = 0;
     await why('too slow', 'too-slow', one(good, { now: () => (t += 2000) }));
+    t = 0;
+    const tree = projects({ [MAIN]: good, ...Object.fromEntries(Array.from({ length: 30 }, (_, k) => [`${AGENTS}/note-${k}.txt`, 'x'])) });
+    await why('a folder of other files', 'too-slow', read(tree, { now: () => (t += 1), limits: { ms: 20 } }));
     const denied = { promises: { ...fs.promises, open: async () => { throw Object.assign(new Error('C:\\secret\\path'), { code: 'EACCES' }); } } };
     await why('a file that can\'t be opened (its message stays inside)', 'unreadable', one(good, { fs: denied }));
     const coded = await one(good, { fs: denied });
@@ -164,7 +167,7 @@ const one = (text, o) => read(projects({ [MAIN]: text }), o);
     assert(JSON.stringify(got) === '[11,22,33]' && !said.length, 'the bare number, from the folder Claude Code uses: home, USERPROFILE, CLAUDE_CONFIG_DIR', got);
     const none = await ask({}, OTHER);
     assert(none === null && said.length === 1 && said[0] === '[composer] the tokens of the worker with session 283a2c66 are unknown: no-record', 'no number is null, and Logs say which worker and why', said);
-    const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+    const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n'); // CRLF on Windows
     const main = src('../main.js');
     assert(/const laneTokens = laneTokenCounter\(\{ env: process\.env, home: \(\) => app\.getPath\('home'\), log: /.test(main) && /const composerApp = createComposerApp\(\{[\s\S]{0,3000}?\n {2}laneTokens,\n/.test(main), 'main.js hands the reader to the Composer');
     assert(/laneTokens: d\.laneTokens,/.test(src('composer-app.js')) && /adapterDeps\.laneTokens = d\.laneTokens/.test(src('composer-core.js')), 'and it is passed on to the Claude adapter');
