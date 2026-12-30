@@ -159,5 +159,9 @@ is up, as Blue did by hand:
   Shift+Tab steps default, "accept edits on", "plan mode on", "auto mode on", then "manual mode on"
   (default again). The switch, run against that real Claude Code, reached auto in 3 presses, accept
   edits in 1 and plan in 2, about 2 s after the prompt showed.
+- The input box starts with `❯`, or with `>` where Claude Code takes the terminal for one that can't
+  draw `❯` (**verified** 2026-12-28: 2.1.346 on GitHub's Windows machines, issue #1154). Mako reads
+  both, for the box and for a numbered choice. `app/e2e/real-claude-mode.js` starts a High pane with a
+  real Claude Code on GitHub's Windows machine on every PR, and fails unless it reaches auto mode.
 - If a later Claude Code changes that text, the switch says it couldn't confirm auto mode rather
   than guess; its tests pin the 2.1.339 screens (`app/renderer/permission-mode-switch.test.js`).
