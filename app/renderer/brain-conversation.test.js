@@ -235,9 +235,9 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
     return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
   api.set(false, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
-  eq(ctx.map.pop(), { state: 'thinking', voice: 0 }, 'S98: and so does the shark of the open star map');
   api.set(true, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
+  eq([ctx.map[0], ctx.map.pop()], [{ state: 'thinking', voice: 0 }, { state: 'listening', voice: 0 }], 'S98: the shark of the open star map followed both, Thinking and then Listening');
   api.set(false, []); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'no log (a refused read): Idle, never a stale Thinking');
   // Mako's voice (tts.js's status): Speaking only while it plays, with a glow level; every other
