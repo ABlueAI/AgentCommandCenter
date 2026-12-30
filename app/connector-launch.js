@@ -31,13 +31,17 @@ const STRICT_FLAG = '--strict-mcp-config';
 // `--model opus` into Haiku (`modelOverrides`, or `ANTHROPIC_DEFAULT_*_MODEL` in its `env`) or refuse
 // the asked model so Claude Code quietly takes another (`availableModels`). The same keys in the
 // launch's own `--settings` win over the project's (seen on Claude Code 2.1.358, Linux, print mode;
-// app/e2e/real-claude-models.js repeats it). Each full name below stands for itself, every short name
-// Mako offers stays allowed, and the blank variables leave the short names to Claude Code. A pane that
-// asks for no model still follows the project's plain `model` setting: Mako asked for nothing there.
-// Add a new model's full name here when Claude Code's short names move to it: an empty map doesn't help.
+// app/e2e/real-claude-models.js repeats it). Each full name below stands for itself, and the blank
+// variables leave the short names to Claude Code. A pane that asks for no model still follows the
+// project's plain `model` setting: Mako asked for nothing there.
+// Add a new model's full name here when Claude Code's short names move to it (the check above says so);
+// an empty map doesn't help. A role file that names a model not listed here isn't covered.
 const MODEL_SHORT_NAMES = Object.freeze(['sonnet', 'opus', 'haiku', 'fable']); // main.js VALID_MODELS
 const MODEL_FULL_NAMES = Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2',
   'claude-opus-5-5', 'claude-sonnet-5-5']); // the last two: an older Claude Code's short names
+// Claude Code JOINS this list with the project's, and one full name in it (an older Opus) narrows the
+// short name to that model. The family names, without a version, keep every version allowed.
+const MODEL_ALLOWED = Object.freeze([...MODEL_SHORT_NAMES, ...MODEL_SHORT_NAMES.map((name) => `claude-${name}`)]);
 const MODEL_ENV_KEYS = Object.freeze(MODEL_SHORT_NAMES.map((name) => `ANTHROPIC_DEFAULT_${name.toUpperCase()}_MODEL`));
 const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
 // Codex's own connected apps ("apps", ChatGPT's connectors in Codex) are off in every Codex launch
@@ -164,13 +168,17 @@ function addDenyRules(settings, rules) {
 }
 
 // The model keys above, for a launch's settings. A key the launch's own settings already hold stays:
-// they come from Mako too, and may be narrower.
+// they come from Mako too, and may be narrower. One of the wrong form refuses: Claude Code can drop a
+// settings text it finds invalid, and the fence hook and the deny rules are in the same one.
 function addModelKeys(settings) {
   if (settings.env === undefined) settings.env = {};
   if (!isPlainObject(settings.env)) fail('The launch settings have a malformed env entry.');
   settings.env = { ...Object.fromEntries(MODEL_ENV_KEYS.map((key) => [key, ''])), ...settings.env };
+  const names = (list) => list.length > 0 && list.every((name) => typeof name === 'string' && name);
   if (settings.modelOverrides === undefined) settings.modelOverrides = Object.fromEntries(MODEL_FULL_NAMES.map((name) => [name, name]));
-  if (settings.availableModels === undefined) settings.availableModels = [...MODEL_SHORT_NAMES];
+  else if (!isPlainObject(settings.modelOverrides) || !names(Object.values(settings.modelOverrides))) fail('The launch settings have a malformed modelOverrides entry.');
+  if (settings.availableModels === undefined) settings.availableModels = [...MODEL_ALLOWED];
+  else if (!Array.isArray(settings.availableModels) || !names(settings.availableModels)) fail('The launch settings have a malformed availableModels entry.');
 }
 
 /**
@@ -178,7 +186,8 @@ function addModelKeys(settings) {
  *   settings:  the role's own settings (its fence hook), or none
  *   denyRules: extra deny rules for the same `--settings` (the safe-phrase rules)
  *   ownModel:  true for a launch in a project's folder: its settings file can't change the model (#1261).
- *              Claude Video Scout leaves it out: it reads no project settings (`--setting-sources ''`).
+ *              Claude Video Scout and the Composer pane leave it out: they read no project settings
+ *              (`--setting-sources ''`, `--restricted`).
  * Returns { flags, env, settings }. Throws if the role's settings already claim an apps key.
  */
 function appsOffLaunch({ settings, denyRules = [], ownModel = false } = {}) {
@@ -307,6 +316,7 @@ module.exports = {
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,
+  MODEL_ALLOWED,
   MODEL_ENV_KEYS,
   MODEL_FULL_NAMES,
   MODEL_SHORT_NAMES,

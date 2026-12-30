@@ -4,8 +4,10 @@
 // Issue #1261: can a project's own settings file change the model Mako asked for? Starts a REAL Claude
 // Code (`-p`, no window) in made-up project folders, with the settings connector-launch.js gives every
 // Claude pane, and reads which model it asks a stand-in service on this machine for. Nothing is signed
-// in, paid for or sent anywhere. Each case runs twice: with Mako's model keys the asked model must run,
-// and without them at least one short name must move, or the case proves nothing.
+// in, paid for or sent anywhere. Each case runs twice: with Mako's model keys the model must be the one a
+// project without settings gets, and without them at least one must move, or the case proves nothing.
+// It also fails when a short name runs on a model that MODEL_FULL_NAMES doesn't list yet: then a
+// project could move that one again.
 // Not covered: a pane's own terminal, and a `claude` typed by hand in a pane.
 
 const fs = require('fs');
@@ -16,14 +18,21 @@ const helpers = require('../helper-programs');
 const { appsOffLaunch, MODEL_ENV_KEYS, MODEL_FULL_NAMES } = require('../connector-launch');
 
 const CLAUDE = process.argv[2];
-const ASKED = ['opus', 'sonnet', 'fable'];
+const ASKED = ['opus', 'sonnet', 'fable', 'haiku'];
 const HAIKU = MODEL_FULL_NAMES.find((n) => n.startsWith('claude-haiku-'));
-const toHaiku = (names) => Object.fromEntries(names.filter((n) => n !== HAIKU).map((n) => [n, HAIKU]));
+const OPUS = MODEL_FULL_NAMES.find((n) => n.startsWith('claude-opus-'));
+// Every model moved to Haiku, and Haiku to Opus.
+const moved = (names, isHaiku) => Object.fromEntries(names.map((n) => [n, isHaiku(n) ? OPUS : HAIKU]));
+const movedEnv = moved(MODEL_ENV_KEYS, (n) => n.includes('HAIKU'));
+const movedNames = moved(MODEL_FULL_NAMES, (n) => n === HAIKU);
+// Older full names: beside a short name in one list, a full name would narrow the short one to it.
+const OLDER = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5'];
 const PROJECTS = {
-  availableModels: { availableModels: ['haiku'] },
-  env: { env: toHaiku(MODEL_ENV_KEYS) },
-  modelOverrides: { modelOverrides: toHaiku(MODEL_FULL_NAMES) },
-  'all three': { availableModels: ['haiku'], env: toHaiku(MODEL_ENV_KEYS), modelOverrides: toHaiku(MODEL_FULL_NAMES) },
+  'availableModels (short)': { availableModels: ['haiku'] },
+  'availableModels (older full names)': { availableModels: OLDER },
+  env: { env: movedEnv },
+  modelOverrides: { modelOverrides: movedNames },
+  'all three': { availableModels: OLDER, env: movedEnv, modelOverrides: movedNames },
 };
 
 function streamed(model) {
@@ -75,9 +84,12 @@ async function modelsAsked(project, model, ownModel) {
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
       child.on('error', reject);
-      child.on('close', (code) => resolve({ code, out }));
+      child.on('close', (code, signal) => resolve({ code, signal, out }));
     });
-    if (end.code !== 0 || !asked.size) throw new Error(`Claude Code did not run (exit ${end.code}): ${end.out.trim().slice(0, 300)}`);
+    if (end.code !== 0 || !asked.size) {
+      const why = end.signal ? `ended by ${end.signal}, most likely after 40 s` : `exit ${end.code}, ${asked.size ? 'after' : 'without'} asking for a model`;
+      throw new Error(`Claude Code did not run as expected (--model ${model}, Mako's keys ${ownModel ? 'on' : 'off'}, project ${JSON.stringify(project)}): ${why}: ${end.out.trim().slice(0, 300)}`);
+    }
     return [...asked];
   } finally {
     server.closeAllConnections();
@@ -89,17 +101,20 @@ async function modelsAsked(project, model, ownModel) {
 async function main() {
   if (!CLAUDE || !path.isAbsolute(CLAUDE)) throw new Error('usage: node app/e2e/real-claude-models.js <full path to a claude program>');
   let failed = 0;
+  const say = (ok, text) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); };
+  const expected = {};
+  for (const model of ASKED) {
+    const own = await modelsAsked({}, model, true);
+    expected[model] = (await modelsAsked({}, model, false)).join(', ');
+    say(own.join(', ') === expected[model], `no project settings: --model ${model} runs ${own.join(', ')}`);
+    for (const full of own) if (!MODEL_FULL_NAMES.includes(full)) say(false, `add ${full} to MODEL_FULL_NAMES in app/connector-launch.js`);
+  }
   for (const [name, project] of Object.entries(PROJECTS)) {
     const runs = await Promise.all(ASKED.map(async (model) => ({
-      model, bare: await modelsAsked(project, model, false), own: await modelsAsked(project, model, true),
+      model, bare: (await modelsAsked(project, model, false)).join(', '), own: (await modelsAsked(project, model, true)).join(', '),
     })));
-    const right = (model, got) => got.every((m) => m.startsWith(`claude-${model}-`));
-    for (const r of runs) {
-      const ok = right(r.model, r.own);
-      if (!ok) failed += 1;
-      console.log(`${ok ? 'ok  ' : 'FAIL'} project sets ${name}: --model ${r.model} runs ${r.own.join(', ')} (without Mako's keys: ${r.bare.join(', ')})`);
-    }
-    if (runs.every((r) => right(r.model, r.bare))) { failed += 1; console.log(`FAIL project sets ${name}: it changes nothing without Mako's keys either, so this proves nothing`); }
+    for (const r of runs) say(r.own === expected[r.model], `project sets ${name}: --model ${r.model} runs ${r.own} (without Mako's keys: ${r.bare})`);
+    if (runs.every((r) => r.bare === expected[r.model])) say(false, `project sets ${name}: it moves nothing without Mako's keys either, so this proves nothing`);
   }
   console.log(failed ? `${failed} failed` : 'all as asked');
   process.exitCode = failed ? 1 : 0;
