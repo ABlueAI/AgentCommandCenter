@@ -5,10 +5,10 @@
 // real dispatch core's editLane, with a stand-in adapter and send path. Model-free.
 
 const { createDispatchCore } = require('./dispatch-server');
-const { applyEdit, editLines, BLUE_REASON, EDIT_LINES_MAX } = require('./plan-edit');
+const { applyEdit, editLines, modelsFor, BLUE_REASON, EDIT_LINES_MAX } = require('./plan-edit');
 const { MAX_SEND_CHARS } = require('./adapters');
 const spotlight = require('../spotlight');
-const { laneCheck } = require('./dispatch-policy');
+const { laneCheck, modelRule } = require('./dispatch-policy');
 const { effectiveMode } = require('../build-mode');
 
 let passed = 0, failed = 0;
@@ -21,6 +21,7 @@ const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude
 const PLAN = (lanes) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const plain = (lanes, started) => ({ plan_id: 'p1', lanes: new Map(lanes.map((l) => [l.lane_id, l])), started: new Map(started || []), lane_check: laneCheck(lanes) });
+const policyRefuses = (model) => modelRule({ provider: 'claude', model, effort: 'high' });
 const code = (r) => r && r.refusal && r.refusal.code;
 
 function rig(o) {
@@ -47,10 +48,11 @@ function rig(o) {
   });
   const propose = async (lanes) => (await core.handle('c1', 'propose_plan', PLAN(lanes))).ok.plan_id;
   const start = (plan, lane) => core.handle('c1', 'start_pane', { plan_id: plan, lane_id: lane || 'l1' });
+  const approve = (plan, edits, o2) => { try { core.approve({ caller_id: 'c1', plan_id: plan, lane_id: 'l1', kind: 'start', edits, ...o2 }); return 'approved'; } catch (e) { return e.code; } };
   const edit = async (plan, changes, lane, caller) => {
     try { return await core.editLane({ caller_id: caller || 'c1', plan_id: plan, lane_id: lane || 'l1', changes }); } catch (e) { return { refusal: { code: e.code, reason: e.message } }; }
   };
-  return { core, starts, sent, events, propose, start, edit };
+  return { core, starts, sent, events, propose, start, edit, approve };
 }
 
 async function main() {
@@ -102,6 +104,12 @@ async function main() {
     const half = applyEdit(bad, 'l1', { files: ['app/a.js'] });
     assert(half.lane_check && half.lane_check.ok === false, 'an edit that takes away half of an old conflict is kept, and the plan still can\'t start');
     assert(applyEdit(bad, 'l1', { files: ['app/c.js'] }).lane_check.ok === true, 'an edit that takes the whole conflict away clears the lane check');
+  }
+
+  process.stdout.write('What the form may offer\n');
+  {
+    const m = modelsFor('claude');
+    assert(m.length === 2 && m.every((x) => !policyRefuses(x)) && modelsFor('codex').length === 0 && modelsFor('gemini').length === 0, 'the models the launcher can start and the rule allows; none for a Codex review');
   }
 
   process.stdout.write('What a brief carries\n');
@@ -162,8 +170,24 @@ async function main() {
     assert(e1.approvals_dropped.join() === 'start' && events.find((e) => e.type === 'plan_edited').approvals_dropped.join() === 'start', 'the answer and the event say which yes was dropped');
     assert(code(await start(id)) === 'tier_needs_start' && starts.length === 0, 'a "start" given before the edit no longer counts');
     assert((await start(id, 'l2')).ok !== undefined, 'the other lane keeps its "start"');
-    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start', edits: e1.edits });
     assert((await start(id)).ok !== undefined, 'a "start" given after it does');
+  }
+  {
+    // Issue #1288: an approval counts only for the version of the lane it was given for.
+    const { core, starts, events, propose, start, edit, approve } = rig();
+    const id = await propose([LANE({ tier: 2 }), LANE({ lane_id: 'l2', tier: 2, files: ['app/b.js'] })]);
+    assert(core.laneEdits(id, 'l1') === 0 && core.laneEdits('nope', 'l1') === 0, 'a lane starts at version 0');
+    const e1 = await edit(id, { does: 'something else' });
+    assert(e1.edits === 1 && core.laneEdits(id, 'l1') === 1 && core.laneEdits(id, 'l2') === 0 && events.find((e) => e.type === 'plan_edited').edits === 1, 'an edit counts for its own lane only, in the answer and the event');
+    const was = events.length;
+    for (const [v, what] of [[0, 'the old version'], [undefined, 'no version'], [2, 'a later one'], ['1', 'a text']]) assert(approve(id, v) === 'lane_changed', `a "start" for ${what} is refused`);
+    assert(approve(id, 0, { kind: 'max' }) === 'lane_changed', 'so is a yes to max effort');
+    assert(approve(id, undefined, { lane_id: null }) === 'lane_changed' && code(await start(id, 'l2')) === 'tier_needs_start', 'a "start" for the whole plan approves none of its lanes once one was changed');
+    assert(code(await start(id)) === 'tier_needs_start' && starts.length === 0 && !events.slice(was).some((e) => e.type === 'approved'), 'a refused approval leaves nothing behind');
+    await edit(id, { check: 'by eye' });
+    assert(approve(id, 1) === 'lane_changed' && approve(id, 2) === 'approved' && (await start(id)).ok !== undefined, 'a second edit needs its own "start"');
+    assert(code(await edit(id, { does: 'later' })) === 'lane_conflict' && core.laneEdits(id, 'l1') === 2, 'a refused edit is no new version');
   }
   {
     const { core, propose, start, edit } = rig();

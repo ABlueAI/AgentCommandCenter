@@ -22,6 +22,7 @@ const { sliceWhole } = require('../slice-whole');
 const spotlight = require('../spotlight');
 const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
+const { MODEL_TO_PTY } = require('./lane-pty-opts');
 
 const EDITABLE = Object.freeze(['does', 'files', 'check', 'context', 'model', 'effort', 'tier']);
 const TEXTS = Object.freeze(['does', 'check', 'context']);
@@ -85,6 +86,11 @@ function applyEdit(plan, laneId, changes, before) {
   return { lane, fields, lane_check: lc, blueFields };
 }
 
+// The models the form behind the card's Edit button offers: what the launcher can start and the model
+// rule lets pass. A Codex review keeps the model it was planned with, so it gets none.
+const modelsFor = (provider) => (provider === 'claude'
+  ? Object.keys(MODEL_TO_PTY).filter((model) => !policy.modelRule({ provider, model, effort: 'high' })) : []);
+
 const LABELS = Object.freeze({ does: 'What to do', files: 'Files you may write', check: 'How it is checked', context: 'Context' });
 
 const HEAD = 'Blue changed this part of the plan by hand. Where the text above says something else, this counts:';
@@ -97,4 +103,4 @@ function editLines(lane, blueFields, spokenSince) {
   return ['', spokenSince === true ? HEAD_SPOKEN : HEAD, ...mine.map((k) => `- ${LABELS[k]}: ${value(k)}`)];
 }
 
-module.exports = { applyEdit, editLines, EDITABLE, BLUE_REASON, EDIT_LINES_MAX };
+module.exports = { applyEdit, editLines, modelsFor, EDITABLE, BLUE_REASON, EDIT_LINES_MAX };

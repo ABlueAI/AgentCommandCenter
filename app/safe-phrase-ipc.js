@@ -11,14 +11,16 @@
 //   safe-phrase-status          -> { ok, state, set, usable, reason, lockedUntil, triesLeft }
 //   safe-phrase-set   (p, c)    -> the first phrase; refused once one is set (needs Hello)
 //   safe-phrase-reset (p, c)    -> a new phrase after Windows Hello
-//   safe-phrase-approve (scope, p) -> one lane's approval: scope { kind: 'start', plan_id, lane_id }
-//                                  or { kind: 'restart', task_id, lane_id }
+//   safe-phrase-approve (scope, p) -> one lane's approval: scope { kind: 'start', plan_id, lane_id, edits }
+//                                  or { kind: 'restart', task_id, lane_id }. `edits`:
+//                                  how many times Blue had changed the lane when the window showed
+//                                  it (0 when left out); another version is refused (issue #1288)
 
 const MAX_INPUT_CHARS = 1024;
 
 function createSafePhraseIpc(deps) {
   const d = deps || {};
-  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal']) {
+  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal', 'laneEdits']) {
     if (typeof d[name] !== 'function') throw new Error(`safe-phrase-ipc: ${name} must be a function.`);
   }
 
@@ -81,7 +83,17 @@ function createSafePhraseIpc(deps) {
     const clean = { kind: scope.kind, plan_id: scope.plan_id, task_id: scope.task_id, lane_id: scope.lane_id };
     const c = core('approval');
     if (c.refusal) return c.refusal;
-    return guarded('approval', () => c.s.approve(clean, phrase));
+    return guarded('approval', () => {
+      // Checked in the same turn as the approval begins; an edit made while the phrase is being
+      // checked takes the approval back in the core (phraseUsed).
+      const now = clean.kind === 'start' ? d.laneEdits(clean.plan_id, clean.lane_id) : 0;
+      if (now !== (scope.edits === undefined ? 0 : scope.edits)) {
+        const reason = 'the lane was changed after this window opened; close it and look at the lane again';
+        d.logRefusal(`[safe-phrase] approval refused: ${reason}`);
+        return { ok: false, code: 'lane_changed', reason };
+      }
+      return c.s.approve(clean, phrase);
+    });
   }
 
   return { handleStatus, handleSet, handleReset, handleApprove };

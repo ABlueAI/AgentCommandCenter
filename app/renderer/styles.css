@@ -780,6 +780,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-stage-live { flex: 1 1 12em; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
+/* S80: the form behind the plan card's Edit button: one box under its label, as wide as the card. */
+.mk-plan-edit { display: flex; flex-direction: column; gap: 4px; }
+.mk-plan-edit label { margin-top: 8px; }
+.mk-plan-edit textarea { resize: vertical; }
+.mk-plan-edit .mk-card-actions { margin-top: 8px; }
 /* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is
    the field's one in-flow block, and in-flow blocks paint below positioned siblings, so no z-index
    is needed (the Dockview block's guard allows none here). It takes drag, wheel zoom and

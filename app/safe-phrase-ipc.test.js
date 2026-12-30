@@ -34,6 +34,7 @@ function rig(o = {}) {
     assessSender: (e) => (e && e.trusted ? { ok: true } : { ok: false, reason: 'untrusted IPC sender' }),
     getSafePhrase: o.getSafePhrase || (() => core),
     logRefusal: (l) => r.refusals.push(l),
+    laneEdits: o.laneEdits || (() => 0),
   });
   return r;
 }
@@ -74,6 +75,26 @@ async function main() {
     assert((await r2.ipc.handleReset(OK, OTHER, OTHER)).code === 'hello_refused', 'a cancelled Hello refuses the reset through IPC');
   }
 
+  process.stdout.write('\na window opened for an older version of the lane (issue #1288)\n');
+  {
+    let edits = 0; const asked = [];
+    const r = rig({ laneEdits: (p, l) => { asked.push(`${p}/${l}`); return edits; } });
+    await r.ipc.handleSet(OK, PHRASE, PHRASE);
+    const ask = (more, phrase) => r.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l', ...more }, phrase || PHRASE);
+    edits = 1;
+    const old = await ask({ edits: 0 });
+    assert(old.ok === false && old.code === 'lane_changed' && /look at the lane again/.test(old.reason) && asked[0] === 'p/l', 'the right phrase approves nothing once the lane was changed, and says why');
+    assert((await ask({})).code === 'lane_changed' && (await ask({ edits: '1' })).code === 'lane_changed', 'no version, or a text for one, counts as another version');
+    assert(!r.logs.some((l) => /approved/.test(l)) && r.refusals.some((l) => /lane was changed/.test(l)) && !r.refusals.join().includes('harbour'), 'nothing was approved; Logs name the refusal, never the phrase');
+    await ask({ edits: 0 }, OTHER); await ask({ edits: 0 }, OTHER); await ask({ edits: 0 }, OTHER);
+    assert(r.ipc.handleStatus(OK).triesLeft === 3, 'a phrase typed for the old version is no wrong try');
+    assert((await ask({ edits: 1 })).ok === true, 'a window opened for the new version approves');
+    assert((await r.ipc.handleApprove(OK, { kind: 'restart', task_id: 't', lane_id: 'l' }, PHRASE)).ok === true, 'a restart has no version');
+    const broken = rig({ laneEdits: () => { throw new Error('boom'); } });
+    await broken.ipc.handleSet(OK, PHRASE, PHRASE);
+    assert((await broken.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l' }, PHRASE)).ok === false, 'a version that can\'t be read approves nothing');
+  }
+
   process.stdout.write('\nbad input and a broken core are refused, never echoed\n');
   {
     const r = rig();
@@ -102,6 +123,7 @@ async function main() {
       assert(main.includes(`ipcMain.handle('${ch}', (e`) && main.includes(`safePhraseIpc.handle`), `main.js answers ${ch} through safe-phrase-ipc.js`);
     }
     assert(/assessSender: \(e\) => launcherGate\.assess\(e\),\s*getSafePhrase,/.test(main), 'with the shared trusted-sender gate');
+    assert(/laneEdits: \(planId, laneId\) => composerApp\.laneEdits\(planId, laneId\),\n\}\);/.test(main), 'and the Composer\'s own count of a lane\'s edits');
     assert(main.indexOf('safePhrase = createAppSafePhrase()') > main.indexOf('loadStoredCredentials(); // decrypt stored credentials before any PTY can launch'), 'the safe phrase opens at start-up, after the credential store');
     assert(/decrypt: \(buf\) => safeStorage\.decryptString\(buf\)/.test(main) && /encrypt: \(text\) => safeStorage\.encryptString\(text\)/.test(main), 'the hash is encrypted with safeStorage');
     assert(/s\.safePhraseDigest = digest; saveSecure\(s\)/.test(main), 'the digest on record lives in secure.json');

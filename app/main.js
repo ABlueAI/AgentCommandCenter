@@ -1643,6 +1643,7 @@ const safePhraseIpc = createSafePhraseIpc({
   assessSender: (e) => launcherGate.assess(e),
   getSafePhrase,
   logRefusal: (line) => tlog(line, 'error'),
+  laneEdits: (planId, laneId) => composerApp.laneEdits(planId, laneId),
 });
 ipcMain.handle('safe-phrase-status', (e) => safePhraseIpc.handleStatus(e));
 ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSet(e, phrase, confirm));
@@ -3610,6 +3611,8 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// V3: Blue's change to one worker before it starts, its own fixed IPC call (sender checked first).
+handleTrustedIpc('composer-plan-edit', (input) => composerApp.editLane(input));
 // S80 part 2c (d): a worker's questions (composer/worker-wiring.js) and Blue's answer, each its own
 // fixed IPC call (sender checked first). The question is the worker's text: data for the card, never
 // logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).

@@ -207,6 +207,7 @@ function createDispatchCore(deps) {
   const stopped = new Set(); // pane ids stopped by the write check
   const blueFields = new Map(); // `${plan}\0${lane}` -> the lane's fields Blue changed on the plan card (editLane)
   const editedAt = new Map(); // the same key -> tick of the lane's latest edit
+  const editCount = new Map(); // the same key -> how many edits the lane has had; an approval names the one it was given for
   const blueSpokeAt = new Map(); // caller_id -> tick of Blue's latest words to that Composer (noteInput)
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
@@ -333,6 +334,8 @@ function createDispatchCore(deps) {
 
   // -------------------------------------------------------------------------------------------
   // The tools. Each takes (caller, args already checked against the input schema).
+
+  const laneEdits = (planId, laneId) => editCount.get(`${planId}\u0000${laneId}`) || 0;
 
   // S79: the phrase approval for a lane is used up once its Tier 3 start went through, and as its
   // Tier 3 re-brief is sent (before the send's first await, like the start approval, so two
@@ -983,6 +986,8 @@ function createDispatchCore(deps) {
     clearContext,
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
+    // Issue #1288: how many edits a lane has had, for the safe phrase's window (safe-phrase-ipc.js).
+    laneEdits,
     // V3, Blue's own click: change fields of one lane that hasn't started (plan-edit.js has the rules).
     // It runs in the same chain as the starts, so no start is halfway through while the lane changes.
     // Every approval given for the lane was for the old text, so all of them go: "start", max and the
@@ -1003,8 +1008,10 @@ function createDispatchCore(deps) {
         plan.lane_check = r.lane_check;
         blueFields.set(key, r.blueFields);
         editedAt.set(key, ++tick);
-        onEvent({ type: 'plan_edited', caller_id: caller, plan_id: planId, lane_id: laneId, fields: r.fields, lane: r.lane, lane_check: r.lane_check, approvals_dropped: dropped });
-        return { lane: r.lane, fields: r.fields, lane_check: r.lane_check, approvals_dropped: dropped };
+        const edits = laneEdits(planId, laneId) + 1;
+        editCount.set(key, edits);
+        onEvent({ type: 'plan_edited', caller_id: caller, plan_id: planId, lane_id: laneId, fields: r.fields, lane: r.lane, lane_check: r.lane_check, approvals_dropped: dropped, edits });
+        return { lane: r.lane, fields: r.fields, lane_check: r.lane_check, approvals_dropped: dropped, edits };
       });
       startChain = run.catch(() => {});
       return run;
@@ -1028,14 +1035,18 @@ function createDispatchCore(deps) {
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
-    // (Opus 5.5 at max for that lane).
-    approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {
+    // (Opus 5.5 at max for that lane). `edits` (issue #1288): how many edits the lane had when Blue saw
+    // it, 0 when left out. An approval for another version is refused, and nothing is approved.
+    approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind, edits }) {
       if (kind !== 'start' && kind !== 'max') throw new TypeError('approve: kind is start or max');
       const plan = callerState(caller).plans.get(planId);
       if (!plan) throw new Refused('unknown_plan');
       const ids = laneId ? [laneId] : [...plan.lanes.keys()];
       for (const id of ids) {
         if (!plan.lanes.has(id)) throw new Refused('unknown_plan', `no lane ${id}`);
+        if (laneEdits(planId, id) !== (edits === undefined ? 0 : edits)) throw new Refused('lane_changed');
+      }
+      for (const id of ids) {
         const key = `${planId}\u0000${id}`;
         approvals.set(key, { ...(approvals.get(key) || {}), [kind]: ++tick });
       }

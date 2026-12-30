@@ -72,6 +72,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 |---|---|
 | `invalid_arguments` | the call did not match its schema |
 | `unknown_repo`, `unknown_pane`, `unknown_plan` | the id names nothing this Composer has |
+| `lane_changed` | an approval given for a version of the lane that Blue's own edit has replaced (app-only) |
 | `pty_write_failed` | (#851) the pane has not been seen to close, but typing into it failed; whether any of it reached the pane is not known. A write to a pane that has closed stays `unknown_pane`. Not the event log's `write_failed` problem kind below |
 | `thread_not_sendable` | the pane is waiting on Blue; nothing is typed into it |
 | `submit_not_confirmed` | the brief was pasted but the submit wasn't confirmed after the retries |
@@ -363,8 +364,14 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   the lane then carries the texts and files Blue changed (at most 1,000 characters, or the edit is
   refused): below `blue_words`, which can be the old request, or above them once Blue has spoken since
   the edit (`noteInput('blue')`), with a line saying that a repeat of the first request doesn't undo the
-  edit and a new request does. The Composer isn't told of the edit. The core sends `plan_edited`. Nothing calls it until the plan card
-  has its form.
+  edit and a new request does. The Composer isn't told of the edit. The core sends `plan_edited`. The window
+  reaches it through `composer-plan-edit` (`cc.composerPlanEdit`), and `renderer/plan-edit-form.js` is
+  the form behind the card's Edit button; `modelsFor(provider)` gives the models it offers. Nothing
+  opens the form until the plan card does.
+- **Which version an approval is for** (issue #1288): the core counts a lane's edits (`edits` in
+  `editLane`'s answer and in `plan_edited`; 0 for a lane never edited). `approve` and the phrase
+  window's scope carry the count the card showed, 0 when left out. Another count refuses with
+  `lane_changed` and approves nothing; a whole-plan approval refuses once any of its lanes was edited.
 
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
