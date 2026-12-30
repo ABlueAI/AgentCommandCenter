@@ -122,17 +122,18 @@ function scalar(raw) {
   return v;
 }
 
-// Front matter between the first two "---" lines: "key: value" pairs only.
+// Front matter between the first two "---" lines: "key: value" pairs only. `front` is that text as it
+// stands, for topics.js, so both read the same lines.
 function frontMatter(text) {
   const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t);
   const fields = {};
-  if (!m) return { fields, body: t };
+  if (!m) return { fields, front: '', body: t };
   for (const line of m[1].split(/\r?\n/)) {
     const kv = vaultCore.fieldLine(line);
     if (kv) fields[kv.key] = scalar(kv.value);
   }
-  return { fields, body: t.slice(m[0].length) };
+  return { fields, front: m[1], body: t.slice(m[0].length) };
 }
 
 // Issue #1052: one line of a decisions list, in linear time. The single patterns these replace took

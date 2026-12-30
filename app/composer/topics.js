@@ -26,6 +26,7 @@
 
 const nodePath = require('path');
 const { frontMatter, clean, localDate } = require('./vault-knows');
+const { RepoName } = require('./contracts').schemas;
 
 const TOPICS_DIR = 'Mako/Topics';
 const INDEX_FILE = 'Mako/Topics.md';
@@ -37,8 +38,10 @@ const MAX_NEXT = 300;
 const MAX_SESSIONS = 20;
 const MAX_TOPICS = 500;
 const SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const REPO_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const HOLDER_RE = /^[A-Za-z0-9 _.-]{1,40}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// A project's name by the Composer's own rule, so a topic takes every project a lane can have.
+const isRepo = (v) => RepoName.safeParse(v).success;
 
 const REASON = Object.freeze({
   NOT_A_PHRASE: 'not-a-topic-phrase',
@@ -88,7 +91,8 @@ function quoted(v, max) {
   return JSON.stringify(oneLine(v, max));
 }
 
-function renderFront(t) {
+// `extra`: the lines of properties Blue added in Obsidian (extraFront), kept as he typed them.
+function renderFront(t, extra = []) {
   return [
     '---',
     `mako-topic: ${t.slug}`,
@@ -100,6 +104,7 @@ function renderFront(t) {
     `opened: ${t.opened || ''}`,
     `closed: ${t.closed || ''}`,
     `sessions: ${(t.sessions || []).join(', ')}`,
+    ...extra,
     '---',
   ].join('\n');
 }
@@ -120,34 +125,66 @@ function newBody(t) {
   ].join('\n');
 }
 
+// The front-matter lines that are not the app's own fields: Blue's properties (tags, a comment), with
+// the indented or "- " lines that belong to them. One of the app's fields spread over several lines is
+// `spread`, since only its first line is ever read. The keys read as vault-knows.js frontMatter reads them.
+const OWN_FIELDS = new Set(['mako-topic', 'name', 'repo', 'state', 'next', 'holder', 'opened', 'closed', 'sessions']);
+function extraFront(front) {
+  const extra = [];
+  let own = null;
+  for (const line of front.split(/\r?\n/)) {
+    const key = /^([A-Za-z][\w-]*):/.exec(line);
+    if (key) own = OWN_FIELDS.has(key[1]) ? key[1] : null;
+    else if (own && /^(?:\s+\S|-\s)/.test(line)) return { extra, spread: own };
+    else if (/^\S/.test(line) && !/^-\s/.test(line)) own = null;
+    if (!own) extra.push(line);
+  }
+  return { extra, spread: null };
+}
+
 // Front matter -> a topic, or { problem } naming what is wrong.
 function parseTopic(text, fileSlug) {
-  const { fields, body } = frontMatter(text);
+  const { fields, front, body } = frontMatter(text);
   if (!fields['mako-topic']) return { problem: 'no mako-topic field' };
   if (fields['mako-topic'] !== fileSlug) return { problem: 'mako-topic does not match the file name' };
+  const { extra, spread } = extraFront(front);
+  if (spread) return { problem: `"${spread}" is written over more than one line` };
   const state = STATES.includes(fields.state) ? fields.state : null;
   if (!state) return { problem: `unknown state "${clean(fields.state || '', 30)}"` };
   const sessions = String(fields.sessions || '').split(',').map((s) => s.trim()).filter(Boolean);
   const bad = sessions.find((s) => !SESSION_RE.test(s));
   if (bad) return { problem: 'a session ID is not a lower-case UUID' };
+  if (sessions.length > MAX_SESSIONS) return { problem: `more than ${MAX_SESSIONS} sessions` };
+  // A value typed by hand that Mako can't use is a problem to name: read as empty, it would be erased
+  // from the note at the next save.
+  const { repo = '', holder = '', opened = '', closed = '' } = fields;
+  const typed = (v) => `"${clean(v, 60)}"`;
+  if (repo && !isRepo(repo)) return { problem: `the repo ${typed(repo)} is not a project folder's name` };
+  for (const [field, words, max] of [['name', 'name', MAX_NAME], ['next', 'next step', MAX_NEXT]]) {
+    if (clean(fields[field] || '', Infinity).length > max) return { problem: `the ${words} is longer than ${max} characters` };
+  }
+  if (holder && !HOLDER_RE.test(holder)) return { problem: `the holder ${typed(holder)} is longer than 40 characters or has characters Mako does not use` };
+  if (opened && !DAY_RE.test(opened)) return { problem: `the opened date ${typed(opened)} is not written like 2026-12-31` };
+  if (closed && !DAY_RE.test(closed)) return { problem: `the closed date ${typed(closed)} is not written like 2026-12-31` };
   return {
     topic: {
       slug: fileSlug,
       name: clean(fields.name || fileSlug, MAX_NAME),
-      repo: REPO_RE.test(fields.repo || '') ? fields.repo : '',
+      repo,
       state,
       next: clean(fields.next || '', MAX_NEXT),
-      holder: HOLDER_RE.test(fields.holder || '') ? fields.holder : '',
-      opened: /^\d{4}-\d{2}-\d{2}$/.test(fields.opened || '') ? fields.opened : '',
-      closed: /^\d{4}-\d{2}-\d{2}$/.test(fields.closed || '') ? fields.closed : '',
-      sessions: sessions.slice(0, MAX_SESSIONS),
+      holder,
+      opened,
+      closed,
+      sessions,
       link: `${TOPICS_DIR}/${fileSlug}.md`,
     },
     body,
+    extra,
   };
 }
 
-function renderIndex(topics) {
+function renderIndex(topics, problems = []) {
   const open = topics.filter((t) => t.state !== 'done');
   const out = [
     '# Topics',
@@ -166,6 +203,12 @@ function renderIndex(topics) {
     if (t.holder) parts.push(`held by ${t.holder}`);
     if (t.sessions.length) parts.push(`${t.sessions.length} session${t.sessions.length === 1 ? '' : 's'}`);
     out.push(`- ${parts.join(' · ')}`);
+  }
+  // Named, so a topic whose note needs correcting is not taken for one that doesn't exist. What is
+  // wrong with it stands in "What Mako knows".
+  if (problems.length) {
+    out.push('', '## Could not be read', '');
+    for (const p of problems) out.push(`- ${oneLine(p.file, 200).replace(/[[\]|]/g, ' ')}`);
   }
   out.push('');
   return out.join('\n');
@@ -248,8 +291,8 @@ function createTopics(deps) {
     return { ok: true, topics, problems };
   }
 
-  function writeIndex(root, topics) {
-    return writeAtomic(abs(root, INDEX_FILE), renderIndex(topics));
+  function writeIndex(root, all) {
+    return writeAtomic(abs(root, INDEX_FILE), renderIndex(all.topics, all.problems));
   }
 
   // Makes Mako/Topics.md match the notes again. A note can be saved while its index write fails (a
@@ -258,7 +301,7 @@ function createTopics(deps) {
   function reconcileIndex(root) {
     const all = list();
     if (!all.ok) return all;
-    const want = renderIndex(all.topics);
+    const want = renderIndex(all.topics, all.problems);
     const file = abs(root, INDEX_FILE);
     let have = null;
     try {
@@ -268,8 +311,8 @@ function createTopics(deps) {
       if (!e || e.code !== 'ENOENT') have = null; // unreadable: written again below
     }
     if (have === want) return { ok: true, repaired: false };
-    if (have === null && !all.topics.length) return { ok: true, repaired: false };
-    const w = writeIndex(root, all.topics);
+    if (have === null && !all.topics.length && !all.problems.length) return { ok: true, repaired: false };
+    const w = writeIndex(root, all);
     return w.ok ? { ok: true, repaired: true } : w;
   }
 
@@ -281,17 +324,17 @@ function createTopics(deps) {
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { problem: e && e.code ? e.code : 'unreadable' }; }
     const p = parseTopic(text, slug);
-    return p.problem ? { problem: p.problem } : { topic: p.topic, body: p.body, file };
+    return p.problem ? { problem: p.problem } : { topic: p.topic, body: p.body, extra: p.extra, file };
   }
 
   // Writes one topic and the index. `body` is kept as it is (Decisions, Next, Unsure are the
-  // Composer's and Blue's text); only the front matter is the app's.
-  function save(root, dir, topic, body) {
-    const w = writeAtomic(path.join(dir, `${topic.slug}.md`), `${renderFront(topic)}\n${body}`);
+  // Composer's and Blue's text), and so is `extra`; only the app's own fields are rewritten.
+  function save(root, dir, topic, body, extra) {
+    const w = writeAtomic(path.join(dir, `${topic.slug}.md`), `${renderFront(topic, extra)}\n${body}`);
     if (!w.ok) return w;
     const all = list();
     if (!all.ok) return all;
-    const idx = writeIndex(root, all.topics);
+    const idx = writeIndex(root, all);
     if (!idx.ok) return { ok: false, reason: REASON.WRITE, detail: `the topic was saved; the index wasn't (${idx.detail})`, topic };
     return { ok: true, topic };
   }
@@ -315,7 +358,7 @@ function createTopics(deps) {
     const o = opts || {};
     const name = cleanName(rawName);
     if (!name) return { ok: false, reason: REASON.NAME, detail: `a name of 1 to ${MAX_NAME} characters with a letter or digit` };
-    if (o.repo !== undefined && o.repo !== '' && !REPO_RE.test(o.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' };
+    if (o.repo !== undefined && o.repo !== '' && !isRepo(o.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' };
     const slug = slugOf(name);
     const p = prepare(true);
     if (!p.ok) return p;
@@ -326,7 +369,7 @@ function createTopics(deps) {
       if (existing.topic.state !== 'done') return { ok: false, reason: REASON.EXISTS, detail: withIndexError(p, existing.topic.name) };
       // A closed topic with the same name opens again, with its notes and sessions kept.
       const reopened = { ...existing.topic, state: 'working', closed: '', repo: o.repo || existing.topic.repo };
-      const r = save(p.root, p.dir, reopened, existing.body);
+      const r = save(p.root, p.dir, reopened, existing.body, existing.extra);
       return r.ok ? { ...r, reopened: true } : r;
     }
     const count = list();
@@ -351,7 +394,7 @@ function createTopics(deps) {
     const f = find(p, rawName);
     if (!f.ok) return f;
     if (f.topic.state === 'done') return { ok: false, reason: REASON.CLOSED, detail: withIndexError(p, f.topic.name) };
-    return save(p.root, p.dir, { ...f.topic, state: 'done', closed: localDate(d.now()) }, f.body);
+    return save(p.root, p.dir, { ...f.topic, state: 'done', closed: localDate(d.now()) }, f.body, f.extra);
   }
 
   // Changes the app-owned fields: state, next, holder, repo, and the sessions list (add or remove
@@ -367,7 +410,7 @@ function createTopics(deps) {
     if (c.state !== undefined) { if (!STATES.includes(c.state)) return { ok: false, reason: REASON.FIELD, detail: 'state' }; t.state = c.state; t.closed = c.state === 'done' ? (t.closed || localDate(d.now())) : ''; }
     if (c.next !== undefined) { if (typeof c.next !== 'string') return { ok: false, reason: REASON.FIELD, detail: 'next' }; t.next = clean(c.next, MAX_NEXT); }
     if (c.holder !== undefined) { if (!HOLDER_RE.test(c.holder)) return { ok: false, reason: REASON.FIELD, detail: 'holder' }; t.holder = c.holder; }
-    if (c.repo !== undefined) { if (c.repo !== '' && !REPO_RE.test(c.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' }; t.repo = c.repo; }
+    if (c.repo !== undefined) { if (c.repo !== '' && !isRepo(c.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' }; t.repo = c.repo; }
     if (c.addSession !== undefined) {
       if (!SESSION_RE.test(c.addSession)) return { ok: false, reason: REASON.FIELD, detail: 'session' };
       if (!t.sessions.includes(c.addSession)) {
@@ -376,7 +419,7 @@ function createTopics(deps) {
       }
     }
     if (c.removeSession !== undefined) t.sessions = t.sessions.filter((s) => s !== c.removeSession);
-    return save(p.root, p.dir, t, f.body);
+    return save(p.root, p.dir, t, f.body, f.extra);
   }
 
   // A typed or spoken phrase. -> the create/close result, or { ok: false, reason: not-a-topic-phrase }.
