@@ -110,6 +110,15 @@ const git = async (args, cwd) => {
   eq(m2.groups.finished.map((it) => it.label.text), ['S12: the done task'], 'the Finished row carries the PR\'s title, not its branch');
   eq(m2.live.map((it) => [it.status, it.reason, it.prNumber]), [['needs', 'ready-for-review', 20]], 'an open, non-draft PR is "ready for review"');
 
+  process.stdout.write('agent-prs-fallback: the label that says a PR waits on Blue (S81)\n');
+  {
+    const names = (...n) => n.map((name) => ({ name }));
+    eq([F.blueLabel(names('sensitive', 'needs-blue')), F.blueLabel(names('Hold')), F.blueLabel(names('hold', 'needs-blue'))], ['needs-blue', 'hold', 'needs-blue'], 'needs-blue and hold count, in any case; an open question comes first');
+    eq([F.blueLabel(names('waits-for-merge', 'on-hold', 'needs-blue-ish')), F.blueLabel([]), F.blueLabel(undefined), F.blueLabel([null, {}])], ['', '', '', ''], 'no other label counts, and an entry without labels has none');
+    const api = F.fromApi({ number: 5, title: 't', state: 'open', draft: true, labels: names('needs-blue'), head: { ref: 'claude/x', sha: 'a'.repeat(40), repo: { full_name: 'o/r' } } }, 'o', 'r');
+    eq(F.blueLabel(api.labels), 'needs-blue', 'GitHub\'s public API entry keeps its labels for main');
+  }
+
   process.stdout.write('agent-prs-fallback: forks and error branches\n');
   {
     const fork = F.fromApi({ number: 30, title: 'fork', state: 'open', draft: false, head: { ref: 'claude/open-task', sha: 'f'.repeat(40), repo: { full_name: 'someone-else/AgentCommandCenter' } } }, 'ABlueAI', 'AgentCommandCenter');

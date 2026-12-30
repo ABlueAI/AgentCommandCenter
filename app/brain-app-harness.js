@@ -535,6 +535,22 @@ async function scenarioStage() {
     out.verdictDraft = await verdict();
     await run(`state.agentPrs = [{ ...state.agentPrs[0], isDraft: false }]; true`);
     out.verdictReady = await verdict();
+    // S81: the PR gets a label that waits on Blue. The node turns violet, stays so while another
+    // project is selected, and goes back to Working when the agent works again.
+    const heldNode = () => run(`(() => { brainRefresh(); const n = document.querySelector('.mk-node[data-task=' + JSON.stringify(${pid}) + ']'); const c = document.querySelector('#makoBrainRight .mk-chip'); return { state: n && n.dataset.state, sub: n && n.querySelector('.mk-node-sub').textContent, dot: n && getComputedStyle(n.querySelector('.mk-node-dot')).backgroundColor, chip: c && c.textContent, chipColour: c && getComputedStyle(c).color }; })()`);
+    await run(`(() => { const s = document.getElementById('makoStageGroup'); window.__groupSaved = s.value; s.value = 'none'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], waitsOnBlue: 'needs-blue' }]; true`);
+    out.held = await heldNode();
+    out.heldVerdict = await verdict();
+    out.heldOtherProject = await run(`(() => { const r = state.repo; try { state.repo = 'D:\\\\Elsewhere'; brainRefresh(); const n = document.querySelector('.mk-node[data-task=' + JSON.stringify(${pid}) + ']'); return n && n.dataset.state; } finally { state.repo = r; brainRefresh(); } })()`);
+    send('pane-status-view', { paneId: ids[2], state: 'working' });
+    await sleep(100);
+    out.heldWorking = await heldNode();
+    send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+    await sleep(100);
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], waitsOnBlue: '' }]; true`);
+    out.heldAnswered = await heldNode();
+    await run(`(() => { const s = document.getElementById('makoStageGroup'); s.value = window.__groupSaved; s.dispatchEvent(new Event('change')); return true; })()`);
     await run(`agentRefreshFailedFor = state.repo; true`);
     out.verdictFailedRefresh = await verdict();
     await run(`agentRefreshFailedFor = ''; true`);

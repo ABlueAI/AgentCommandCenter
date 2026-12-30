@@ -1007,6 +1007,42 @@ process.stdout.write('\nDOM: a finished card\'s line about its PR that fails cos
   eq(line(), [], 'an empty answer draws no line');
 }
 
+process.stdout.write('\nS81: Held by Blue, the violet node (heldByBlue)\n');
+{
+  const pr = (over) => Object.assign({ number: 9, headRefName: 'claude/x', state: 'OPEN', isDraft: true, headRefOid: 'a'.repeat(40), waitsOnBlue: 'needs-blue' }, over);
+  const input = (prs, over) => Object.assign({ worktree: 'C:/wt/x', repo: 'C:/r', worktrees: [{ path: 'C:/wt/x', branch: 'claude/x', head: 'a'.repeat(40) }], prs, readAt: NOW, githubUrl: '' }, over);
+  const held = (prs, over) => B.heldByBlue(input(prs, over));
+  eq([held([pr()]), held([pr({ isDraft: false, waitsOnBlue: 'hold' })])], [true, true], 'an open PR, draft or not, with a label that waits on Blue');
+  eq([held([pr({ waitsOnBlue: '' })]), held([pr({ waitsOnBlue: undefined })]), held([pr({ state: 'MERGED' })]), held([pr({ state: 'CLOSED' })]), held([])], [false, false, false, false, false], 'no such label, merged, closed, or no PR: not held');
+  eq([held([pr({ state: 'CLOSED', number: 20 }), pr({ waitsOnBlue: '' })]), held([pr({ headRefName: 'claude/other' })])], [false, false], 'only the pane\'s own open PR counts');
+  eq([held([pr()], { worktree: 'C:/r' }), held([pr()], { worktree: '' })], [false, false], 'a pane in the project\'s own folder, or in none, is never held');
+  eq([held(null), held([], { prsNote: 'signed out' }), held([pr()], { worktreesListed: false }), held([pr()], { repo: 'C:/other', worktrees: [] }), held([pr()], { agentsFailed: true }), B.heldByBlue(null)],
+    [null, null, null, null, null, null], 'lists not read, incomplete, or another project\'s: not known, so the caller keeps its last answer');
+  assert(/^NOT READY: PR #9 waits for your answer on GitHub, by its label needs-blue \(list/.test(B.prVerdict(input([pr({ isDraft: false })]))), 'the card\'s line says why, also for a PR marked ready');
+  assert(/^NOT READY: PR #9 is on hold, by its label on GitHub \(list/.test(B.prVerdict(input([pr({ waitsOnBlue: 'hold' })]))), 'and names a hold');
+  assert(B.prVerdict(input([pr({ number: 99999 })])).length <= 200, 'the line fits the card\'s 200 characters');
+  assert(/^PR #9 is merged/.test(B.prVerdict(input([pr({ state: 'MERGED' })]))), 'a label left on a merged PR changes nothing');
+
+  for (const status of ['turn ended', 'idle']) {
+    const t = B.buildTask(pane('h', status, { prHeld: true }), NOW);
+    const card = B.focusTask(t, NOW);
+    eq([t.state, t.word, card.state, card.held, card.heldBy], ['held', 'Held by Blue', 'finished', true, 'Blue'], `${status}: violet, with the finished card's buttons (Open PR), not Pause or Interrupt`);
+  }
+  for (const [status, over] of [['working', {}], ['unknown', { staleFrom: 'working' }], ['unknown', {}], ['attention', { lines: QUESTION_LINES }], ['failed', {}], ['turn ended', { usageResetAt: NOW + MIN }]]) {
+    const bare = B.buildTask(pane('h', status, over), NOW);
+    const t = B.buildTask(pane('h', status, { ...over, prHeld: true }), NOW);
+    eq([t.state, t.word, t.prHeld], [bare.state, bare.word, undefined], `${status} ${JSON.stringify(Object.keys(over))}: its own state shows, never violet`);
+  }
+  eq(B.focusTask(B.buildTask(pane('h', 'turn ended'), NOW), NOW).held, false, 'an ordinary finished card has no such mark');
+
+  const host = new Node('div');
+  const stage = B.createBrainStage({ doc, host, log: () => {}, now: () => NOW, inFocus: F, onKeys: () => {}, onOpenPane: () => {} });
+  stage.update([pane('h1', 'turn ended', { title: 'Write the report', prHeld: true, statusSince: NOW - 12 * MIN }), pane('e1', 'turn ended', { title: 'Other' })]);
+  eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 1 · On agents 0 · Ready 1', 'it counts under "Waiting on you", not under "Ready"');
+  const row = byId(host, 'makoBrainRight').all((n) => n.className === 'mk-side-item' && n.attrs['data-task'] === 'h1').map((n) => n.textContent);
+  assert(row.includes('Write the report · 12 min · Held by Blue'), `and is named in that list (got ${JSON.stringify(row)})`);
+}
+
 process.stdout.write('\nDOM: the finished card\'s Open PR opens the pane\'s PR on Blue\'s own click only (S18)\n');
 {
   const host = new Node('div');

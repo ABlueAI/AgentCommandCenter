@@ -31,7 +31,7 @@ function test(name, run) {
 }
 after(() => process.stdout.write(`gh-hardening: ${passed} passed, ${failed} failed\n`));
 
-const FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository';
+const FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository,labels';
 
 test('pinnedRepo names github.com/OWNER/NAME for every usual GitHub origin', () => {
   for (const url of ['https://github.com/ABlueAI/AgentCommandCenter', 'https://github.com/ABlueAI/AgentCommandCenter.git',

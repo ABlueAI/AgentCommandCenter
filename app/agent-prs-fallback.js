@@ -116,7 +116,17 @@ function fromApi(pr, owner, name) {
   return {
     number: pr.number, title: pr.title, state, isDraft: pr.draft === true ? true : (pr.draft === false ? false : pr.draft),
     headRefName: pr.head.ref, headRefOid: pr.head.sha, isCrossRepository: headRepo !== full,
+    labels: pr.labels,
   };
+}
+
+// S81 (the violet node, "Held by Blue"): the label that says a PR waits on Blue, or ''. AGENTS.md puts
+// `needs-blue` on a PR with an open question for him; `hold` is one he parked. Only this fixed word
+// goes on, never a label's own text. GitHub's label names ignore case.
+const BLUE_LABELS = Object.freeze(['needs-blue', 'hold']);
+function blueLabel(labels) {
+  const names = Array.isArray(labels) ? labels.map((l) => (l && typeof l.name === 'string' ? l.name.toLowerCase() : '')) : [];
+  return BLUE_LABELS.find((name) => names.includes(name)) || '';
 }
 
 // The public API reader, with its own cache and request budget per repository.
@@ -215,5 +225,5 @@ function noteFor(gitRes, apiRes, ownerKnown = true) {
 
 module.exports = {
   PUBLIC_TTL_MS, PUBLIC_REQUESTS, MAX_OPEN_PAGES, DEFAULT_REFS, MERGE_SUBJECT,
-  githubRepoOf, parseMergeLog, readMergedFromGit, fromApi, createPublicPrReader, combine, noteFor,
+  githubRepoOf, parseMergeLog, readMergedFromGit, fromApi, blueLabel, createPublicPrReader, combine, noteFor,
 };

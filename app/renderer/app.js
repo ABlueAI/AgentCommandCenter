@@ -2106,6 +2106,7 @@ function brainInput(id, opts) {
   const s = brainStatus.get(id);
   const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
+    prHeld: brainPrHeld(t), // S81: its PR waits on Blue
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
@@ -2594,6 +2595,18 @@ function brainPrLists(t) {
   return { worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo,
     prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl };
 }
+// The same for the finished card's line and the violet node: after a failed agent refresh the lists
+// count as unread, as Open PR has it.
+function brainPrState(t) {
+  const lists = { ...brainPrLists(t), branch: t.brain.branch };
+  return state.repo && agentRefreshFailedFor === state.repo ? { ...lists, prs: null, agentsFailed: true } : lists;
+}
+// S81: the pane's PR waits on Blue. What Mako can't tell now (null) keeps the pane's last answer.
+function brainPrHeld(t) {
+  const held = window.ccBrainStage.heldByBlue(brainPrState(t));
+  if (held !== null) t.brain.prHeld = held;
+  return t.brain.prHeld === true;
+}
 function startBrainStage() {
   const frame = $('#makoPanel-brain');
   const host = frame && frame.querySelector('.mk-frame-main');
@@ -2632,13 +2645,10 @@ function startBrainStage() {
         // test (d)); main logs open-external's own refusal with its reason.
         }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
       },
-      // S18: the finished card's line about that same PR. After a failed agent refresh the lists count
-      // as unread, as Open PR has it.
+      // S18: the finished card's line about that same PR.
       verdict: (id) => {
         const t = terms.get(id);
-        if (!t) return '';
-        const lists = { ...brainPrLists(t), branch: t.brain.branch };
-        return window.ccBrainStage.prVerdict(state.repo && agentRefreshFailedFor === state.repo ? { ...lists, prs: null, agentsFailed: true } : lists);
+        return t ? window.ccBrainStage.prVerdict(brainPrState(t)) : '';
       },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).

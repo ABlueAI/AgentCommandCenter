@@ -1847,7 +1847,7 @@ const AGENT_PR_TTL_MS = 5 * 60 * 1000;
 const AGENT_PR_LIMIT = 1000;
 const AGENT_PR_MAX_BUFFER = 16 * 1024 * 1024;
 const agentPrCache = new Map(); // folderKey(repo) -> { at, promise }
-const AGENT_PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository';
+const AGENT_PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository,labels';
 // github.com/OWNER/NAME from the repo's origin, read with hardened git. A git failure keeps its own
 // code and words; an origin that is not a github.com repository is refused as origin-not-github (the
 // URL itself is never logged: it can hold a credential).
@@ -1871,6 +1871,8 @@ function prEntryProblem(p) {
   if (typeof p.headRefName !== 'string' || p.headRefName.length === 0 || p.headRefName.length > 255) return 'headRefName';
   if (typeof p.headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(p.headRefOid)) return 'headRefOid';
   if (typeof p.isCrossRepository !== 'boolean') return 'isCrossRepository';
+  // git's own merged entries have no labels; GitHub's always have the list.
+  if (p.labels !== undefined && !(Array.isArray(p.labels) && p.labels.every((l) => l && typeof l.name === 'string'))) return 'labels';
   return null;
 }
 // Fix four, item 3: gh only when it works (on Blue's PC it is signed out for good, BLUE-CHECKLIST.md
@@ -1920,7 +1922,7 @@ function agentPrsKept(repo, list) {
   const prs = list.filter((p) => !p.isCrossRepository).map((p) => {
     const bad = hasControlOrBidi(p.title);
     if (bad) hiddenTitles += 1;
-    return { number: p.number, title: bad ? null : p.title, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid };
+    return { number: p.number, title: bad ? null : p.title, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, waitsOnBlue: agentPrsFallback.blueLabel(p.labels) };
   });
   if (hiddenTitles) {
     tlog(`agent-prs: ${hiddenTitles} PR title(s) of ${path.basename(repo)} hold control or text-direction characters and are not shown`, 'error');

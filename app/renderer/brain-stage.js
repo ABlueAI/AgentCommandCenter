@@ -264,6 +264,7 @@
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
    *          lastOutputAt, usageResetAt, held, lines, staleFrom, failedTries, recovered }
+   * prHeld: S81: true when the pane's open PR waits on Blue (heldByBlue); violet once its turn is over.
    * staleFrom: 'working' when the pane's status aged from working into a stale unknown.
    * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
    * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
@@ -319,6 +320,11 @@
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
     const tries = num(p.failedTries) || 0;
+    // S81: no turn runs and nothing on screen asks him, but the pane's PR waits on Blue. A word that says
+    // more than that state's own (a wait for the usage reset, "Status unknown") stays.
+    if (p.prHeld === true && ((task.state === 'ended' && !(reset !== null && reset > t)) || (task.state === 'idle' && task.word === STATE_INFO.idle.word))) {
+      task.state = 'held'; task.word = STATE_INFO.held.word; task.prHeld = true;
+    }
     const workingNow = task.state === 'working' || staleWorking;
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
@@ -561,6 +567,10 @@
     };
   }
 
+  // Held by Blue with no turn running: the finished card, with Open PR and the line about the PR,
+  // never Pause or Interrupt.
+  function heldAfterTurn(task) { return task.state === 'held' && task.prHeld === true; }
+
   // The In-focus card's state for a task (in-focus-card.js STATES).
   function focusState(task) {
     if (!task) return null;
@@ -568,7 +578,7 @@
     // stalled on failed tries whose turn ended on an error (status `failed`) needs him instead.
     if (task.stalled && task.status !== 'failed') return 'working';
     if (task.state === 'needs') return task.prompt && task.prompt.kind === 'permission' ? 'permission' : 'question';
-    if (task.state === 'ended' || task.state === 'exited') return 'finished';
+    if (task.state === 'ended' || task.state === 'exited' || heldAfterTurn(task)) return 'finished';
     return 'working';
   }
 
@@ -583,10 +593,11 @@
       state,
       queued,
       word: queued ? task.word : '',
+      held: heldAfterTurn(task),
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
       answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
-      heldBy: task.holder, repo: task.repo, role: task.role, model: task.model, authority: task.authority, branch: task.branch,
+      heldBy: heldAfterTurn(task) ? 'Blue' : task.holder, repo: task.repo, role: task.role, model: task.model, authority: task.authority, branch: task.branch,
       elapsed: task.since === null ? '' : `${minutes(t - task.since)} min`,
       latest: task.prompt && task.prompt.detail && task.prompt.detail.length ? task.prompt.detail.join(' · ') : task.latest,
     };
@@ -768,8 +779,24 @@
         ? `${name} is merged, but this agent's folder is on another commit now${at}.` : `${name} is merged${at}.`;
     }
     if (pr.state !== 'OPEN') return `NOT READY: ${name} was closed without a merge${at}.`;
+    if (pr.waitsOnBlue) {
+      return pr.waitsOnBlue === 'hold' ? `NOT READY: ${name} is on hold, by its label on GitHub${at}.` : `NOT READY: ${name} waits for your answer on GitHub, by its label needs-blue${at}.`;
+    }
     if (pr.isDraft !== false) return `NOT READY: ${name} is ${pr.isDraft === true ? 'still a draft' : 'open, but Mako can\'t tell if it is a draft'}${at}.`;
     return `${name} is marked ready on GitHub${at}. Its TLDR says whether it is READY TO MERGE.`;
+  }
+
+  // S81 (docs/COMPOSER-V1.md V8, S5): is this pane's work held by Blue? It is when the open PR of its
+  // own branch carries a label that waits on him (agent-prs-fallback.js blueLabel) and no turn runs.
+  // Same PR and same lists as prVerdict. true or false when the lists say so; null when they can't
+  // (another project is selected, a list not read or incomplete), so the caller keeps the last answer
+  // and the node doesn't flip each time Blue switches projects.
+  const NOT_HELD = Object.freeze(['no-folder', 'main-folder', 'no-branch', 'no-pr']);
+  function heldByBlue(input) {
+    if (!input || input.agentsFailed === true) return null;
+    const found = panePr(input);
+    if (!found.ok) return NOT_HELD.includes(found.reason) ? false : null;
+    return found.pr.state === 'OPEN' && !!found.pr.waitsOnBlue;
   }
 
   // S18: the right panel's helpers.
@@ -1289,12 +1316,13 @@
         dl.appendChild(h(doc, 'dd', 'mk-prop-value mk-numeral', String(v)));
       }
       right.appendChild(dl);
-      const waiting = orderTasks(st.tasks).filter((t) => t.state === 'needs').slice(0, 6);
+      const waiting = orderTasks(st.tasks).filter((t) => t.state === 'needs' || t.state === 'held').slice(0, 6);
       if (waiting.length) {
         right.appendChild(h(doc, 'p', 'mk-overline', 'Waiting on you'));
         for (const t of waiting) {
           const b = h(doc, 'button', 'mk-side-item', `${t.title} · ${t.waitingMin} min`, { type: 'button', 'data-task': t.id });
           b.addEventListener('click', () => { st.focusId = t.id; render(); });
+          if (t.state === 'held') b.appendChild(h(doc, 'span', 'mk-held-word', ` · ${t.word}`));
           right.appendChild(b);
         }
       }
@@ -1907,7 +1935,7 @@
   return {
     prLinkFor, OPEN_PR_TEXT,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    mergeTrend, trendWords, TREND_DAYS, prVerdict,
+    mergeTrend, trendWords, TREND_DAYS, prVerdict, heldByBlue,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,

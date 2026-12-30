@@ -625,6 +625,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-chip-working { color: var(--mk-status-working); }
 .mk-chip-idle { color: var(--mk-status-idle); }
 .mk-chip-finished { color: var(--mk-status-ended); }
+.mk-chip-held, .mk-held-word { color: var(--mk-status-held); }
 .mk-props { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font: 400 12.5px/18px var(--mk-sans); }
 .mk-prop-name { color: var(--mk-ink-muted); }
 .mk-prop-value { margin: 0; color: var(--mk-ink); overflow-wrap: anywhere; }

@@ -103,5 +103,12 @@ for (const bad of ['<bad id>', 7, '']) {
   assert(refused, `an unusable answer id (${JSON.stringify(bad)}) is refused, not dropped quietly`);
 }
 
+// S81 (V8): the violet chip.
+const heldCard = C.buildInFocusCard(doc, { state: 'finished', held: true, title: 'x' }, {});
+const chipOf = (card) => card.all((n) => typeof n.className === 'string' && n.className.startsWith('mk-chip'))[0];
+eq([chipOf(heldCard).textContent, chipOf(heldCard).getAttribute('data-token'), chipOf(heldCard).className], ['Held by Blue', 'status-held', 'mk-chip mk-chip-held'], 'a finished agent whose PR waits on Blue has the violet chip');
+eq(labels(heldCard).slice(0, 3), ['Open PR', 'What next?', 'Archive'], 'with the finished card\'s buttons');
+eq(chipOf(C.buildInFocusCard(doc, { state: 'working', held: true }, {})).textContent, 'Working', 'never on another state');
+
 process.stdout.write(`\nin-focus-card: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
