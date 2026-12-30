@@ -223,5 +223,21 @@ assert(c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 
 assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'Web Scout' }).success,
   'an adapter start spec whose role is not an id is refused (S76)');
 
+// Issue #974: a project folder may have spaces inside its name. The same names as the build modes take.
+{
+  const { createBuildModeStore } = require('../build-mode-store');
+  // No such file: every read is "no mode set", so only a bad name throws.
+  const store = createBuildModeStore({ file: path.join(__dirname, 'no-such-folder', 'build-modes.json') });
+  const storeTakes = (n) => { try { store.effective(n); return true; } catch { return false; } };
+  const long = `a${' '.repeat(98)}b`;
+  for (const [name, ok] of [['AgentCommandCenter', true], ['My Project', true], ['a  b', true], ['x', true], ['.config dir', true], [long, true], [`${long}c`, false],
+    [' My Project', false], ['My Project ', false], [' ', false], ['', false], ['.', false], ['..', false], ['a/b c', false], ['a\\b c', false], ['C: x', false], ['a\tb', false], ['a\nb', false], ['a\u00a0b', false], ['a b\n', false]]) {
+    const takes = c.schemas.RepoName.safeParse(name).success;
+    assert(takes === ok, `repository name ${JSON.stringify(name).slice(0, 30)} is ${ok ? 'taken' : 'refused'}`);
+    assert(storeTakes(name) === ok, 'and the build modes say the same');
+  }
+  assert(Object.values(c.TOOLS).every((t) => !JSON.stringify(c.toJsonSchema(t.input)).includes('(?=')), 'no tool schema holds a look-ahead');
+}
+
 process.stdout.write(`\ncomposer-contracts: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
