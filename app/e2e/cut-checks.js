@@ -295,6 +295,8 @@ function createContext(id, root, opts) {
         throw new Error(`profile isolation did not take effect: ${outside.map(([k, p]) => `${k} is ${p}`).join(', ')}`);
       }
       if (ctx.cancelled) { await m.close(); throw new Error('the scenario timed out; closed a late launch'); }
+      // A scenario whose Mako stops before its boot title (a damaged settings file) acts here (lo.beforeBoot).
+      if (lo.beforeBoot) await lo.beforeBoot(m);
       const titleRe = instance === 'dev' ? smoke.BOOTED_TITLE : /^Mako( \S+)? · (?!build unknown)\S/;
       await m.page.waitForFunction((src) => new RegExp(src).test(document.title), titleRe.source, { timeout: BOOT_TIMEOUT_MS });
       m.title = await m.page.title();

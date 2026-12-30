@@ -2915,6 +2915,86 @@ function startAquarium() {
   sync();
 }
 
+// ---- Mako's own damaged saved files (main's damaged-files.js) ---------------------------------------
+// One line across the top per file: what is off, and a button that keeps the old file under another
+// name and starts a new one. Nothing is renamed without the click.
+const DAMAGED_WORDS = {
+  settings: {
+    text: "Mako can't read its settings, so nothing here works yet. The file settings.json is damaged, or a newer Mako wrote it. A fresh start keeps that file under another name; you then pick your projects folder, theme and other settings again. Saved keys and agents are not touched.",
+    button: 'Start with fresh settings',
+  },
+  sessions: {
+    text: "Mako can't read its list of sessions (session-memory.json), so Resume offers nothing and new sessions are not recorded. A new list keeps the old file under another name. The conversations themselves are Claude Code's and are not touched.",
+    button: 'Start a new list',
+    done: 'Done. Claude panes you open from now on can be resumed; one that is already open cannot.',
+  },
+  agents: {
+    text: "Mako can't read its agent names (agent-records.json), so agents show without their names. A new list keeps the old file under another name. The agents and their work are not touched.",
+    button: 'Start a new list',
+    done: 'Done. Agents you make from now on keep their names.',
+  },
+};
+function damagedLine(text, buttons) {
+  const line = document.createElement('div');
+  line.className = 'key-banner damaged-file';
+  line.setAttribute('role', 'alert');
+  const words = document.createElement('span');
+  words.textContent = text;
+  line.append(words);
+  const all = buttons.map(([label, act]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'action accent';
+    b.textContent = label;
+    b.onclick = async () => {
+      all.forEach((x) => { x.disabled = true; });
+      try { await act({ line, words }); }
+      finally { all.forEach((x) => { x.disabled = false; }); }
+    };
+    line.append(b);
+    return b;
+  });
+  document.body.insertBefore(line, $('#keyBanner'));
+  return line;
+}
+// Sets the file aside; a refusal is written on the line. True once it is done.
+async function setDamagedAside(id, words) {
+  let res;
+  try { res = await cc.damagedFileSetAside(id); } catch { res = null; }
+  if (res && res.ok) { appendLog(`[damaged-files] the old file is kept as ${res.keptAs}\n`); return true; }
+  words.textContent = `${DAMAGED_WORDS[id].text} That did not work: ${(res && res.reason) || 'no answer from Mako'}.`;
+  return false;
+}
+async function damagedList() {
+  try { return await cc.damagedFiles(); }
+  catch (error) { appendLog(`[damaged-files] could not look for damaged files: ${error.message}\n`); return []; }
+}
+// Settles when the settings are worth reading again.
+async function settingsFixed() {
+  const damaged = (await damagedList()).some((f) => f.id === 'settings');
+  await new Promise((resolve) => {
+    const again = ({ line }) => { line.remove(); resolve(); };
+    const fresh = async (o) => { if (await setDamagedAside('settings', o.words)) again(o); };
+    damagedLine(damaged ? DAMAGED_WORDS.settings.text : "Mako can't open its settings file, so nothing here works yet. Another program may be holding it. Logs has the reason.",
+      [...(damaged ? [[DAMAGED_WORDS.settings.button, fresh]] : []), ['Try again', again]]);
+  });
+}
+async function showDamagedFiles() {
+  for (const { id } of await damagedList()) {
+    const w = DAMAGED_WORDS[id];
+    if (!w || !w.done) continue; // settings: boot's own line
+    damagedLine(w.text, [
+      [w.button, async ({ line, words }) => {
+        if (!await setDamagedAside(id, words)) return;
+        line.remove();
+        damagedLine(w.done, [['OK', (o) => o.line.remove()]]);
+        if (id === 'agents') refreshAgents();
+      }],
+      ['Later', ({ line }) => line.remove()],
+    ]);
+  }
+}
+
 async function boot() {
   // Listen before the first await: main sends its startup notices (credential store, issue #249)
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
@@ -2926,11 +3006,14 @@ async function boot() {
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
   let s;
-  try { s = await cc.getSettings(); }
-  catch (error) {
-    appendLog(`[settings] ${error.message}\n`);
-    switchTab('logs');
-    return;
+  for (let failed = false; ;) {
+    try { s = await cc.getSettings(); if (failed) switchTab('agents'); break; }
+    catch (error) {
+      failed = true;
+      appendLog(`[settings] ${error.message}\n`);
+      switchTab('logs');
+      await settingsFixed(); // Blue's click; then the start goes on as usual
+    }
   }
   applyTheme((s && s.theme) || 'obsidian');
   startShell(s);
@@ -3016,6 +3099,7 @@ async function boot() {
   else appendLog('[composer] the preload bridge has no onComposerLaneOpen: a Composer lane can not open a pane\n');
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
   await offerResume();
+  showDamagedFiles();
   await checkSessionHygiene();
   setInterval(() => { checkSessionHygiene(); }, HYGIENE_CHECK_MS);
   setInterval(refreshAgentPrsOnTimer, AGENT_PR_REFRESH_MS);

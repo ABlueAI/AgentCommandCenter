@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('cc', {
   // settings & repos
   getSettings: () => ipcRenderer.invoke('get-settings'),
   buildInfo: () => ipcRenderer.invoke('build-info'),
+  // Mako's own saved files that are damaged, and setting one aside on Blue's click (damaged-files.js).
+  damagedFiles: () => ipcRenderer.invoke('damaged-files'),
+  damagedFileSetAside: (id) => ipcRenderer.invoke('damaged-file-set-aside', id),
   saveSettings: (p) => ipcRenderer.invoke('save-settings', p),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   listRepos: () => ipcRenderer.invoke('list-repos'),
