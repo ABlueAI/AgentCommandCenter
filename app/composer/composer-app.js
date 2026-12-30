@@ -52,8 +52,12 @@
 //                        so in Logs. The file keeps no timer of its own: main passes it in.
 //   onWorkerQuestion(event)   optional: the ask broker's events only (worker-server.js onEvent), after
 //                        onEvent took them, for the toast and the taskbar badge (worker-question-alert.js)
+//   onWorkerTrouble(pane_id, kind)   optional: a worker is stopped, held, stuck, slow or failed twice, or no
+//                        longer (kind null), for the same toast and badge (worker-trouble.js). Without
+//                        watchTimer nothing takes a notice back but the core's next event for that pane
 
 const { createComposerCore } = require('./composer-core');
+const { createWorkerTrouble } = require('./worker-trouble');
 const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { createAskBroker } = require('./worker-server');
@@ -98,6 +102,7 @@ function createComposerApp(deps) {
     }
   }
 
+  let trouble = null; // worker-trouble.js, when main asked for it
   let built = null; // { guard, composer, wiring, broker, workers } once the build has passed
   let state = 'not_started'; // not_started | refused | built
   let reason = null;
@@ -144,6 +149,15 @@ function createComposerApp(deps) {
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
       for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+      if (typeof d.onWorkerTrouble === 'function') {
+        const core = () => composer.core;
+        trouble = createWorkerTrouble({
+          status: pc.status, laneView: (id) => core().laneView(id), laneHeld: (id) => core().laneHeld(id),
+          tell: (id, kind) => d.onWorkerTrouble(id, kind), log,
+        });
+        // The brain tab first; a throw there still reaches the core (which drops it), as without this.
+        coreDeps.onEvent = (event) => { try { d.onEvent(event); } finally { trouble.onEvent(event); } };
+      }
       const composer = createComposerCore(coreDeps);
       const wiring = createComposerWiring({
         net: d.net,
@@ -171,6 +185,7 @@ function createComposerApp(deps) {
   let watchHandle = null;
   let ticking = null;
   function tick() {
+    if (trouble) trouble.check(); // before the line below: a tick that hangs must not hold a notice up
     if (ticking || !built) return ticking;
     ticking = Promise.resolve()
       .then(() => built.composer.core.tickWatch())
@@ -293,7 +308,7 @@ function createComposerApp(deps) {
     openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { stopWatch(); if (built) { try { await built.wiring.stop(); } finally { await built.workers.stop(); } } },
+    stop: async () => { stopWatch(); if (trouble) trouble.clear(); if (built) { try { await built.wiring.stop(); } finally { await built.workers.stop(); } } },
     workers: {
       openPane: (id) => (built ? built.workers.openPane(id) : { ok: false, reason: 'ask_not_listening', detail: reason || 'the Composer is not started' }),
       closePane: (id) => (built ? built.workers.closePane(id) : false),

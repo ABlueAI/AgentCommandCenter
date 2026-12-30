@@ -9,8 +9,8 @@ each piece does, and the signals it reads:
 |---|---|---|---|
 | Needs you strip | One chip per pane waiting on you, oldest first, above the panes; a click focuses the pane | pane status `attention` | `app/renderer/needs-you-strip.js` |
 | F8 jump key | Focuses the next waiting pane, oldest first; consumed before the terminal sees it | the strip | same, and S66's shortcut list |
-| Taskbar badge | A red dot on Mako's taskbar button while any pane waits; its description gives the count (Windows only) | pane status in main, a Composer worker's open question | `app/needs-you-taskbar.js` |
-| Toasts | Silent; held during quiet hours and shown when they end if the pane still waits | pane status, a Composer worker's open question, `uiQuietSince` | `app/pane-status/pane-status-notifications.js` |
+| Taskbar badge | A red dot on Mako's taskbar button while any pane waits; its description gives the count (Windows only) | pane status in main, a Composer worker's open question or trouble | `app/needs-you-taskbar.js` |
+| Toasts | Silent; held during quiet hours and shown when they end if the pane still waits | pane status, a Composer worker's open question or trouble, `uiQuietSince` | `app/pane-status/pane-status-notifications.js` |
 | Pause all | One Esc to each working pane, once; nothing killed; waiting, idle and status-less panes untouched; new panes refused until Resume all, which sends nothing | pane status, S66's paused state | `app/renderer/pause-all.js` |
 | Stall watch | "stalled" in the pane header after 20 minutes of silence while working, or 5 failed turns in a row (cleared once a retry clearly works); "waiting for reset at hh:mm" when a usage window is full | PTY output, pane status, S11's usage figures | `app/renderer/stall-watch.js` |
 | Pane header tags | The branch, and for Claude panes the authority it started at (read-only for fenced roles) | the worktree list, the launch | `app/renderer/pane-header.js` |

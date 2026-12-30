@@ -12,8 +12,12 @@
 //
 //   const alert = createWorkerQuestionAlert({ notifications, taskbar, log })
 //   alert.observe(event)   never throws: a failed alert must not cost the worker its card
+//   alert.trouble(paneId, kind)   a worker is stopped, held, stuck or the like, or no longer (kind null):
+//                          worker-trouble.js decides when. Same toast, same badge, fixed words. It throws
+//                          when either fails, so worker-trouble.js tries again
 
 const QUESTION_KEY = 'question:'; // no pane id has a colon, so a question never replaces a pane's own toast
+const TROUBLE_KEY = 'trouble:';
 
 function createWorkerQuestionAlert({ notifications, taskbar, log }) {
   // Only the error's name goes to Logs: its message could quote the worker.
@@ -28,7 +32,13 @@ function createWorkerQuestionAlert({ notifications, taskbar, log }) {
     attempt(failed('on the taskbar'), () => taskbar.observeQuestion(event.question_id, waiting ? event.pane_id : null));
     attempt(failed('as a Windows notification'), () => notifications.observe({ paneId: QUESTION_KEY + event.question_id, state: waiting ? 'question' : 'exited', reason: null }));
   }
-  return { observe };
+  function trouble(paneId, kind) {
+    const key = TROUBLE_KEY + paneId;
+    try { taskbar.observeQuestion(key, kind === null ? null : paneId); } finally {
+      notifications.observe({ paneId: key, state: kind === null ? 'exited' : `worker ${kind}`, reason: null });
+    }
+  }
+  return { observe, trouble };
 }
 
 module.exports = { createWorkerQuestionAlert };

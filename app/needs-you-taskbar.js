@@ -21,7 +21,9 @@ function describe(count) {
 function createNeedsYouTaskbar({ platform, getWindow, nativeImage, log }) {
   const report = typeof log === 'function' ? log : () => {};
   const waiting = new Set();
-  const asking = new Map(); // question id -> the pane of a Composer worker waiting for Blue's answer
+  // question id -> the pane of a Composer worker waiting for Blue's answer; a worker in trouble is here too,
+  // under its own key (composer/worker-question-alert.js trouble())
+  const asking = new Map();
   let icon = null;
   let shown = 0;
   let failedReported = false;

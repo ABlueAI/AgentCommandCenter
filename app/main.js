@@ -3607,6 +3607,7 @@ const composerApp = createComposerApp({
     clear: (h) => clearInterval(h),
   },
   onWorkerQuestion: (event) => workerQuestionAlert.observe(event),
+  onWorkerTrouble: (paneId, kind) => workerQuestionAlert.trouble(paneId, kind),
 });
 // S80 part 2, step 5: LLM Guard's "Try again" button and the warning's state, each on its own fixed
 // IPC call (never the name a warning's action carries: guard.js DETECTOR_DOWN_ACTION's `call` is a

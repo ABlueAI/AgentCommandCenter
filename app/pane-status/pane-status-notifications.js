@@ -17,6 +17,27 @@ const MESSAGES = Object.freeze({
     title: 'Mako — a worker has a question',
     body: 'A worker is waiting for your answer, for 10 minutes at most. Its question is on the brain tab.',
   }),
+  // Not pane states either: a Composer worker in trouble (composer/worker-trouble.js), under its own key.
+  'worker stopped': Object.freeze({
+    title: 'Mako — a worker was stopped',
+    body: 'It tried to write a file that isn\'t its own, so Mako stopped it. Look at the brain tab.',
+  }),
+  'worker failed_twice': Object.freeze({
+    title: 'Mako — a worker failed twice',
+    body: 'Mako gives it no third try. Look at the brain tab.',
+  }),
+  'worker held': Object.freeze({
+    title: 'Mako — a worker is held for you',
+    body: 'Mako can\'t check its report, so it gets no new work. Look at the brain tab.',
+  }),
+  'worker failed_tries': Object.freeze({
+    title: 'Mako — a worker looks stuck',
+    body: 'Several of its steps failed in a row. Nothing was stopped. Look at the brain tab.',
+  }),
+  'worker long_run': Object.freeze({
+    title: 'Mako — a worker is taking long',
+    body: 'It still works and has sent no finished report. Nothing was stopped. Look at the brain tab.',
+  }),
 });
 
 // S19: quiet hours hold the toast and keep the badge (docs/DESIGN-BRIEF-1.1.md 5.2). `isQuiet` reads
