@@ -2144,7 +2144,7 @@ handleTrustedIpc('remove-agent', async (req) => {
   const known = knownRepo(repo);
   if (!known.ok) return { ok: false, error: reportIpcRefusal('remove-agent', known.error) };
   const authorized = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
-  if (!authorized.ok) return { ok: false, error: reportIpcRefusal('remove-agent', authorized.reason) };
+  if (!authorized.ok) return { ok: false, error: reportIpcRefusal('remove-agent', authorized.reason), folderReason: authorized.reason };
   // The new path's refusals first (app/agent-remove.js): a file Git ignores other than packages,
   // caches and logs, a hidden local edit, a lock, an open Mako pane, a folder that is a link or not
   // this repository's worktree. Before this, the script deleted ignored files (an .env, out/,
@@ -2221,9 +2221,10 @@ function paneInFolder(worktree) {
 }
 
 async function removeRecordedAgentIpc(req) {
-  const refuse = (reason) => {
+  // `more` carries folderReason, the folder check's own code, for the page's plain words (issue #1277).
+  const refuse = (reason, more) => {
     const error = reportIpcRefusal('remove-agent', reason);
-    return { ok: false, error };
+    return { ok: false, error, ...more };
   };
   if (!isLaunchRequest(req, ['repo', 'id']) || !agentStorage.isAgentId(req.id)) return refuse('invalid-request');
   if (removingAgentIds.has(req.id)) return refuse(`Not removed: Mako is already removing agent ${req.id}.`);
@@ -2259,7 +2260,7 @@ async function removeRecordedAgentChecked(req, refuse, onWorktree) {
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
-  if (!repo.ok) return refuse(repo.reason);
+  if (!repo.ok) return refuse(repo.reason, { folderReason: repo.reason });
   let settings;
   try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
   const rootRes = agentWorktreeRoot(settings);

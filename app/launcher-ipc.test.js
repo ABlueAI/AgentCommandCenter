@@ -110,6 +110,16 @@ for (const method of ['handleOpenVscode', 'handleOpenTerminal']) {
     'open-vscode still opens a folder whose name has ";"');
 }
 
+// --- issue #1277: the page gets the answer, so it can say why; never the path -------------------
+for (const method of ['handleOpenVscode', 'handleOpenTerminal']) {
+  const said = (over) => JSON.stringify(makeIpc(over).ipc[method]({}, SECRET_DIR));
+  assert(said() === '{"ok":true}', `${method}: answers ok once the program was started`);
+  assert(said({ authorize: () => ({ ok: false, reason: 'forbidden-char' }) }) === '{"ok":false,"reason":"forbidden-char","folder":true}',
+    `${method}: a folder refusal comes back marked as one`);
+  assert(said({ assessSender: () => ({ ok: false, reason: 'untrusted-sender' }) }) === '{"ok":false,"reason":"untrusted-sender"}',
+    `${method}: another refusal comes back with its reason only`);
+}
+
 // --- ordering: the sender gate runs BEFORE authorization (a bad sender never triggers authorize) -
 {
   let authorizeCalled = false;

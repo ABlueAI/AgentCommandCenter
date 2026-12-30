@@ -152,6 +152,8 @@ function scenario(S, planted) {
           S.refused.push(no);
           await shot(m, `refused-${S.refused.length}`);
           await openView(m, 'agents');
+          await m.page.click('#openVscode');
+          no.vscode = await said();
           await m.page.click('#newAgent');
           await m.page.click('.role-choices .choice[data-role="plain"]');
           await m.page.fill('#taskName', 'refused');

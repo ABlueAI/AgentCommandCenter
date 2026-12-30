@@ -21,7 +21,7 @@ const EXPECTED_LOGS = [
   /agent-prs: PR data for .+ is incomplete: [^\r\n]* \(git: (?:ok|no-default-branch, [^;\r\n]*); GitHub: network-error\)$/, // the harness refuses GitHub reads
   /\[build-mode\] refused get: not-readable \(build mode: not a repository name\)$/, // the PR's follow-up
   /Agent pane started WITHOUT the ABlueAgent token/,
-  /(?:pty-start|New agent) refused: (?:cwd-)?forbidden-char$/, // the refused projects
+  /(?:pty-start|New agent|Open in VS Code) refused: (?:cwd-)?forbidden-char$/, // the refused projects
   /remove-agent.*1 uncommitted or untracked file/, // Remove, while the stray file is there
   ...(isWindows ? [] : [/\[safe-phrase\] Tier 3 refused: Windows-protected storage/]),
 ];
@@ -48,6 +48,7 @@ async function main() {
     const no = (S.refused || []).find((r) => r.name === name) || {};
     const says = (list) => Array.isArray(list) && list.length === 1 && list[0].includes(name) && /% & \| \^.*\[ \]/.test(list[0]);
     assert(no.picked && says(no.shell) && no.panes === 0, `"${name}": + Shell says once why Mako refuses the folder, and leaves no pane`, no);
+    assert(says(no.vscode), `"${name}": Open in VS Code says once why it does not open`, no.vscode);
     assert(says(no.agent) && no.started === 0, `"${name}": New agent says once why, and starts nothing`, no);
   }
   for (const p of projects) {

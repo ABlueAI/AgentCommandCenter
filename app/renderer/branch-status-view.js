@@ -67,15 +67,33 @@ function folderRefusal(reason, folder) {
   const own = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null);
   const where = typeof folder === 'string' && folder ? `\n\n${folder}` : '';
   const fault = own(OWN_FAULT, code);
-  if (fault) return `${fault}, so nothing was opened (${code.slice(4)}). See Logs.${fault === CHECK_FAULT ? where : ''}`;
+  if (fault) return `${fault}, so it did nothing (${code.slice(4)}). See Logs.${fault === CHECK_FAULT ? where : ''}`;
   if (/^fenced-cwd-/.test(code)) return `Mako could not use its own work folder for this pane, so nothing was opened (${code}). See Logs.${where}`;
   const about = code.replace(/^cwd-/, '');
   if (about === code && !own(REFUSED_FOLDER, code)) return null;
   const words = own(REFUSED_FOLDER, about) || own(ERROR_WORDS, about) || `it was refused (${about})`;
   // The check reads the whole path. An agent's own folder must keep its name: Git knows it by its path.
+  // Each agent folder also holds the project's old path, so without `git worktree repair` every Git
+  // command in it fails after the rename (tried with real Git, 2026-12-30).
   const fix = about === 'forbidden-char'
-    ? '\n\nThe character can be in any folder of this path. Rename the project’s folder or the one above it, not an agent’s own folder, then press ⟳ beside the repository list.' : '';
+    ? '\n\nThe character can be in any folder of this path. Rename the project’s folder or the one above it, not an agent’s own folder.'
+      + '\n\nIf the project has agents, then open a terminal in the renamed project and run: git worktree repair\nUntil then Git does not work in their folders.'
+      + '\n\nLast, press ⟳ beside the repository list and pick the project again.' : '';
   return `Mako can't work in this folder: ${words.replace(/^the worktree /, 'the ')}.${where}${fix}`;
+}
+
+// What to say when Open in VS Code or Open Terminal refuses (launcher-ipc.js's answer).
+function openerRefusal(name, res, folder) {
+  const reason = String((res && res.reason) || 'unknown error');
+  const words = res && res.folder === true ? folderRefusal(`cwd-${reason}`, folder) : null;
+  if (words) return `${name} did not open.\n\n${words}`;
+  const sign = /^terminal-forbidden-char U\+([0-9A-F]{4})$/.exec(reason);
+  if (sign) {
+    return `${name} did not open: the path has the character ${String.fromCodePoint(parseInt(sign[1], 16))}, which a terminal could read as a command.`
+      + `${folder ? `\n\n${folder}` : ''}\n\nA terminal pane inside Mako works in this folder.`;
+  }
+  if (/-not-found$/.test(reason)) return `${name} did not open: Mako could not find the program on this PC (${reason}). See Logs.`;
+  return `${name} did not open (${reason}). See Logs.`;
 }
 
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
@@ -187,7 +205,7 @@ function createBranchStatusPoller(deps) {
   return { refresh, isRunning: () => running };
 }
 
-const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, folderRefusal, sliceWhole, STATE, ERROR_WORDS };
+const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, folderRefusal, openerRefusal, sliceWhole, STATE, ERROR_WORDS };
 global.branchStatusView = api;
 if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

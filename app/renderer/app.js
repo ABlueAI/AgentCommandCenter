@@ -3928,8 +3928,8 @@ function agentCardFor(item, group) {
       // read-only roles operate on the existing checkout — no new worktree
       else if (act === 'review') launchReviewer(wt.path);
       else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
-      else if (act === 'code') cc.openVscode(wt.path);
-      else if (act === 'term') cc.openTerminal(wt.path);
+      else if (act === 'code') void openFolderIn('VS Code', cc.openVscode, wt.path);
+      else if (act === 'term') void openFolderIn('Terminal', cc.openTerminal, wt.path);
       else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
     // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
@@ -3991,6 +3991,16 @@ const agentRows = new Map();
 const removingAgents = new Set();
 function removeKeyOf(target) { return target.id ? `id:${target.id}` : `task:${target.task}`; }
 
+// Open in VS Code and Open Terminal: main's refusal is said on screen, not only in Logs (issue #1277).
+async function openFolderIn(name, open, folder) {
+  let res;
+  try { res = await open(folder); }
+  catch (error) { res = { ok: false, reason: (error && error.message) || String(error) }; }
+  if (res && res.ok === true) return;
+  appendLog(`[agent] ${name} did not open: ${(res && res.reason) || 'unknown error'}\n`);
+  alert(branchStatusView.openerRefusal(name, res, folder));
+}
+
 async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
   // sent an invalid name), surface it the same way worktreeOk() does on the create side — log +
@@ -4002,7 +4012,8 @@ async function removeAgent(target, button) {
   removingAgents.add(key);
   if (button) button.setAttribute('disabled', '');
   let res;
-  try { res = await cc.removeAgent(Object.assign({ repo: state.repo }, target)); }
+  const repo = state.repo;
+  try { res = await cc.removeAgent(Object.assign({ repo }, target)); }
   catch (error) { res = { ok: false, error: (error && error.message) || String(error) }; }
   finally {
     removingAgents.delete(key);
@@ -4010,7 +4021,8 @@ async function removeAgent(target, button) {
   }
   if (res && res.ok === false) {
     appendLog(`[agent] remove refused: ${res.error || 'unknown error'}\n`);
-    alert(`Could not remove the worktree:\n\n${res.error || 'unknown error'}`);
+    const why = res.folderReason ? branchStatusView.folderRefusal(`cwd-${res.folderReason}`, repo) : null;
+    alert(`Could not remove the worktree:\n\n${why || res.error || 'unknown error'}`);
   }
   await refreshAgents();
 }
@@ -4150,8 +4162,8 @@ function wireUi() {
     if (dir) { await cc.saveSettings({ projectsRoot: dir }); await refreshRepos(); }
   };
 
-  $('#openVscode').onclick = () => state.repo && cc.openVscode(state.repo);
-  $('#openTerminal').onclick = () => state.repo && cc.openTerminal(state.repo);
+  $('#openVscode').onclick = () => state.repo && openFolderIn('VS Code', cc.openVscode, state.repo);
+  $('#openTerminal').onclick = () => state.repo && openFolderIn('Terminal', cc.openTerminal, state.repo);
   $('#openGithub').onclick = () => state.githubUrl && cc.openExternal(state.githubUrl);
 
   // tabs
