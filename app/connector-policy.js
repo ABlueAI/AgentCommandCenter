@@ -82,8 +82,9 @@ function buildMcpToolFilter(tools, allowed) {
 
 // The tool names below match Google's own server's answer to `tools/list` (18 tools, read with no
 // sign-in on 2026-12-30). The server name and prefix come from public pages, not from Blue's PC
-// (not verified on a live connector). Blue's main chat confirms them on his PC before first use; a correction changes only
-// this entry and docs/CONNECTED-APPS.md.
+// (not verified on a live connector). Blue's main chat confirms them on his PC before first use; a correction changes
+// this entry, the guard's fixed copy (scripts/hooks/connector-guard.js), docs/CONNECTED-APPS.md and
+// their tests.
 const GOOGLE_DRIVE = deepFreeze({
   id: 'google-drive',
   label: 'Google Drive',

@@ -87,9 +87,10 @@ An app entry:
 
 The tool names and `create_file`'s argument names match the answer of Google's own server at that
 address to `tools/list` (18 tools, read with no sign-in on 2026-12-30). The server name and prefix
-come from public pages, not from Blue's PC (not verified on a live connector). They live only in this one entry in
-`app/connector-policy.js`; Blue's main chat confirms the real names on his PC before first use, and
-a correction changes only that entry (and this table).
+come from public pages, not from Blue's PC (not verified on a live connector). They live in
+this one entry in `app/connector-policy.js` and in the guard's fixed copy (section 3). Blue's main
+chat confirms the real names on his PC before first use; a correction changes both, this table and
+the tests that name them.
 
 Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 
@@ -234,7 +235,8 @@ The guard holds a fixed copy of the most any list may allow (each app's id, serv
 read and draft tools, the argument rules each draft tool must carry, the closed argument list of
 Drive's `create_file`, and a recipient tool's recipient and other arguments). A list that names
 anything beyond it is refused as damaged, so an edited list can only narrow what Mako allows.
-`app/connector-guard.test.js` fails if that copy and `app/connector-policy.js` ever differ.
+`app/connector-guard.test.js` (for the closed argument list, `app/connector-drive-draft.test.js`)
+fails if that copy and `app/connector-policy.js` ever differ.
 
 For each call it reads the hook input (JSON on stdin) and allows it only when all of these hold:
 

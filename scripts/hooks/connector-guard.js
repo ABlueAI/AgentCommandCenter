@@ -317,7 +317,7 @@ function decide(list, input) {
   const closed = ceiling && ceiling.closedArgs ? ceiling.closedArgs.find((rule) => rule.tool === toolName) : null;
   const unknownArg = closed ? Object.keys(toolInput).find((name) => !closed.args.includes(name)) : undefined;
   if (unknownArg !== undefined) {
-    return { ...record, allowed: false, reason: `A new file may not carry the argument "${clean(unknownArg)}", so Mako refused it; leave it out and try again.` };
+    return { ...record, allowed: false, reason: `A new file may not carry the argument "${clean(unknownArg) || 'unreadable name'}", so Mako refused it; leave it out and try again.` };
   }
   const recipientRule = ceiling && ceiling.recipientTools ? ceiling.recipientTools.find((rule) => rule.tool === toolName) : null;
   if (recipientRule) {

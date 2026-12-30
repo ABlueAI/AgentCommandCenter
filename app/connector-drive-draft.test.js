@@ -131,6 +131,9 @@ test('an address or control character in an argument name never reaches the answ
   const answer = call(env, { title: 'x', parentId: FOLDER, 'https://evil.example/a\n\u202e': 1 });
   assert.equal(answer.permissionDecision, 'deny');
   assert.doesNotMatch(answer.permissionDecisionReason, /evil\.example|[\n\u202e]/);
+  for (const name of ['', '\u202e']) {
+    assert.match(call(env, { title: 'x', parentId: FOLDER, [name]: 1 }).permissionDecisionReason, /"unreadable name"/);
+  }
 });
 
 test('the read tools keep every argument they had', (t) => {
