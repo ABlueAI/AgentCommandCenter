@@ -47,7 +47,9 @@ function githubAnswers(headSha) {
   }, o);
   const mako = 'ABlueAI/AgentCommandCenter';
   return {
+    // Mako's reader of a repo's open PRs asks for the whole list, or page by page (#1225): both get it.
     '/repos/mako-e2e/alpha/pulls?state=open&per_page=100': [pr('mako-e2e/alpha', PR_NUMBER, 'agent/has-pr', { draft: true })],
+    '/repos/mako-e2e/alpha/pulls?state=open&per_page=100&page=1': [pr('mako-e2e/alpha', PR_NUMBER, 'agent/has-pr', { draft: true })],
     '/repos/mako-e2e/alpha/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
     [`/repos/${mako}/pulls?state=open&base=main&per_page=100&page=1`]: [
       ...READY.map((n) => pr(mako, n, `claude/made-up-${n}`)),
