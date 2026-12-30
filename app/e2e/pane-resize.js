@@ -6,7 +6,8 @@
 // each, and reads back every row the pane still holds:
 //   program       a command that only prints (Enter makes it print more);
 //   shell         PowerShell's own prompt, which draws itself again after a change of size (Windows only);
-//   planted...    the same with the pane's windowsPty setting taken away, which is how Mako was.
+//   planted...    the same with the pane's windowsPty setting taken away, which is how Mako was: on
+//                 GitHub's Windows 26100 it then lost 52 of its 75 rows.
 // On Windows the pane is what Blue's is: Windows PowerShell on Windows' own console layer (ConPTY).
 // Elsewhere a small shell script stands in for powershell.exe.
 
