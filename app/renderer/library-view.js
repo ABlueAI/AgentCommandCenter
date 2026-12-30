@@ -193,6 +193,15 @@
     return (Array.isArray(invalid) ? invalid : []).filter((x) => !(x && x.reason === 'run-id-shape')).length;
   }
 
+  // Which runs those are, for Logs: the run folder's own name (main sends it checked, never a path)
+  // and why. At most 20 lines.
+  function unreadableLines(invalid) {
+    const runs = (Array.isArray(invalid) ? invalid : []).filter((x) => countUnreadable([x]) === 1);
+    const lines = runs.slice(0, 20).map((x) => `not shown: ${(x && x.runLabel) || '(unrecognized run directory)'} (${(x && x.reason) || 'invalid'})`);
+    if (runs.length > 20) lines.push(`not shown: ${runs.length - 20} more`);
+    return lines;
+  }
+
   // What the scan left out of the list, for the status line; '' when it left out nothing.
   function leftOutNote(s) {
     const n = (s && s.unreadable) || 0;
@@ -221,7 +230,7 @@
   }
 
   const api = {
-    emptyListMessage, countUnreadable, leftOutNote,
+    emptyListMessage, countUnreadable, unreadableLines, leftOutNote,
     MODE_VALUES, ROUTE_VALUES, OUTCOME_VALUES, DATE_KIND_VALUES, SORT_VALUES,
     filterEntries, sortEntries, formatDate, outcomeLabel, tokensLabel, offsetsLabel,
     reportStatusShort, reportStatusMessage, buildRunRow, buildMetaPanel, computeCounts,

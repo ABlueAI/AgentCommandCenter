@@ -11,12 +11,14 @@
 //   4. A failed run and a report file that is gone each say so; Ask without a Gemini key asks nothing.
 //   5. In this ordinary window the report keeps some lines, and the wheel reaches what is under it.
 //   6. 300 more runs: all listed, and the last row can be scrolled to and opened.
+//   7. Main says it stopped at its folder limit: the Library says so too.
 // Planted: main's answer without its list of unreadable runs, and the reader's old style (it cut off
 // what didn't fit), which the same checks must notice.
 //
 // Mako's run folder is fixed (D:\Gemini_Video_Review\downloads) and may hold real reports, so the
 // Library script's -RunRoot is swapped in main for a folder of this scenario's own; a call that would
 // still use another folder is refused. Off Windows it needs a PowerShell named by MAKO_E2E_POWERSHELL.
+// It uses the PC's real clipboard and puts its text back; a copied picture or file is not kept.
 // Not covered: a real download or model answer, and Open Report on a live Video Scout pane.
 
 const fs = require('fs');
@@ -31,6 +33,9 @@ const RUNS = {
   failed: { id: 'run-20261202-090000-000-12-bbbbbbbb', startedAt: '2026-12-02T09:00:00.000Z', title: 'Cranes at night', outcome: 'error', report: null, reason: 'The video could not be read.' },
   fresh: { id: 'run-20261203-090000-000-13-cccccccc', startedAt: '2026-12-03T09:00:00.000Z', title: 'Anchors', outcome: 'completed', report: 'Anchors, in short.', reason: null },
 };
+
+const CUT = 'run-20261104-090000-000-21-dddddddd';
+const NONE = 'run-20261105-090000-000-22-eeeeeeee';
 
 const powershell = () => (process.platform === 'win32' ? helpers.path('powershell') : process.env.MAKO_E2E_POWERSHELL || '');
 
@@ -50,7 +55,9 @@ function problems(S) {
   need(S.opened && S.opened.text === REPORT && S.opened.title === RUNS.old.title && S.opened.elements === 0 && !S.opened.owned, 'report-text');
   need(S.clipboard === REPORT, 'copy');
   need(/This run ended with an error; no report was produced\./.test(S.failed) && /The report file for this run is missing\./.test(S.gone), 'no-report-unsaid');
-  need(S.top && S.top[0] === true && S.top[1] === 0, 'reader-place');
+  need(S.top && S.top[0] === true && S.top[1].at === 0 && S.top[1].scrolls === true, 'reader-place');
+  need(S.logged && [CUT, NONE].every((id) => S.logged.includes(`[library] not shown: ${id} (`)) && !S.logged.includes('my notes'), 'logs-unnamed');
+  need(/some runs are not shown/.test(S.capped), 'limit-unsaid');
   need(S.many && S.many.rows === MANY + 3 && S.many.lastOpened === true, 'many');
   need(S.root && S.root.used > 0 && S.root.refused === 0, 'run-folder');
   need(Array.isArray(S.pageErrors) && S.pageErrors.length === 0, 'page-error');
@@ -76,14 +83,12 @@ function scenario(S, planted) {
         if (done.error || done.status !== 0) throw new Error(`the save script failed: ${String((done.error && done.error.code) || done.stdout || done.stderr).trim().slice(0, 200)}`);
       };
       // Two runs whose record can't be read (cut off half-way; none at all), and a folder that is no run.
-      const cut = path.join(root, 'run-20261104-090000-000-21-dddddddd');
-      for (const d of [cut, path.join(root, 'run-20261105-090000-000-22-eeeeeeee'), path.join(root, 'my notes')]) fs.mkdirSync(d, { recursive: true });
+      const cut = path.join(root, CUT);
+      for (const d of [cut, path.join(root, NONE), path.join(root, 'my notes')]) fs.mkdirSync(d, { recursive: true });
       fs.writeFileSync(path.join(cut, 'manifest.json'), '{\n  "schemaVersion": 1,\n  "runId": "run-2026');
 
       const m = await ctx.launch();
       await m.app.evaluate((_electron, o) => {
-        // This copy asks no one: Ask must refuse for want of a key, whatever the PC has.
-        delete process.env.GEMINI_API_KEY;
         const { createRequire } = process.getBuiltinModule('module');
         const h = createRequire(o.main)('./helper-programs.js');
         const real = h.execFile;
@@ -91,7 +96,7 @@ function scenario(S, planted) {
           const where = h.path;
           h.path = (name) => (name === 'powershell' ? o.powershell : where(name));
         }
-        const seen = { used: 0, refused: 0 };
+        const seen = { used: 0, refused: 0, capped: false };
         globalThis.makoE2eLibrary = seen;
         h.execFile = (cmd, args, opts, cb) => {
           if (!args.some((a) => /video-scout-library\.ps1$/.test(String(a)))) return real(cmd, args, opts, cb);
@@ -101,9 +106,10 @@ function scenario(S, planted) {
           mine[at] = o.root;
           seen.used += 1;
           return real(cmd, mine, opts, (err, out, errOut) => {
-            if (!o.planted || err) return cb(err, out, errOut);
+            if (!(o.planted || seen.capped) || err) return cb(err, out, errOut);
             const answer = JSON.parse(out.toString('utf8'));
-            if (answer.invalid) answer.invalid = [];
+            if (o.planted && answer.invalid) answer.invalid = [];
+            if (seen.capped) answer.capExceeded = true;
             return cb(err, Buffer.from(JSON.stringify(answer)), errOut);
           });
         };
@@ -134,6 +140,7 @@ function scenario(S, planted) {
       const refresh = async () => { await page.click('#libRefresh'); await settled(); };
       await refresh();
       S.listed = { titles: await titles(), status: await text('#libStatus') };
+      S.logged = await m.log();
       await shot('2-listed');
 
       if (planted) await page.addStyleTag({ content: '.lib-reader { overflow: hidden } .lib-reader > .lib-report-text { flex: 1; min-height: 0 }' });
@@ -141,6 +148,7 @@ function scenario(S, planted) {
       await page.fill('.lib-followup-q', 'Which gulls?');
       await page.click('.lib-followup-submit');
       await m.waitFor(() => document.querySelector('.lib-followup-error').textContent !== '', null, 'Ask to answer', STEP_MS);
+      // A fresh profile holds no Gemini key, so Ask refuses and nothing is sent.
       S.asked = await text('.lib-followup-error');
       // Clicking may have scrolled the reader; the wheel alone must get from its top to its end.
       await page.evaluate(() => { document.querySelector('#libReader').scrollTop = 0; });
@@ -160,6 +168,8 @@ function scenario(S, planted) {
           const b = document.querySelector('#libCopy').getBoundingClientRect();
           return document.querySelector('#libReader').scrollTop > 0 && document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.id === 'libCopy';
         });
+        await read(RUNS.fresh.title);
+        S.top = [headShown, await page.evaluate(() => { const r = document.querySelector('#libReader'); return { at: r.scrollTop, scrolls: r.scrollHeight > r.clientHeight + 20 }; })];
         await page.locator('#libSearch').pressSequentially('GULLS');
         S.search = await titles();
         await page.fill('#libSearch', '');
@@ -177,15 +187,17 @@ function scenario(S, planted) {
         });
         await shot('4-report');
         const had = await m.app.evaluate(({ clipboard }) => { const t = clipboard.readText(); clipboard.writeText('before the copy'); return t; });
-        await page.click('#libCopy');
-        const clip = () => m.app.evaluate(({ clipboard }) => clipboard.readText());
-        for (const end = Date.now() + 10000; Date.now() < end && await clip() === 'before the copy';) await page.waitForTimeout(150);
-        S.clipboard = await clip();
-        await m.app.evaluate(({ clipboard }, t) => clipboard.writeText(t), had);
+        try {
+          await page.click('#libCopy');
+          const clip = () => m.app.evaluate(({ clipboard }) => clipboard.readText());
+          for (const end = Date.now() + 10000; Date.now() < end && await clip() === 'before the copy';) await page.waitForTimeout(150);
+          S.clipboard = await clip();
+        } finally {
+          await m.app.evaluate(({ clipboard }, t) => clipboard.writeText(t), had);
+        }
 
         await read(RUNS.failed.title);
         S.failed = await text('#libReportStatus');
-        S.top = [headShown, await page.evaluate(() => document.querySelector('#libReader').scrollTop)];
         const manifest = ctx.readJson(path.join(root, RUNS.old.id, 'manifest.json'));
         fs.rmSync(path.join(root, RUNS.old.id, manifest.reportFile));
         await read(RUNS.old.title);
@@ -207,6 +219,9 @@ function scenario(S, planted) {
         await read('Clip 0');
         S.many.lastOpened = await text('#libReportText') === RUNS.fresh.report;
         await shot('5-many');
+        await m.app.evaluate(() => { globalThis.makoE2eLibrary.capped = true; });
+        await refresh();
+        S.capped = await text('#libStatus');
         process.stdout.write(`    ${MANY + 3} runs scanned in ${S.many.ms} ms\n`);
       }
       S.root = await m.app.evaluate(() => globalThis.makoE2eLibrary);

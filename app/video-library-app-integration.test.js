@@ -44,6 +44,8 @@ async function main() {
     ['ask-without-key', 'Ask without a Gemini key says so and asks nothing'],
     ['reader-cut-off', 'the report keeps some lines, and the wheel reaches what is under it'],
     ['reader-place', 'its buttons stay in view while it scrolls, and the next run opens at its top'],
+    ['logs-unnamed', 'Logs names the two runs that are not shown'],
+    ['limit-unsaid', 'a folder limit that was reached is said above the list'],
     ['many', 'with 300 more runs all are listed, and the last one opens'],
     ['page-error', 'no uncaught error in the page'],
   ]) { judged.push(name); assert(!found.includes(name), label, S); }

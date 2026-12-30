@@ -381,6 +381,7 @@ async function refreshLibrary({ preserveReader = false } = {}) {
         const byReason = {};
         for (const iv of (res.invalid || [])) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
         appendLog(`[library] ${res.invalidCount} invalid record(s) excluded: ${Object.entries(byReason).map(([k, v]) => `${k}x${v}`).join(', ')}\n`);
+        for (const line of LV.unreadableLines(res.invalid)) appendLog(`[library] ${line}\n`);
       }
     }
   } catch (e) {
