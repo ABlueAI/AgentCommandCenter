@@ -36,6 +36,8 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] || null; }
   appendChild(child) { this.children.push(child); return child; }
+  contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
+  focus() { if (!this.disabled) this.doc.activeElement = this; }
   walk() { return this.children.flatMap((child) => [child, ...child.walk()]); }
   click() { if (!this.disabled) return this.onclick?.(); }
   input(value) {
@@ -51,11 +53,17 @@ function makeDocument() {
     quickLinksStatus: 'div', quickLinksList: 'div', quickLinksManage: 'button', quickLinksEditor: 'div',
     quickLinksRows: 'div', quickLinksAdd: 'button', quickLinksAddBundle: 'button', quickLinksSave: 'button', quickLinksCancel: 'button',
   })) ids[id] = new Element(tag, id);
-  return {
+  const doc = {
     ids,
+    activeElement: null,
     getElementById: (id) => ids[id] || null,
-    createElement: (tag) => new Element(tag),
+    createElement: (tag) => Object.assign(new Element(tag), { doc }),
   };
+  for (const node of Object.values(ids)) node.doc = doc;
+  doc.body = Object.assign(new Element('body'), { doc });
+  // As in index.html: the rows and the editor's buttons sit inside the editor.
+  for (const id of ['quickLinksRows', 'quickLinksAdd', 'quickLinksAddBundle', 'quickLinksCancel', 'quickLinksSave']) ids.quickLinksEditor.appendChild(ids[id]);
+  return doc;
 }
 function defaults() {
   return {
@@ -480,6 +488,80 @@ function deferred() {
     const h = harness({ api: { list: async () => ({ ok: false, error: 'invalid-json', file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
     await h.view.load();
     assert(h.document.ids.quickLinksStatus.textContent.includes('is damaged: it is not valid JSON.'), 'a file that is not JSON is called damaged');
+  }
+
+  process.stdout.write('\nthe cursor and Enter in the editor\n');
+  {
+    let refusal = null;
+    let saves = 0;
+    let n = 0;
+    const h = harness({ makeId: () => `ql-new-${n += 1}`, api: { save: async (text) => { saves += 1; return refusal || { ok: true, config: JSON.parse(text) }; } } });
+    const { document } = h;
+    const elsewhere = new Element('textarea');
+    const rows = () => document.ids.quickLinksRows.children;
+    const key = async (node, more) => {
+      const event = { key: 'Enter', prevented: false, preventDefault() { this.prevented = true; }, ...more };
+      node.onkeydown(event);
+      await new Promise((resolve) => setImmediate(resolve));
+      return event.prevented;
+    };
+    await h.view.load(); h.view.startManage();
+    h.view.add(); h.view.add();
+    assert(document.activeElement === rows()[3].children[0], 'Add puts the cursor in the new link\'s label');
+    for (const [at, next] of [[3, 2], [0, 0]]) {
+      rows()[at].children[2].focus();
+      rows()[at].children[2].click();
+      assert(document.activeElement === rows()[next].children[2], `Remove on link ${at + 1} moves to the Remove button in its place`);
+    }
+    rows()[0].children[0].focus();
+    h.view.removeDraft('ql-new-1');
+    assert(document.activeElement.tagName === 'INPUT', 'a removal from elsewhere does not take the cursor');
+    rows()[0].children[2].focus(); rows()[0].children[2].click();
+    assert(rows().length === 0 && document.activeElement === document.ids.quickLinksAdd, 'after the last link the cursor goes to Add');
+    h.view.add();
+    const [label, url] = rows()[0].children;
+    label.input('Mail'); url.input('nope');
+    assert(!(await key(label, { key: 'a' })) && saves === 0, 'another key saves nothing');
+    assert(!(await key(label, { isComposing: true })) && saves === 0, 'Enter that ends a composed character saves nothing');
+    assert((await key(label, { repeat: true })) && saves === 0, 'a held Enter saves nothing more');
+    refusal = { ok: false, error: 'url-malformed', index: 0 };
+    await key(label);
+    assert(saves === 1 && document.activeElement === url && !url.disabled, 'a refused address gets the cursor');
+    refusal = { ok: false, error: 'label-invalid', index: 0 };
+    await key(url);
+    assert(saves === 2 && document.activeElement === label, 'a refused label gets the cursor');
+    for (const at of [url, document.ids.quickLinksSave]) {
+      at.focus();
+      refusal = { ok: false, error: 'write-failed' };
+      const saving = h.view.save();
+      document.activeElement = document.body; // what a browser does when the field is locked
+      await saving;
+      assert(document.activeElement === at && h.view.snapshot().draft[0].url === 'nope', 'a file that can\'t be written: the cursor goes back where it was, and the draft stays');
+    }
+    for (const answer of [{ ok: false, error: 'url-malformed', index: 0 }, { ok: false, error: 'write-failed' }]) {
+      refusal = answer;
+      const saving = h.view.save();
+      document.activeElement = elsewhere;
+      await saving;
+      assert(document.activeElement === elsewhere, `${answer.error}: a cursor Blue put elsewhere meanwhile stays there`);
+    }
+    refusal = null;
+    saves = 2;
+    url.focus();
+    await key(url);
+    assert(saves === 3 && !h.view.snapshot().managing && document.activeElement === document.ids.quickLinksManage, 'Enter saves, and the cursor goes to Manage');
+    h.view.startManage();
+    rows()[0].children[0].focus();
+    const late = h.view.save();
+    document.activeElement = elsewhere;
+    await late;
+    assert(!h.view.snapshot().managing && document.activeElement === elsewhere, 'a saved list does not take the cursor from elsewhere either');
+    h.view.startManage();
+    for (const button of [document.ids.quickLinksManage, document.ids.quickLinksAdd, document.ids.quickLinksSave, rows()[0].children[2]]) {
+      assert((await key(button, { repeat: true })) && !(await key(button)), 'a held Enter does not press the button the cursor moved to; a new Enter does');
+    }
+    rows()[0].children[0].focus(); h.view.cancel();
+    assert(document.activeElement === document.ids.quickLinksManage, 'Cancel puts the cursor on Manage');
   }
 
   process.stdout.write(`\nquick-links-view: ${passed} passed, ${failed} failed\n`);
