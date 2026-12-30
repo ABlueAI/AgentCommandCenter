@@ -1,0 +1,8 @@
+{
+  "name": "mako-e2e-real-codex",
+  "private": true,
+  "description": "The Codex CLI that app/e2e/real-codex-pane.js runs in CI (S74). Never installed on Blue's PCs, never shipped with Mako.",
+  "dependencies": {
+    "@openai/codex": "0.172.0"
+  }
+}
