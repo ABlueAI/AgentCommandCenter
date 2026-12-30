@@ -2672,6 +2672,11 @@ function startShark(shape, opts) {
   }, 10000);
   return 'waiting';
 }
+// What the finished card's Open PR and its line about the PR read: the agent list's own lists.
+function brainPrLists(t) {
+  return { worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo,
+    prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl };
+}
 function startBrainStage() {
   const frame = $('#makoPanel-brain');
   const host = frame && frame.querySelector('.mk-frame-main');
@@ -2700,7 +2705,7 @@ function startBrainStage() {
         if (!t) return { ok: false, reason: 'pane-closed' };
         // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
         if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
-        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo, prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl });
+        const link = window.ccBrainStage.prLinkFor(brainPrLists(t));
         if (!link.ok) return link;
         return Promise.resolve(cc.openExternal(link.url)).then((r) => {
           if (r && r.ok === true) return { ok: true, number: link.number };
@@ -2709,6 +2714,14 @@ function startBrainStage() {
         // The error's type only (this file never echoes an exception's message: dockview-default-path
         // test (d)); main logs open-external's own refusal with its reason.
         }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
+      },
+      // S18: the finished card's line about that same PR. After a failed agent refresh the lists count
+      // as unread, as Open PR has it.
+      verdict: (id) => {
+        const t = terms.get(id);
+        if (!t) return '';
+        const lists = { ...brainPrLists(t), branch: t.brain.branch };
+        return window.ccBrainStage.prVerdict(state.repo && agentRefreshFailedFor === state.repo ? { ...lists, prs: null, agentsFailed: true } : lists);
       },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).

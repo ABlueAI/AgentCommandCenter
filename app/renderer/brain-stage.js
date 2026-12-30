@@ -750,6 +750,7 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
+   *         verdict(paneId) -> string (optional: the finished card's line about its PR; '' for none),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
@@ -836,8 +837,9 @@
     const t = new Date(ms);
     return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
   }
-  function prLinkFor(input) {
-    const { worktree, repo, worktrees, worktreesListed, prs, prsNote, readAt, githubUrl } = input || {};
+  // The PR of a pane's own branch: { ok: true, pr, wt, at } or { ok: false, reason, at? }.
+  function panePr(input) {
+    const { worktree, repo, worktrees, worktreesListed, prs, prsNote, readAt } = input || {};
     const key = folderKey(worktree);
     if (!key) return { ok: false, reason: 'no-folder' };
     if (!folderKey(repo)) return { ok: false, reason: 'no-repo-selected' };
@@ -858,9 +860,51 @@
     // main notes when the list is short (signed out of gh and GitHub's public API not read): then a
     // missing PR is "may be missing", never "none opened".
     if (!pr) return typeof prsNote === 'string' && prsNote ? { ok: false, reason: 'prs-incomplete' } : { ok: false, reason: 'no-pr', at };
+    return { ok: true, pr, wt, at };
+  }
+  function prLinkFor(input) {
+    const found = panePr(input);
+    if (!found.ok) return found;
+    const { pr } = found;
+    const { githubUrl } = input;
     const base = typeof githubUrl === 'string' ? githubUrl.trim().replace(/\/+$/, '') : '';
     if (!GITHUB_REPO_URL.test(base)) return { ok: false, reason: 'no-github-link' };
     return { ok: true, url: `${base}/pull/${pr.number}`, number: pr.number };
+  }
+
+  // S18 (brief 4.4): the finished card's READY TO MERGE or NOT READY line, from the same two lists as
+  // Open PR. Those lists hold no reviews and no checks, so the card never says READY TO MERGE itself:
+  // for a PR marked ready it names where Blue reads that. A pane that can have no PR gets no line
+  // (Open PR says why); lists that were not read say so, never "no PR". Two inputs more than Open PR:
+  // branch, the one the card shows (an agent of a project that is not selected now keeps it, so it
+  // gets a line), and agentsFailed, true when the last agent refresh failed.
+  const NO_VERDICT = Object.freeze(['no-folder', 'main-folder', 'no-repo-selected', 'not-agent-folder', 'no-branch']);
+  function prVerdict(input) {
+    const found = panePr(input);
+    // The time Mako got the list, not GitHub's: main's caches can hold it for up to about 20 minutes.
+    const at = found.at ? ` (list Mako last got at ${found.at}, up to about 20 minutes behind GitHub)` : '';
+    if (!found.ok) {
+      // A shell in another project's own folder shows main or master: no PR of its own either.
+      if (input.branch && !/^(?:main|master)$/.test(input.branch) && (found.reason === 'not-agent-folder' || found.reason === 'no-repo-selected')) {
+        return 'PR not known. This agent is not in the agent list of the project selected at the top; if it belongs to another project, select that one.';
+      }
+      if (NO_VERDICT.includes(found.reason)) return '';
+      if (found.reason === 'prs-not-read' && input.agentsFailed === true) return `PR not known. ${OPEN_PR_TEXT['agents-not-read']}`;
+      return found.reason === 'no-pr' ? `NOT READY: no PR on its branch${at}.` : `PR not known. ${OPEN_PR_TEXT[found.reason]}`;
+    }
+    const { pr, wt } = found;
+    const name = `PR #${pr.number}`;
+    // A short list still has the merged PRs (git's), so a newer open one may be missing from it.
+    if (pr.state !== 'OPEN' && typeof input.prsNote === 'string' && input.prsNote) {
+      return `PR not known. The last one Mako knows is ${name} (${pr.state === 'MERGED' ? 'merged' : 'closed'}), but its PR list is incomplete: see the agent list's note.`;
+    }
+    if (pr.state === 'MERGED') {
+      return pr.headRefOid && wt.head && pr.headRefOid !== wt.head
+        ? `${name} is merged, but this agent's folder is on another commit now${at}.` : `${name} is merged${at}.`;
+    }
+    if (pr.state !== 'OPEN') return `NOT READY: ${name} was closed without a merge${at}.`;
+    if (pr.isDraft !== false) return `NOT READY: ${name} is ${pr.isDraft === true ? 'still a draft' : 'open, but Mako can\'t tell if it is a draft'}${at}.`;
+    return `${name} is marked ready on GitHub${at}. Its TLDR says whether it is READY TO MERGE.`;
   }
 
   // S18: the right panel's helpers.
@@ -1193,6 +1237,18 @@
         }, (e) => { log(`[brain] REFUSED: Open PR failed (${str(e && e.message ? e.message : e, 120)})\n`); return refuse('failed'); });
     }
 
+    // A finished card's verdict line (prVerdict). A fault there costs the line, never the card.
+    function withVerdict(task, shown) {
+      if (shown.state !== 'finished' || typeof d.verdict !== 'function') return shown;
+      let verdict = 'PR not known: Mako failed to work it out. See Logs.';
+      try { verdict = d.verdict(task.id); st.verdictLogged = false; } catch (e) {
+        const kind = String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error';
+        if (!st.verdictLogged) log(`[brain] REFUSED: the finished card's READY TO MERGE line for ${str(task.id, 60)} could not be worked out (verdict-failed: ${kind})\n`);
+        st.verdictLogged = true;
+      }
+      return Object.assign(shown, { verdict });
+    }
+
     function openPane(id) {
       try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : 'open-failed'}.`); }
     }
@@ -1390,7 +1446,7 @@
         const sig = promptSignature(task.prompt);
         let card;
         try {
-          card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
+          card = d.inFocus.buildInFocusCard(doc, withVerdict(task, focusTask(task, now())), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             // S18: Snooze sends nothing to the pane, so any click may set it (snoozeTask above).
@@ -2100,7 +2156,7 @@
   return {
     prLinkFor, OPEN_PR_TEXT, latestLine,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    mergeTrend, trendWords, TREND_DAYS,
+    mergeTrend, trendWords, TREND_DAYS, prVerdict,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,

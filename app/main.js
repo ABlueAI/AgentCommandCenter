@@ -1955,7 +1955,7 @@ function agentPrsKept(repo, list) {
   return { ok: true, prs, fetchedAt: new Date().toISOString() };
 }
 // No gh: merged work from git (each "Merge pull request #N" commit's second parent is PR #N's head)
-// and titles and "ready for review" from GitHub's public API, at most 2 requests per repository per
+// and titles and "ready for review" from GitHub's public API, at most 4 requests per repository per
 // 15 minutes. What can't be read is one plain line, `note`, which the agent list shows.
 async function fetchAgentPrsWithoutGh(repo) {
   const gitEnv = gitHardening.gitEnv(process.env);

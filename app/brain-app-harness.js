@@ -556,6 +556,8 @@ async function scenarioStage() {
     const pid = JSON.stringify(ids[2]);
     await realClick(`.mk-node[data-task=${pid}]`);
     await sleep(100);
+    const verdict = () => run(`(() => { brainRefresh(); const v = document.querySelector('#makoBrainRight .mk-verdict'); return v ? v.textContent : null; })()`);
+    out.verdictShell = await verdict();
     out.openPrDisabled = await run(`(() => { const b = document.querySelector('#makoBrainRight [data-action=openPr]'); return b ? b.disabled : null; })()`);
     const o0 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
@@ -574,7 +576,14 @@ async function scenarioStage() {
     await sleep(150);
     out.openPrUnlistedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
     out.openPrUnlistedOpened = ipc.openExternal.slice(oU);
+    out.verdictUnlisted = await verdict();
     await run(`(() => { worktreesListedFor = state.repo; return true; })()`);
+    out.verdictDraft = await verdict();
+    await run(`state.agentPrs = [{ ...state.agentPrs[0], isDraft: false }]; true`);
+    out.verdictReady = await verdict();
+    await run(`agentRefreshFailedFor = state.repo; true`);
+    out.verdictFailedRefresh = await verdict();
+    await run(`agentRefreshFailedFor = ''; true`);
     const o1 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
     await sleep(150);

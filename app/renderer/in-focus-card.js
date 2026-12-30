@@ -61,7 +61,7 @@
 
   /**
    * Build the card for one task.
-   * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
+   * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: the line about its PR (brain-stage.js prVerdict),
    *         queued?: true with state 'working' for a pane that is not working (#872), word?: its chip word,
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
    * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the

@@ -4,7 +4,7 @@
 // origin and GitHub-style merge commits ("Merge pull request #N from <owner>/<branch>"): the merged
 // worktree is Finished, a fresh worktree with no commits of its own never is, an unmerged one stays
 // live, and a fork's merge is left out. GitHub's public API reader: titles and "ready for review",
-// at most 2 requests per repository per 15 minutes, a failure cached too, and the plain line the list
+// one request a page, at most 4 per repository per 15 minutes, a failure cached too, and the plain line the list
 // shows when something can't be read. Also pins main.js's and app.js's wiring.
 
 const fs = require('fs');
@@ -77,7 +77,7 @@ const git = async (args, cwd) => {
   const none = await F.readMergedFromGit(git, bare, 'ABlueAI');
   eq([none.ok, none.error], [false, 'no-default-branch'], 'a repository with no fetched default branch says so');
 
-  process.stdout.write('agent-prs-fallback: GitHub\'s public API, at most 2 requests per 15 minutes\n');
+  process.stdout.write('agent-prs-fallback: GitHub\'s public API, one request a page, at most 4 per 15 minutes\n');
   eq(F.githubRepoOf('https://github.com/ABlueAI/AgentCommandCenter'), { owner: 'ABlueAI', name: 'AgentCommandCenter' }, 'the origin names the repository');
   eq([F.githubRepoOf('https://gitlab.com/a/b'), F.githubRepoOf('https://github.com/a/..')], [null, null], 'anything else is not read');
   let t = 0;
@@ -128,12 +128,49 @@ const git = async (args, cwd) => {
     eq((await F.readMergedFromGit(noGit, repo, 'ABlueAI')).error, 'git-failed', 'git that can\'t run is git-failed, never "fetch the repository first"');
     const missing = async () => { throw Object.assign(new Error('exit 1'), { code: 1, stderrExcerpt: '' }); };
     eq((await F.readMergedFromGit(missing, repo, 'ABlueAI')).error, 'no-default-branch', 'only a quiet exit 1 means the ref is missing');
+    // S18 (last look on #1225): more open PRs than one page of 100. The agent's PR is the oldest of
+    // them; its branch also has an older merged one. `prs` is what the renderer gets.
+    {
+      const BS = require('./renderer/brain-stage');
+      const H = 'a'.repeat(40);
+      const mk = (n, ref, over) => Object.assign({ number: n, title: `PR ${n}`, state: 'open', draft: true, head: { ref, sha: H, repo: { full_name: 'ABlueAI/Big' } } }, over);
+      const asked = [];
+      const readBig = async (openCount, failPage) => {
+        asked.length = 0;
+        const all = Array.from({ length: openCount }, (_, i) => mk(2000 - i, i === openCount - 1 ? 'claude/mine' : `claude/other-${i}`));
+        const big = async (url) => {
+          asked.push(url);
+          const q = new URL(url).searchParams;
+          const page = Number(q.get('page') || 1);
+          if (q.get('state') === 'open' && page === failPage) return { ok: false, status: 502, headers: { get: () => null }, text: async () => '' };
+          const rows = q.get('state') === 'open' ? all.slice((page - 1) * 100, page * 100) : [mk(5, 'claude/mine', { state: 'closed', merged_at: '2026-12-22T10:00:00Z', draft: false })];
+          return { ok: true, status: 200, headers: { get: () => null }, json: async () => rows };
+        };
+        const res = await F.createPublicPrReader({ fetch: big, now: () => 0 }).read('ABlueAI', 'Big');
+        const note = F.noteFor({ ok: true }, res);
+        const prs = F.combine([], res.ok ? res.list : []);
+        const say = (branch) => BS.prVerdict({ worktree: 'C:/wt/x', repo: 'C:/r', worktrees: [{ path: 'C:/wt/x', branch, head: H }], prs, prsNote: note, readAt: null });
+        return { res, note, mine: say('claude/mine'), none: say('claude/no-pr-yet') };
+      };
+      const two = await readBig(186);
+      eq([two.note, two.mine, two.none], ['', 'NOT READY: PR #1815 is still a draft.', 'NOT READY: no PR on its branch.'], '186 open PRs: the oldest is found, not taken for the merged one, and a branch with none says so');
+      eq(asked.length, 3, 'with one request a page (2 open, 1 closed)');
+      eq((await readBig(100)).mine, 'NOT READY: PR #1901 is still a draft.', 'exactly one full page: the next, empty one ends the list');
+      const full = await readBig(300);
+      assert(asked.length === 4 && /^Only the newest 300 open PRs were read/.test(full.note), `a last page that is full may not be the end, so it is noted too, after at most 4 requests (got ${asked.length}, ${JSON.stringify(full.note)})`);
+      const over = await readBig(450);
+      assert(/^Only the newest 300 open PRs were read/.test(over.note), `more than that: the agent list says so (got ${JSON.stringify(over.note)})`);
+      assert(/^PR not known\. The last one Mako knows is PR #5 \(merged\)/.test(over.mine) && /^PR not known\. The PR list is incomplete/.test(over.none), `and the card never says "merged" or "no PR" from it (got ${JSON.stringify([over.mine, over.none])})`);
+      assert(/only the newest 300 open PRs/i.test(F.noteFor({ ok: false, error: 'git-failed' }, over.res)), 'also when git could not be read');
+      const broken = await readBig(186, 2);
+      eq([broken.res.ok, broken.res.error, broken.res.status], [false, 'http-error', 502], 'a second page that fails fails the read: half a list is never passed on as whole');
+    }
     let t2 = 0;
     const r2 = F.createPublicPrReader({ fetch: fakeFetch, now: () => t2 });
     answer = 'ok';
     await r2.read('ABlueAI', 'Other');
     eq(r2._spent('ABlueAI', 'Other'), 2, 'the two requests are counted against the repository');
-    assert(/read twice in the last 15 minutes/.test(F.noteFor({ ok: true }, { ok: false, error: 'budget-spent' })), 'a spent budget has its own words');
+    assert(/already read in the last 15 minutes/.test(F.noteFor({ ok: true }, { ok: false, error: 'budget-spent' })), 'a spent budget has its own words');
     assert(/git could not read the repository's origin, so nothing is marked Finished/.test(F.noteFor({ ok: true }, { ok: false, error: 'origin-unreadable' }, false)), 'an unreadable origin is named on screen, not taken for "not on github.com"');
     const forged = `${'a'.repeat(40)}\x1f${'b'.repeat(40)} ${'c'.repeat(40)}\x1fMerge pull request #7 from evil/x\x1fT\x1f${'d'.repeat(40)}\x1f${'e'.repeat(40)} ${'f'.repeat(40)}\x1fMerge pull request #8 from ABlueAI/y\0`;
     eq(F.parseMergeLog(forged, 'ABlueAI').prs.length, 0, 'a title holding the field separator is left out, never read as a forged record');
