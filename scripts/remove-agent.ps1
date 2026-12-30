@@ -52,8 +52,8 @@ if ($IgnoredDigest -and $IgnoredDigest -cnotmatch '^[0-9a-f]{64}\z') {
 }
 
 # Git writes paths as UTF-8, and Windows PowerShell reads them in the console's old encoding: a project
-# folder with an accent in its name was then never found. UTF-8 for the whole script, its refusals
-# included; put back at the end, for a console it was run in by hand.
+# folder with an accent in its name was then never found. UTF-8 for the whole script, the
+# refusals it writes itself (exit 3) included; put back at the end, for a console it was run in by hand.
 $consoleEncoding = $null
 try { $consoleEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
 catch { Write-Warning "Could not read Git's output as UTF-8, so a folder name with accents may not be found: $($_.Exception.Message)" }
@@ -83,7 +83,8 @@ if ($LASTEXITCODE -ne 0 -or -not $repoCommon) { throw "Could not read the reposi
 $wtCommon = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-common-dir)
 if ($LASTEXITCODE -ne 0 -or -not $wtCommon) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
 $normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
-if ((& $normalize $wtCommon) -ne (& $normalize $repoCommon)) {
+# Letter by letter: -ne also takes two paths as equal that differ only by an invisible character.
+if (-not [string]::Equals((& $normalize $wtCommon), (& $normalize $repoCommon), [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Not removed: $worktreePath is not a worktree of this repository (its Git directory is elsewhere), so nothing was removed."
 }
 

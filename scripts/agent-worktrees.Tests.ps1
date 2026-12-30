@@ -472,6 +472,14 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Not Match 'status|rev-list|worktree\|remove'
     }
 
+    It 'remove-agent refuses a Git directory whose path differs only by an invisible character' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = (Join-Path $fixture.Root ('.g' + [char]0xAD + 'it'))
+        Push-Location $TestDrive
+        try { { & $removeAgent -Task sample-task } | Should Throw 'is not a worktree of this repository' } finally { Pop-Location }
+        ($fixture.Calls -join ', ') | Should Not Match 'status|worktree\|remove'
+    }
+
     It 'remove-agent refuses, removing nothing, when the unpushed count cannot be read' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Unpushed = 'not a number'

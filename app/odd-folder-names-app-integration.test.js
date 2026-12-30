@@ -17,7 +17,8 @@ const isWindows = process.platform === 'win32';
 // The [main error] lines this run brings by design; any other one fails it.
 const EXPECTED_LOGS = [
   ...EXPECTED_MAIN_ERRORS,
-  /agent-prs: /, // a test repository has no pull requests to read
+  /agent-prs: gh gave no PR data for .+ \(exit-\d+: /, // no gh sign-in in a test profile
+  /agent-prs: PR data for .+ is incomplete: .*GitHub: (?:network-error|http-)[^)]*\)$/, // and no such repository on GitHub
   /\[build-mode\] refused get: not-readable \(build mode: not a repository name\)$/, // the PR's follow-up
   /Agent pane started WITHOUT the ABlueAgent token/,
   /(?:pty-start|New agent) refused: (?:cwd-)?forbidden-char$/, // the refused project
