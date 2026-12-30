@@ -584,8 +584,35 @@ in user data, spawns Claude Code itself with no shell, in the Mako folder, with 
 environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
 start, any start folder an earlier run left). main starts it
 with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
-reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
-(b)).
+reaches it, and its output goes to the window as `pty-data`, which nothing draws yet.
+
+### Send to the Composer pane (S80 part 2c (b))
+
+`composer/composer-send.js` is the one path from the brain tab's message box to the Composer pane,
+through the trusted-window call `composer-send` (and `composer-pane-status`, so the box enables Send
+only while the pane runs; the box sends only on Blue's own submit, `isTrusted`). It refuses an
+empty message, one over 8,000 characters (the `message` record's cap) or one with a control
+character apart from tab and newline (so nothing ends the paste or presses a key), and one sent
+while the last is still going. Then `safe-phrase.js` `checkOutgoingText`: the phrase is refused
+`phrase_in_talk_box` and never echoed; a check that fails, throws or read only part of the
+message holds it; no phrase ever set sends it; a phrase that can't be compared sends it with a
+notice that the check is off. It types the message as one bracketed paste into the running pane
+(the host's `write`, the pane's only write site; the pane is not in `ptys`, so the admission
+boundary can't reach it), then Enter on its own after 300 ms (as `admission-pty-boundary.js`
+does), only into the pane that got the paste. Only then is it marked as Blue's: the dispatch
+core's `noteBlueMessage` records a `message` event from Blue. It does not clear S77's taint: Send
+can land while the Composer is mid-turn (Claude Code queues the words), so the words reaching the
+pane don't prove that a turn which read a receipt has ended. The taint is cleared only once the
+pane's turn state is known (part (f)); until then a tainted turn's Tier 2 start waits for Blue's
+click on the plan card. A failed write or Enter marks nothing; a mark that fails
+is said with the send. What the pane answers is drawn in part (f).
+
+What Blue picked under Repo, Tier and Model (S81; `renderer/message-choices.js`) goes along as
+`{ repo, tier, model }`. Main checks each pick (`composer/message-picks.js`: a repository on the rail,
+tier 1 to 3, a model the model rule allows), refuses the message by name (`bad_pick`) on any other,
+and adds one line under his words, in the pane and in the record alike. The safe-phrase check reads
+his words alone, before that line joins them, so a pick can't hide a phrase typed over two lines. A
+pick approves nothing: the dispatch core's tier, path and model checks are unchanged.
 
 ## The stand-in server
 

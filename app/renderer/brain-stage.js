@@ -617,8 +617,9 @@
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
-   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
-   * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
+   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub),
+   *         sendToComposer(text) -> Promise<{ok, notice?} | {ok: false, reason, detail}> (S80 part 2c (b)) }
+   * Returns { update(inputs), find(query), focusFind(), focusTask(id), setComposerState(state), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
 
@@ -970,7 +971,51 @@
     box.appendChild(input);
     box.appendChild(send);
     box.appendChild(sendNote);
-    box.addEventListener('submit', (e) => { e.preventDefault(); });
+    // S80 part 2c (b): with deps.sendToComposer, Send goes to the Composer pane (main checks it:
+    // composer/composer-send.js), enabled only while setComposerState says the pane is running.
+    // Only a real submit (Blue's click on Send, or a key on the focused button: isTrusted) sends
+    // (Enter in the box adds a line); the text is never shown back in a
+    // refusal. Without the dep (or with the pane off) Send stays disabled, as before.
+    let composerRunning = false;
+    let sending = false;
+    const SEND_OFF_TITLE = send.getAttribute('title');
+    const SEND_OFF_NOTE = sendNote.textContent;
+    let shownRunning = null; // the state the note last described: a re-read with no change keeps a Send's outcome
+    function setComposerState(state) {
+      composerRunning = typeof d.sendToComposer === 'function' && state === 'running';
+      send.disabled = !composerRunning || sending;
+      send.setAttribute('title', composerRunning ? 'Send your words to the Composer pane' : SEND_OFF_TITLE);
+      if (shownRunning === composerRunning) return;
+      shownRunning = composerRunning;
+      sendNote.textContent = composerRunning ? 'Your words go to the Composer pane, marked as yours. Never type the safe phrase here.' : SEND_OFF_NOTE;
+    }
+    box.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!composerRunning || sending) return;
+      if (!e || e.isTrusted !== true) {
+        sendNote.textContent = 'Not sent: not-blue. Only your own Enter or click sends to the Composer.';
+        log('[brain] REFUSED: a Send that was not Blue\'s own (not-blue)\n');
+        return;
+      }
+      const text = input.value;
+      sending = true;
+      send.disabled = true;
+      sendNote.textContent = 'Sending...';
+      Promise.resolve().then(() => d.sendToComposer(text)).then((res) => {
+        if (res && res.ok === true) {
+          if (input.value === text) input.value = '';
+          sendNote.textContent = res.notice ? `Sent. ${str(res.notice, 300)}` : 'Sent to the Composer.';
+          if (res.notice) log(`[brain] Sent to the Composer with a notice: ${str(res.notice, 300)}\n`);
+        } else {
+          const why = str((res && (res.detail || res.reason)) || 'no answer', 300);
+          sendNote.textContent = `Not sent: ${why}`;
+          log(`[brain] Send to the Composer refused (${str((res && res.reason) || 'no answer', 40)})\n`);
+        }
+      }, (err) => {
+        sendNote.textContent = `Not sent: ${str((err && err.message) || 'error', 300)}`;
+        log(`[brain] Send to the Composer failed (${str((err && err.message) || 'error', 120)})\n`);
+      }).then(() => { sending = false; send.disabled = !composerRunning; });
+    });
     convo.appendChild(convoLogHost);
     convo.appendChild(cards);
     convo.appendChild(convoNote);
@@ -1789,7 +1834,7 @@
 
     render();
     return {
-      update, find, setSharkView,
+      update, find, setSharkView, setComposerState,
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
@@ -1843,6 +1888,18 @@
     };
   }
 
+  // S80 part 2c (b), Codex's P2 on #971: while Blue is in the message box, the Composer pane's state
+  // is read at focus and again every intervalMs until blur, so a pane that starts or restarts while
+  // he types enables Send without a click elsewhere (and one that stops disables it).
+  function watchWhileFocused(o) {
+    if (!o || typeof o.read !== 'function' || typeof o.setTimer !== 'function' || typeof o.clearTimer !== 'function') throw new Error('bad-watch');
+    const ms = Number.isFinite(o.intervalMs) && o.intervalMs > 0 ? o.intervalMs : 2000;
+    let timer = null;
+    const blur = () => { if (timer !== null) { o.clearTimer(timer); timer = null; } };
+    const focus = () => { o.read(); if (timer === null) timer = o.setTimer(() => o.read(), ms); };
+    return { focus, blur, watching: () => timer !== null };
+  }
+
   // Exactly Ctrl+F: no Shift, Alt or Meta.
   function isFindChord(e) {
     return !!e && e.ctrlKey === true && !e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF');
@@ -1854,7 +1911,7 @@
     mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, watchWhileFocused, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
     READY_SHOWN,
   };
 });

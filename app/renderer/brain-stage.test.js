@@ -1592,6 +1592,91 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
+  // S80 part 2c (b): Send to the Composer pane, only with the dep, only while the pane runs, only on
+  // Blue's own submit; a refusal says why and never shows the text back.
+  process.stdout.write('\nS80 part 2c (b): Send to the Composer pane\n');
+  {
+    const tick = () => new Promise((r) => setImmediate(r));
+    const hostS = new Node('div');
+    const toComposer = [];
+    let answer = { ok: true };
+    const logsS = [];
+    const sS = B.createBrainStage({ doc, host: hostS, log: (l) => logsS.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+      sendToComposer: (text) => { toComposer.push(text); return Promise.resolve(answer); } });
+    const sendS = byId(hostS, 'makoMessageSend');
+    const inputS = byId(hostS, 'makoMessageInput');
+    const noteS = byId(hostS, 'makoMessageNote');
+    const box = byId(hostS, 'makoMessageBox');
+    const submit = (trusted) => box.fire('submit', { isTrusted: trusted, type: 'submit', preventDefault() {} });
+    assert(sendS.disabled === true, 'Send stays disabled until the Composer pane is said to run');
+    inputS.value = 'plan the tidy';
+    submit(true);
+    eq(toComposer, [], 'with the pane not running nothing is sent');
+    sS.setComposerState('off');
+    assert(sendS.disabled === true && /S51/.test(noteS.textContent), 'off: still disabled, with the old note');
+    sS.setComposerState('running');
+    assert(sendS.disabled === false && /marked as yours/.test(noteS.textContent), 'running: Send is enabled and says the words are marked as Blue\'s');
+    submit(false);
+    eq(toComposer, [], 'a submit from code (not isTrusted) sends nothing');
+    assert(/not-blue/.test(noteS.textContent), 'and says not-blue');
+    submit(true);
+    await tick(); await tick();
+    eq(toComposer, ['plan the tidy'], 'Blue\'s own submit sends the box\'s words');
+    eq(inputS.value, '', 'the box is cleared once sent');
+    assert(/Sent to the Composer/.test(noteS.textContent), 'and says it was sent');
+    answer = { ok: false, reason: 'phrase_in_talk_box', detail: 'That looks like the safe phrase, so it was not sent to Mako.' };
+    inputS.value = 'my secret words';
+    submit(true);
+    await tick(); await tick();
+    eq(inputS.value, 'my secret words', 'a refused message stays in the box');
+    assert(/^Not sent: That looks like the safe phrase/.test(noteS.textContent) && !noteS.textContent.includes('secret'), 'the refusal says why and never shows the text');
+    assert(logsS.every((l) => !l.includes('secret')), 'no log line holds the text');
+    answer = { ok: true, notice: 'The safe-phrase check is off (unavailable), so this message was not checked for it.' };
+    submit(true);
+    await tick(); await tick();
+    assert(/^Sent\. The safe-phrase check is off/.test(noteS.textContent), 'a notice from main is shown with the send');
+    assert(logsS.some((l) => /with a notice: The safe-phrase check is off/.test(l)), 'and the notice reaches Logs too');
+    sS.setComposerState('running');
+    assert(/^Sent\. The safe-phrase check is off/.test(noteS.textContent), 'a re-read with the pane still running (Blue clicking back into the box) keeps the outcome on screen');
+    let releaseSend;
+    answer = new Promise((r) => { releaseSend = () => r({ ok: true }); });
+    const before = toComposer.length;
+    inputS.value = 'two quick sends';
+    submit(true); submit(true);
+    await tick();
+    eq(toComposer.length, before + 1, 'a second submit while the first is still sending sends nothing');
+    releaseSend(); await tick(); await tick();
+    sS.setComposerState('stopped');
+    assert(sendS.disabled === true, 'a pane that stopped disables Send again');
+    const hostN = new Node('div');
+    const sN = B.createBrainStage({ doc, host: hostN, log: () => {}, now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sN.setComposerState('running');
+    assert(byId(hostN, 'makoMessageSend').disabled === true, 'without sendToComposer, Send stays disabled even if told the pane runs');
+  }
+  process.stdout.write('\nS80 part 2c (b), Codex P2 on #971: the Composer state is read again while Blue is in the box\n');
+  {
+    const timers = new Map(); let nextId = 1; const reads = [];
+    const w = B.watchWhileFocused({ read: () => reads.push('r'), intervalMs: 2000,
+      setTimer: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; }, clearTimer: (id) => timers.delete(id) });
+    eq(reads.length, 0, 'nothing is read before Blue goes to the box');
+    w.focus();
+    eq(reads.length, 1, 'focus reads the state at once');
+    assert(w.watching() && timers.size === 1 && [...timers.values()][0].ms === 2000, 'and keeps reading every 2 s while focused');
+    [...timers.values()][0].fn(); [...timers.values()][0].fn();
+    eq(reads.length, 3, 'a pane that reaches running while Blue types is seen on the next tick, with no blur and refocus');
+    w.focus();
+    eq(timers.size, 1, 'a second focus starts no second timer');
+    w.blur();
+    assert(!w.watching() && timers.size === 0, 'blur stops the reads');
+    w.blur();
+    assert(timers.size === 0, 'a second blur is harmless');
+    let threw = false; try { B.watchWhileFocused({ read: () => {} }); } catch (e) { threw = /bad-watch/.test(e.message); }
+    assert(threw, 'a watch with no timer functions refuses at build');
+    const app = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    assert(/composerInput\.addEventListener\('focus', composerWatch\.focus\);/.test(app) && /composerInput\.addEventListener\('blur', composerWatch\.blur\);/.test(app),
+      'app.js wires the watch to the box\'s focus and blur');
+    assert(/watchWhileFocused\(\{ read: readComposerState, intervalMs: 2000,/.test(app), 'with readComposerState every 2 s');
+  }
   // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
   process.stdout.write('\nActivity list\n');
   {

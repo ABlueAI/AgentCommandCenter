@@ -124,6 +124,22 @@ test('an exit is reported with its code, removes the start folder and forgets th
   assert.deepEqual(host.pids(), []);
 });
 
+test('write types only into a running Composer pane, and nothing once it has ended (part (b))', async () => {
+  const { host, calls } = setup();
+  await host.prepare();
+  await host.startPane({ paneId: 'pty5', args: [], env: {}, cwd: '/' });
+  const child = calls.spawn[0].child;
+  const typed = [];
+  child.write = (data) => typed.push(data);
+  assert.equal(host.write('pty99', 'x'), false, 'another pane id gets nothing');
+  assert.equal(host.write('pty5', 42), false, 'only text');
+  assert.equal(host.write('pty5', 'hello'), true);
+  assert.deepEqual(typed, ['hello']);
+  child.exit(0);
+  assert.equal(host.write('pty5', 'late'), false, 'an ended pane gets nothing');
+  assert.deepEqual(typed, ['hello']);
+});
+
 test('endPane kills only a Composer pane', async () => {
   const { host, calls } = setup();
   await host.prepare();
@@ -225,6 +241,25 @@ test('main.js wires it: one host, one pane, started with Mako, stopped before qu
   assert.ok(!/ptys\.set/.test(block), 'the Composer pane is never put in ptys, so no pty-write reaches it');
   assert.match(block, /composerDispatch: dispatchEnv/);
   assert.match(block, /fencedRole: false/);
+});
+
+test('main.js: the Composer pane\'s start-up lines wait for the page, as noteCredential\'s do (Mako main on #947)', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  // composerPane.start() runs right after createWindow, before the page has loaded, when sendMainLog
+  // drops a line: a failed start would say nothing in Logs.
+  assert.match(main, /function composerLine\(line, kind = 'routine'\) \{\n\s*if \(mainPageLoaded\) \{ tlog\(line, kind\); return; \}\n\s*console\.log\(line\);\n\s*composerStartupLines\.push\(\{ line, kind \}\);\n\s*\}/,
+    'before the page has loaded, a Composer line is printed and queued, never sent to a page that drops it');
+  const load = main.slice(main.indexOf('// The Composer pane\'s start-up lines (composerLine) likewise.'), main.indexOf('win.loadFile(ENTRY_PATH);'));
+  assert.ok(load.length > 0);
+  assert.match(load, /mainPageLoaded = true;/);
+  assert.match(load, /while \(composerStartupLines\.length\) \{ const \{ line, kind \} = composerStartupLines\.shift\(\); sendMainLog\(line, kind\); \}/,
+    'once the page has loaded, the queued lines go to Logs with their own kind');
+  const host = main.slice(main.indexOf('const composerPaneHost = '), main.indexOf('const composerPane = '));
+  const pane = main.slice(main.indexOf('const composerPane = '), main.indexOf("app.on('before-quit', () => { composerPane.stop()"));
+  assert.match(host, /\n  log: \(line\) => composerLine\(line, 'error'\),\n/);
+  assert.match(host, /tlog\(`\[composer\] the Composer pane could not be ended/, 'a kill failure comes long after load');
+  assert.match(pane, /log: \(line\) => composerLine\(line, 'error'\), info: \(line\) => composerLine\(line\),/);
+  assert.ok(!/tlog\(/.test(pane), 'no pane line bypasses the queue');
 });
 
 (async () => {
