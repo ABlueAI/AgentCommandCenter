@@ -1592,12 +1592,12 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
-  // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
   process.stdout.write('\nS18 (brief 3.6): status changes are told to a screen reader, politely\n');
   {
     let at = NOW;
     const host = new Node('div');
-    const s = B.createBrainStage({ doc, host, now: () => at, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    let shown = true;
+    const s = B.createBrainStage({ doc, host, now: () => at, onScreen: () => shown, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
     const p1 = (status) => pane('p1', status, { title: 'Build S18', statusSince: at, lastOutputAt: at });
     const p2 = (status) => pane('p2', status, { title: 'Fix it', statusSince: at, lastOutputAt: at });
     const region = byId(host, 'makoStageSpoken');
@@ -1614,15 +1614,25 @@ function await_(...fns) { steps.push(...fns); }
     eq(said(), ['Build S18: Needs you.', 'Build S18: Working.', 'Build S18: Needs you.'], 'the same words again are a new line, so they are read again');
     at += 1000; s.update([p1('attention')]);
     eq(said(), ['Build S18: Working.', 'Build S18: Needs you.', 'Fix it: Closed.'], 'a closed agent is read out, and only the last three lines are kept');
-    // The tab hidden: only noteActivity runs. Long ago is not read out on the way back; just now is.
+    // The tab hidden: noteActivity runs, and a forced redraw when a pane opens or closes. Long ago is not read out on the way back; just now is.
     at += 1000; s.noteActivity([p1('working')]);
     at += 60 * MIN; s.update([p1('working')]);
     eq(said().slice(-1), ['Fix it: Closed.'], 'a change from an hour ago is not read out when the tab comes back');
     at += 1000; s.noteActivity([p1('turn ended')]); at += 1000; s.update([p1('turn ended')]);
     eq(said().slice(-1), ['Build S18: Turn ended.'], 'one from a second ago is');
-    byId(host, 'makoStagePause').click();
-    at += 1000; s.update([p1('attention')]);
-    eq(said().slice(-1), ['Build S18: Turn ended.'], 'a paused view says nothing');
+    shown = false; at += 1000; s.noteActivity([p1('attention')]); s.update([p1('attention')]);
+    eq(said().slice(-1), ['Build S18: Turn ended.'], 'a redraw off screen says nothing');
+    shown = true; at += 15000; s.update([p1('attention')]);
+    eq(said().slice(-1), ['Build S18: Needs you.'], 'and keeps the change for the next one on screen, 15 seconds later');
+    shown = false; at += 1000; s.update([p1('working')]); shown = true; at += 15001; s.update([p1('working')]);
+    eq(said().slice(-1), ['Build S18: Needs you.'], 'but not a moment after that');
+    const pause = byId(host, 'makoStagePause');
+    pause.click(); at += 1000; s.update([p1('turn ended')]);
+    eq(said().slice(-1), ['Build S18: Needs you.'], 'a paused view says nothing');
+    pause.click(); at += 1000; s.update([p1('turn ended')]);
+    eq(said().slice(-1), ['Build S18: Turn ended.'], 'resumed at once, it says what just changed');
+    pause.click(); at += 1000; s.update([p1('working')]); at += 60000; pause.click(); s.update([p1('working')]);
+    eq(said().slice(-1), ['Build S18: Turn ended.'], 'resumed after a minute, it doesn\'t');
 
     // Several changes at once.
     const hostM = new Node('div');
@@ -1636,7 +1646,12 @@ function await_(...fns) { steps.push(...fns); }
     eq(last(), 'Task b: Turn ended.', 'an agent that changed twice is said once, with its latest word');
     m.update(all(['working', 'working', 'attention', 'turn ended']));
     eq(last(), 'Task c: Needs you. Task a: Working. Task b: Working. 1 more agent changed.', 'at most three are named, the rest are counted');
+    m.update(all(['attention', 'attention', 'working', 'attention']));
+    m.update(all(['working', 'working', 'working', 'working']));
+    m.update(all(['attention', 'attention', 'attention', 'attention']));
+    eq(last(), 'Task a: Needs you. Task b: Needs you. Task c: Needs you. 1 more agent changed, 1 needs you.', 'the count says how many of the rest need Blue');
   }
+  // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
   process.stdout.write('\nActivity list\n');
   {
     const prev = new Map([['a', B.buildTask(pane('a', 'working'), NOW)], ['b', B.buildTask(pane('b', 'working'), NOW)], ['c', B.buildTask(pane('c', 'working'), NOW)]]);

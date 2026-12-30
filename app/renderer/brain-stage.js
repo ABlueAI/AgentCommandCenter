@@ -371,8 +371,9 @@
   }
 
   // S18 (brief 3.6): what a screen reader is told about the changes above: "Build S18: Needs you."
-  // One line per batch, each task once with its latest word, the ones that need Blue first, at most
-  // SPOKEN_TASKS named. '' when there is nothing to say. Pure.
+  // One line per batch, each task once with its latest word, the ones that need Blue first, then the
+  // failed ones, at most SPOKEN_TASKS named; the count of the rest says how many of them need Blue.
+  // '' when there is nothing to say. Pure.
   const SPOKEN_TASKS = 3;
   const SPOKEN_KEPT = 3; // lines
   const SPOKEN_FRESH_MS = 15 * 1000; // an older change is only in the Activity list
@@ -380,10 +381,12 @@
     const latest = new Map();
     for (const c of Array.isArray(changes) ? changes : []) { latest.delete(c.id); latest.set(c.id, c); }
     const all = Array.from(latest.values());
-    const said = all.filter((c) => c.state === 'needs').concat(all.filter((c) => c.state !== 'needs'));
+    const rank = (c) => (c.state === 'needs' ? 0 : c.word === 'Failed' ? 1 : 2);
+    const said = all.sort((a, b) => rank(a) - rank(b)); // stable: otherwise in the order they changed
     const parts = said.slice(0, SPOKEN_TASKS).map((c) => `${str(c.title, 60)}: ${c.word}.`);
-    const more = said.length - parts.length;
-    if (more > 0) parts.push(`${more} more ${more === 1 ? 'agent' : 'agents'} changed.`);
+    const more = said.slice(SPOKEN_TASKS);
+    const need = more.filter((c) => c.state === 'needs').length;
+    if (more.length) parts.push(`${more.length} more ${more.length === 1 ? 'agent' : 'agents'} changed${need ? `, ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}.`);
     return parts.join(' ');
   }
 
@@ -1726,12 +1729,14 @@
       return true;
     }
 
-    // Only from update(): while the tab is on screen and the view is not paused, or when a pane closes
-    // with the tab hidden (that line is then out of reach too). A change read longer ago than
-    // SPOKEN_FRESH_MS (the tab was hidden, or the view paused) is not read out.
+    // Called by update(), so never while the view is paused. The app also draws the stage off screen
+    // (a pane opened or closed from the control room): nothing is said then, and the changes wait for
+    // the next redraw on screen. One read longer ago than SPOKEN_FRESH_MS is not read out.
     function sayChanges(t) {
       const fresh = st.unsaid.filter((c) => t - c.readAt <= SPOKEN_FRESH_MS);
-      st.unsaid = [];
+      const seen = typeof d.onScreen !== 'function' || d.onScreen() === true;
+      st.unsaid = seen ? [] : fresh;
+      if (!seen) return;
       const text = spokenChanges(fresh);
       if (!text) return;
       // The last few stay, so a line added right after another doesn't take it away unread.

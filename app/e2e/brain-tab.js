@@ -118,17 +118,22 @@ const SCENARIO = {
     const closed = tabsBefore === 2 && await m.waitFor((sel) => document.querySelectorAll(sel).length === 1, TABS, 'the pane to close', STEP_MS).then(() => true, () => false);
     ctx.check('3: the pane closed from its ✕ (its dock tab is gone)', closed,
       `${tabsBefore} tab(s) before, ${await m.page.evaluate((sel) => document.querySelectorAll(sel).length, TABS)} after`);
+    // The stage is redrawn when a pane closes; off screen it must add no line, as nobody would hear it.
+    const hiddenLine = await m.page.evaluate(() => (document.getElementById('makoStageSpoken') || { textContent: 'no region' }).textContent);
+    ctx.check('3: nothing is said about it while the brain tab is hidden', !/Closed|no region/.test(hiddenLine), hiddenLine);
     await m.page.click('#makoTab-brain');
     const gone = await m.waitFor(([sel, a, b]) => !!a && !!b && !document.querySelector(`${sel}[data-task="${a}"]`) && !!document.querySelector(`${sel}[data-task="${b}"]`),
       [NODES, hitId, otherId], 'the closed node to leave', STAGE_MS).then(() => true, () => false);
     ctx.check('3: the found node (the closed pane) left the stage, and the other pane\'s node stayed', gone, JSON.stringify(await nodes()));
-    // Brief 3.6: the change is in the page's polite live region, and the region is out of sight.
+    // Brief 3.6: the pane was closed with this tab hidden; the line is added to the page's polite live
+    // region, itself out of sight, once the tab is on screen.
+    await m.waitFor(() => /: Closed\.$/.test((document.getElementById('makoStageSpoken') || {}).textContent || ''), null, 'the closed line', 10000).then(() => true, () => false);
     const spoken = await m.page.evaluate(() => {
       const r = document.getElementById('makoStageSpoken');
       const b = r ? r.getBoundingClientRect() : null;
       return r ? { live: r.getAttribute('aria-live'), last: r.lastElementChild ? r.lastElementChild.textContent : '', w: b.width, h: b.height, shown: getComputedStyle(r).display !== 'none' } : null;
     });
-    ctx.check('3: a screen reader is told that the agent closed', !!spoken && spoken.live === 'polite' && spoken.shown && spoken.w <= 1 && spoken.h <= 1 && /: Closed\.$/.test(spoken.last), JSON.stringify(spoken));
+    ctx.check('3: the closed agent is named in the screen reader\'s region once the tab is shown', !!spoken && spoken.live === 'polite' && spoken.shown && spoken.w === 1 && spoken.h === 1 && /: Closed\.$/.test(spoken.last), JSON.stringify(spoken));
     await m.page.fill('#makoStageFind', FIND_WORD);
     const finished = await m.waitFor(() => /^1 found, all finished: \S/.test((document.getElementById('makoStageFindStatus') || {}).textContent || ''), null, 'the finished find', 5000)
       .then(() => true, () => false);
