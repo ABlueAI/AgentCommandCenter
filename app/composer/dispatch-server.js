@@ -1128,7 +1128,7 @@ function resultText(name, ok) {
   // (facts, codex_findings, words), sent as plain JSON; a worker's own text (receipt, reason,
   // claim_check, review_card) never reaches it, and if it ever did it would still be marked here.
   const { pane_id, receipt_state, receipt, reason, claim_check, review_card, ...own } = ok;
-  const worker = { receipt, reason, claim_check, review_card };
+  const worker = { receipt: receipt && { ...receipt, pr_comment: undefined }, reason, claim_check, review_card };
   for (const k of Object.keys(worker)) if (worker[k] === undefined) delete worker[k];
   const parts = [`read_receipt for pane ${pane_id}: receipt_state ${receipt_state}.`];
   if (Object.keys(own).length) parts.push(`Mako's facts for this receipt, as JSON: ${JSON.stringify(own)}`);
@@ -1166,6 +1166,7 @@ function resultStructured(name, ok) {
       tests: r.tests.map((t) => ({ ...t, command: markCode(t.command), ...(t.summary === undefined ? {} : { summary: markText(t.summary) }) })),
       open_questions: r.open_questions.map(markText),
       claims: r.claims.map((c) => ({ ...c, text: markText(c.text) })),
+      pr_comment: undefined, // S80 part 3: for the lane's PR, never for the Composer
     };
   }
   return marked;

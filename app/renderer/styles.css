@@ -847,7 +847,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-msg-blue { align-self: flex-end; background: var(--mk-composer); border-color: var(--mk-composer-line); }
 .mk-msg-mako { align-self: flex-start; background: var(--mk-surface-raised); }
 .mk-card-small { padding: 8px 12px; gap: 4px; }
-.mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; }
+.mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .mk-card-alert { border-color: var(--mk-status-needs); }
 .mk-convo-line { margin: 0; }
 .mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
