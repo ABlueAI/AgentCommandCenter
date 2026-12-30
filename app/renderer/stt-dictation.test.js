@@ -110,6 +110,55 @@ test('a recorder that stops by itself clears Dictate and releases the microphone
   assertRefused(capture, /microphone stopped/i);
 });
 
+// S18: the brain tab's own line (mic-meter.js). `sound` is what an audio context gives the meter.
+const OWN_WORDS = 'The mic is off until you do.';
+function stageLine(t, sound) {
+  const node = () => ({
+    kids: [], text: '', style: {}, setAttribute() {},
+    ownerDocument: { createElement: node },
+    get textContent() { return this.text + this.kids.map((k) => k.textContent).join(''); },
+    set textContent(v) { this.text = v; this.kids = []; },
+    replaceChildren(...k) { this.text = ''; this.kids = k; },
+    appendChild(k) { this.kids.push(k); },
+  });
+  const line = node();
+  line.textContent = OWN_WORDS;
+  const stubs = {
+    document: { querySelector: (s) => (s === '.mk-stage-voice' ? line : null) },
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    AudioContext: class { constructor() { Object.assign(this, sound); } async close() {} },
+  };
+  Object.assign(globalThis, stubs);
+  t.after(() => { for (const k of Object.keys(stubs)) delete globalThis[k]; });
+  return line;
+}
+const WORKING_SOUND = {
+  state: 'running', createAnalyser: () => ({ getFloatTimeDomainData() {} }), createMediaStreamSource: () => ({ connect() {} }),
+};
+
+test('S18: a microphone that is lost puts the stage line back to "off"', async (t) => {
+  const line = stageLine(t, WORKING_SOUND);
+  const capture = await dictation(t);
+  await capture.start();
+  assert.equal(line.textContent, 'The mic is on.');
+  assert.deepEqual(capture.statuses.at(-1), { state: 'recording', detail: undefined, kept: false, log: false });
+  capture.finishRecorder();
+  assert.equal(line.textContent, OWN_WORDS);
+});
+
+test('S18: a mic level that cannot be read is named in Logs, and the dictation goes on', async (t) => {
+  const line = stageLine(t, {}); // a context with no analyser
+  const capture = await dictation(t);
+  await capture.start();
+  const said = capture.statuses.at(-1);
+  assert.equal(said.state, 'recording');
+  assert.equal(said.log, true);
+  assert.match(said.detail, /mic level can't be shown/);
+  assert.equal(line.textContent, 'The mic is on.');
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(line.textContent, OWN_WORDS);
+});
+
 test('an explicit stop delivers one finalized transcript', async (t) => {
   const capture = await dictation(t);
   await capture.start();
