@@ -66,8 +66,7 @@ const mainSrc = read('main.js');
 const preloadSrc = read('preload.js');
 const appSrc = read('renderer', 'app.js');
 const appCode = stripComments(appSrc);
-// S80: brain-waiting-lanes.js is not in the script count below; its own test pins that it loads once.
-const indexSrc = read('renderer', 'index.html').replace('<script src="brain-waiting-lanes.js"></script>', '');
+const indexSrc = read('renderer', 'index.html');
 const cssSrc = read('renderer', 'styles.css');
 const adapterSrc = read('renderer', 'dockview-prototype.js');
 const adapterCode = stripComments(adapterSrc);
@@ -359,7 +358,8 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   //
   // RE-PINNED for S10 one-click authority (2026-10-24). 25 -> 26. The one addition is
   // `authority-choice.js`, a pure helper that publishes `window.ccAuthorityChoice` and touches no DOM.
-  const scriptTags = (indexSrc.match(/<script[^>]*src=/g) || []).length;
+  // S80's brain-waiting-lanes.js is left out of this count: its own test pins that it loads once.
+  const scriptTags = (indexSrc.match(/<script[^>]*src=(?!"brain-waiting-lanes\.js")/g) || []).length;
   // S11 adds the usage panel view: 26 -> 27 (after S10's authority choice).
   // S09 adds the Resume or Start fresh view: 27 -> 28. `session-resume-view.js` publishes
   // `window.ccSessionResumeView` and builds into #resumeHost only when app.js asks it to.
