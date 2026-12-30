@@ -2,7 +2,7 @@
 
 // S80 part 2, step 4b (first piece): lane-receipt.js, the receipt file, environment entry and Stop
 // hook of a Composer lane's pane. The hook's settings are checked against receipt-hook.js's own
-// receiptHookSettings, and the file against isReceiptFile and receipt-store.js, so the three agree.
+// workerHookSettings, and the file against isReceiptFile and receipt-store.js, so the three agree.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
 const { workerDenyRules } = require('./dispatch-policy');
-const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
+const { FILE_ENV, isReceiptFile, workerHookSettings } = require('./receipt-hook');
 const { createReceiptStore } = require('./receipt-store');
 
 let passed = 0;
@@ -45,7 +45,7 @@ test('laneReceiptLaunch: the env entry names the file, and the settings are rece
   const r = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK });
   assert.deepEqual(Object.keys(r.env), [FILE_ENV]);
   assert.equal(r.env[FILE_ENV], r.file);
-  assert.deepEqual(r.settings, receiptHookSettings(`"${NODE}" "${HOOK}"`));
+  assert.deepEqual(r.settings, workerHookSettings(`"${NODE}" "${HOOK}"`));
   assert.equal(r.settings.hooks.Stop.length, 1);
 });
 

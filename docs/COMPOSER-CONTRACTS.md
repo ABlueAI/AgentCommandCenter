@@ -379,7 +379,7 @@ opened for it. The detector's Try again is its own fixed IPC call (`composer-det
 Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
 
 - `receipt-hook.js`: the `Stop` hook a **worker** pane runs (its own `--settings` carry it;
-  `receiptHookSettings(command)` builds the entry). At the turn's end it takes exactly two fields out of the
+  `receiptHookSettings(command)` builds that entry, `workerHookSettings(command)` a worker's two). At the turn's end it takes exactly two fields out of the
   hook payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
   file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
   `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`

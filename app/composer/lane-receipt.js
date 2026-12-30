@@ -9,7 +9,7 @@
 //   const r = laneReceiptLaunch({ receiptsDir, paneId, nodePath, hookPath });
 //   r.env       { MAKO_RECEIPT_FILE: <receiptsDir>/<paneId>.receipt.json }, for the pane's environment
 //   r.settings  the Stop hook, `"<node>" "<receipt-hook.js>"`, and the hook that notes a failed
-//               scripts/brain.js (V14 item 2), as receiptHookSettings gives them
+//               scripts/brain.js (V14 item 2), as workerHookSettings gives them
 //   r.file      the same file, for receipt-store.js's fileFor
 //
 //   withStopHook(settings, r.settings)  the launch's one --settings with those hooks added: every
@@ -25,7 +25,7 @@
 // of starting a worker whose receipt can never arrive. Nothing here reads or writes a file.
 
 const path = require('node:path');
-const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
+const { FILE_ENV, isReceiptFile, workerHookSettings } = require('./receipt-hook');
 
 const RECEIPTS_FOLDER = 'mako-receipts';
 const PANE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -57,7 +57,7 @@ function laneReceiptLaunch({ receiptsDir, paneId, nodePath, hookPath } = {}) {
   const file = receiptFileFor(receiptsDir, paneId);
   if (!file) throw new TypeError(`lane receipt: no receipt file for this pane (the folder must be an absolute path ending in ${RECEIPTS_FOLDER}, and the pane id a plain id)`);
   const command = `"${checkCommandPath(nodePath, 'node')}" "${checkCommandPath(hookPath, 'receipt hook')}"`;
-  return { file, env: { [FILE_ENV]: file }, settings: receiptHookSettings(command) };
+  return { file, env: { [FILE_ENV]: file }, settings: workerHookSettings(command) };
 }
 
 function isPlainObject(v) {

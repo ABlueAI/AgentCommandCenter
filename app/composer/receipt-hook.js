@@ -3,7 +3,7 @@
 // S78: the Stop hook that hands a worker's receipt to the app (docs/COMPOSER-V1.md "V4a").
 //
 // Claude Code runs this as a `Stop` hook command in a WORKER pane only: the worker's own
-// `--settings` carry it (receiptHookSettings below; S80 writes those settings when it wires the
+// `--settings` carry it (workerHookSettings below; S80 writes those settings when it wires the
 // adapters to the launcher). At the turn's end it reads the hook payload from stdin and takes exactly two fields out
 // of it: `hook_event_name` (must be "Stop") and `last_assistant_message` (the turn's final message,
 // where the worker's ```mako-receipt``` block is). Nothing else in the payload is read, kept or
@@ -126,12 +126,18 @@ function writeRecord(fs, file, record, opts) {
   }
 }
 
-// The worker's --settings entries that run this hook, at the turn's end and after a failed command. `command` is the full command line the
-// launcher builds (on Windows, Electron as node, as the pane-status reporter is run).
+// The --settings entry that runs a hook at the turn's end. `command` is the full command line the
+// launcher builds (on Windows, Electron as node, as the pane-status reporter is run). The Composer's own
+// pane builds its reply hook with it too (#1045), so nothing that is only for workers goes in here.
 function receiptHookSettings(command) {
   if (typeof command !== 'string' || !command.trim() || /[\r\n]/.test(command)) throw new TypeError('receiptHookSettings needs a one-line command');
+  return { hooks: { Stop: [{ hooks: [{ type: 'command', command, timeout: 5 }] }] } };
+}
+
+// A worker's two entries: this hook at the turn's end, and after a failed command.
+function workerHookSettings(command) {
   return { hooks: {
-    Stop: [{ hooks: [{ type: 'command', command, timeout: 5 }] }],
+    ...receiptHookSettings(command).hooks,
     PostToolUseFailure: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `${command} ${BRAIN_FAILED_ARG}`, timeout: 5 }] }],
   } };
 }
@@ -180,4 +186,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_TRIES, BRAIN_FAILED_ARG, isReceiptFile, buildRecord, isBrainFailure, brainFileFor, writeRecord, receiptHookSettings };
+module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_TRIES, BRAIN_FAILED_ARG, isReceiptFile, buildRecord, isBrainFailure, brainFileFor, writeRecord, receiptHookSettings, workerHookSettings };
