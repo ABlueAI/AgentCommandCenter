@@ -1783,6 +1783,12 @@ async function offerResume() {
   }
   if (offer.rows.length) appendLog(`[resume] ${offer.rows.length} Claude pane(s) were open when Mako last closed; offering Resume or Start fresh\n`);
   resumeView.render(offer.rows);
+  recheckResumeOffer = async () => {
+    let again = null;
+    try { again = await cc.sessionResumeOffer(); } catch { again = null; }
+    if (again && again.ok === true) resumeView.recheck(again.rows);
+    else appendLog(`[resume] could not check the offered panes' folders again: ${(again && again.error) || 'ipc-rejected'}\n`);
+  };
 }
 
 // ---- S46: the daily idle-sessions list -------------------------------------------------------------
@@ -3477,6 +3483,42 @@ let agentRefreshFailedFor = '';
 // tab can tell "not one of this repo's folders" from "the list isn't read yet".
 let worktreesListedFor = '';
 
+// S74: the projects folder is missing or can't be read (often a drive that isn't connected). A line of
+// its own among the banners, on every tab, says so with the way back, until a list succeeds. The
+// shell's short notices take each other's place, so it can't be one of those.
+function showProjectsFolderLost(root, error) {
+  const old = document.getElementById('makoProjectsLost');
+  const text = !error ? '' : `Mako ${error === 'missing' ? "can't find" : "can't read"} your projects folder, ${root}, so no projects or agents show. If it is on a drive that isn't connected, connect it and press Look again. If you moved it, choose it.`;
+  // The same line stays as it is, so a second look doesn't take the keyboard off its button.
+  if (old && old.firstChild.textContent === text) return;
+  if (old) old.remove();
+  const host = document.getElementById('makoBanners');
+  if (!error || !host) return;
+  const line = document.createElement('div');
+  line.id = 'makoProjectsLost';
+  line.className = 'mk-banner mk-banner-paused';
+  line.setAttribute('role', 'status');
+  const words = document.createElement('span');
+  words.textContent = text;
+  const button = (label, act) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mk-btn mk-banner-btn';
+    b.textContent = label;
+    b.onclick = act;
+    return b;
+  };
+  line.append(words, button('Look again', async () => {
+    await refreshRepos();
+    if (projectsFolderLost && shell) shell.showNotice('Mako looked again: the projects folder is still not there.', 6000);
+  }), button('Choose folder', () => $('#changeRoot').click()));
+  host.append(line);
+}
+// True from a failed look at the projects folder until the next one that works.
+let projectsFolderLost = false;
+// Set by offerResume(): asks main again which offered panes have their folder.
+let recheckResumeOffer = null;
+
 async function refreshRepos() {
   const generation = repoChangeGeneration;
   let response;
@@ -3485,6 +3527,9 @@ async function refreshRepos() {
   if (generation !== repoChangeGeneration) return;
   if (!Array.isArray(response?.repos)) { appendLog('[repositories] list refused: invalid response\n'); return; }
   const { repos, selectedRepo } = response;
+  showProjectsFolderLost(response.root, response.error);
+  const cameBack = projectsFolderLost && !response.error;
+  projectsFolderLost = !!response.error;
   const sel = $('#repoSelect');
   sel.innerHTML = '';
   if (repos.length === 0) {
@@ -3504,10 +3549,12 @@ async function refreshRepos() {
   }
   const repo = repos.includes(selectedRepo) ? selectedRepo : (repos[0] || '');
   sel.value = repo;
-  await onRepoChange(repo);
+  // A folder Mako couldn't look into says nothing about Blue's choice, so the saved project stays.
+  await onRepoChange(repo, { save: !response.error });
+  if (cameBack && recheckResumeOffer) await recheckResumeOffer();
 }
 
-async function onRepoChange(repo) {
+async function onRepoChange(repo, { save = true } = {}) {
   const generation = ++repoChangeGeneration;
   const github = $('#openGithub');
   if (repo !== state.repo) {
@@ -3531,7 +3578,7 @@ async function onRepoChange(repo) {
   const agents = refreshAgents();
   // Saving the selection must not hold up repository data or startup's control wiring.
   // savePreference logs and shows its own failure, so nothing here waits on it.
-  void savePreference('selectedRepo', repo, 'the selected repository');
+  if (save) void savePreference('selectedRepo', repo, 'the selected repository');
   let url = '';
   try {
     if (repo) url = await cc.repoGithubUrl(repo);

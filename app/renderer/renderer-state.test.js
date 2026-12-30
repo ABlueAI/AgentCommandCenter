@@ -659,6 +659,20 @@ test('#568 an empty repo list says when the projects folder is missing or unread
   assert.match(select.textContent, /no repos found — set projects root 📁/, 'a folder that reads but holds no repos says so');
 });
 
+test('S74 a projects folder that is not there leaves the saved project as it is', async () => {
+  const saves = [];
+  const env = setup({
+    listRepos: async () => ({ repos: [], selectedRepo: 'B', error: 'missing' }),
+    saveSettings: async (partial) => { saves.push(partial); return partial; },
+  });
+  await env.evaluate('refreshRepos()');
+  assert.equal(JSON.stringify(saves), '[]', 'nothing is saved for a folder Mako could not look into');
+  env.cc.listRepos = async () => ({ repos: ['A', 'B'], selectedRepo: 'B' });
+  await env.evaluate('refreshRepos()');
+  assert.equal(env.evaluate('state.repo'), 'B', 'the saved project is chosen again once the folder is back');
+  assert.equal(JSON.stringify(saves), JSON.stringify([{ selectedRepo: 'B' }]));
+});
+
 test('#234 failed repository and agent refreshes are visible', async () => {
   const env = setup({
     listRepos: async () => { throw new Error('projects root unreadable'); },

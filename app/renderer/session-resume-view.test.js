@@ -56,7 +56,7 @@ const row = (o) => Object.assign({
   assert(view.describeRow(row({ role: null, stopReason: 'unknown' }), roleLabel).label === 'Claude · repo-fix'
     && view.describeRow(row({ stopReason: 'unknown' }), roleLabel).detail.startsWith('Mako stopped unexpectedly'),
   'a bare claude pane reads "Claude", and a crash says so');
-  assert(/no longer exists/.test(view.describeRow(row({ worktreeMissing: true }), roleLabel).warnings[0]), 'a missing folder warns');
+  assert(/can't be found/.test(view.describeRow(row({ worktreeMissing: true }), roleLabel).warnings[0]), 'a missing folder warns');
   assert(/cleanupPeriodDays/.test(view.describeRow(row({ mayBeExpired: true }), roleLabel).warnings[0]), 'an old session warns about cleanupPeriodDays');
   assert(view.folderName('C:/a/b/') === 'b' && view.folderName('') === 'unknown folder', 'folder names from either slash, trailing or not');
 }
@@ -94,6 +94,11 @@ async function testChoices() {
   assert(/One Claude pane was open/.test(host.textContent), 'the heading follows the count');
   btn('Dismiss').onclick();
   assert(calls.pop().join() === 'dismiss,c' && host.className === 'resume-host hidden', 'Dismiss removes the last row and hides the offer');
+
+  // S74: the projects drive came back. Rows still on offer follow main's new answer; none is added.
+  v.render([row({ sessionId: 'd', worktreeMissing: true }), row({ sessionId: 'e' })]);
+  v.recheck([row({ sessionId: 'd' }), row({ sessionId: 'dealt-with' })]);
+  assert(v.rows().map((r) => r.sessionId).join() === 'd,e' && host.all('BUTTON').filter((b) => b.textContent === 'Resume').length === 2, 'a row whose folder is back offers Resume again, and no other row appears');
 
   v.render([row({ sessionId: 'keep' })]);
   await btn('Start fresh').onclick();
