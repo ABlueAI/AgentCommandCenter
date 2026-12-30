@@ -2,7 +2,7 @@
 
 // S80 part 3 (docs/COMPOSER-V1.md V14, "Metrics"): time per task, tokens per lane, how often Blue had to
 // step in, and how many lanes fell back to the full brain files. Read from the event log's own records
-// (event-log.js readBack), and from nothing else. Nothing shows this yet.
+// (event-log.js readBack), and from nothing else. day-metrics.js puts it in words.
 //
 //   laneMetrics(readBack, window) -> { ok: true, since, until, tasks, lanes, fallback, steps, gaps, lines }
 //                         or { ok: false, reason, lines } when the log could not be read

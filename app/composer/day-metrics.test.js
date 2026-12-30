@@ -138,6 +138,29 @@ process.stdout.write('A long day stays short\n');
   assert(lines[0].includes(`${MAX_TASKS + 4} tasks, ${MAX_TASKS + 3 + MAX_LANES + 2} lanes`), 'and count every task and lane, listed or not', lines[0]);
 }
 
+process.stdout.write('The numbers so far, for "What Mako knows"\n');
+{
+  const dir = logOf(inOrder([
+    ...work('old', 'one', at(28, '09:00'), at(28, '10:00')),
+    ...work('night', 'one', at(28, '22:30'), at(28, '23:30')),
+    ...work('day', 'one', at(29, '14:00'), at(29, '14:45')),
+  ]));
+  const soFar = (day, time, d = dir) => createDayMetrics({ dir: d, clock: EASTERN }).soFar(at(day, time));
+  const m = soFar(29, '15:00');
+  assert(m.head[0] === 'Since 2026-12-28 22:00: 2 tasks, 2 lanes. A lane is one agent\'s part of a task.', 'the first line says since when', m.head);
+  assert(some(m.head, 'You stepped in at least') && !some(m.head, 'Task '), 'the totals stand apart from the tasks', m.head);
+  assert(some(m.tasks, 'Task day: 45 min') && some(m.tasks, 'Task night: 1 h 0 min') && !some(m.tasks, 'Task old'), 'each task since then', m.tasks);
+  assert(some(soFar(29, '23:00').tasks, 'Task day: 45 min'), 'after 22:00 today\'s work is still there', soFar(29, '23:00'));
+  assert(!some(soFar(30, '08:00').tasks, 'Task day'), 'the next morning it starts again from 22:00', soFar(30, '08:00'));
+  const none = soFar(29, '15:00', logOf([]));
+  assert(none.head.join() === 'No lane ran since 2026-12-28 22:00.' && !none.tasks.length && !none.gaps.length, 'no lane: one line', none);
+  const bad = path.join(root, 'so-far-unreadable');
+  fs.mkdirSync(path.join(bad, LOG_FILE), { recursive: true });
+  const u = soFar(29, '15:00', bad);
+  assert(u.unread === true && u.head[0] === 'Unavailable (the event log could not be read).', 'a log that will not open is marked unread, never empty', u);
+  assert(m.unread === false && none.unread === false, 'a read one is not', [m.unread, none.unread]);
+}
+
 process.stdout.write('What it needs\n');
 {
   const bad = (o) => { try { createDayMetrics(o); return false; } catch { return true; } };

@@ -2,10 +2,13 @@
 
 // S80 part 3 (docs/COMPOSER-V1.md V14, "Metrics"): lane-metrics.js's numbers as the evening summary's
 // lines, for the time from the summary before it (22:00) to its own. Work after 22:00 is in the next one,
-// so no hour falls between two summaries, and one written late says the same. Nothing calls this yet:
-// daily-notes.js will, once it is free.
+// so no hour falls between two summaries, and one written late says the same. daily-notes.js will call it
+// once it is free. "What Mako knows" shows the numbers so far (knows-ipc.js, main.js).
 //
 //   createDayMetrics({ dir, clock, fs, log }).lines(at) -> [line], one per bullet, never empty and never thrown
+//                                            .soFar(now) -> { unread, head: [line], tasks: [line], gaps: [line] }:
+//             from 22:00 the evening before to now, so the day's work is still there after 22:00. head is
+//             never empty; unread: the numbers could not be read, and head says so. Never thrown
 //
 //   dir     the event log's folder (<userData>/composer). It is only read: no log or folder is made
 //   clock   daily-notes.js's clock (the PC's local time)
@@ -44,14 +47,18 @@ function createDayMetrics(options) {
     }
   }
 
-  function read(at) {
-    if (!Number.isFinite(at)) return ['Unavailable (the day to count could not be read).'];
+  const unavailable = (why, ...notes) => ({ unread: true, head: [`Unavailable (${why}).`, ...notes], tasks: [], gaps: [] });
+
+  // -> { unread, head, tasks, gaps }, for the time from the summary before `at` to `at`.
+  function read(at, sinceOf) {
+    if (!Number.isFinite(at)) return unavailable('the day to count could not be read');
     const from = scheduledAt(clock, JOBS.summary, at, 1);
-    const since = `since the last summary time (${when(from)})`;
+    const since = sinceOf(when(from));
     const none = `No lane ran ${since}.`;
     const unsure = `No lane found in the log ${since}, but part of it could not be read.`;
+    const only = (...head) => ({ unread: false, head, tasks: [], gaps: [] });
     const found = names();
-    if (!found) return [none];
+    if (!found) return only(none);
     const notes = [];
     if (found.error) {
       refused(`the event log's folder could not be listed (${found.error})`);
@@ -60,37 +67,43 @@ function createDayMetrics(options) {
       const away = found.list.map((name) => PUT_AWAY.exec(name)).filter(Boolean)
         .map((m) => Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`)).filter((ms) => ms > from && ms <= at);
       if (away.length) notes.push(`Mako put a full log away at ${when(Math.max(...away))}: work before that is not in these numbers.`);
-      if (!found.list.includes(LOG_FILE)) return notes.length ? [unsure, ...notes] : [none];
+      if (!found.list.includes(LOG_FILE)) return notes.length ? only(unsure, ...notes) : only(none);
     }
     const m = laneMetrics(createEventLog({ dir: o.dir, fs }).readBack(), { from, to: at });
     if (!m.ok) {
       refused(`the Composer's numbers could not be read (${m.reason})`);
-      return ['Unavailable (the event log could not be read).', ...notes];
+      return unavailable('the event log could not be read', ...notes);
     }
     const { tasks, totals, gaps } = m.parts;
-    const lines = m.lanes.length
+    const head = m.lanes.length
       ? [`Since${since.slice(5)}: ${count(tasks.length, 'task', 'tasks')}, ${count(m.lanes.length, 'lane', 'lanes')}. A lane is one agent's part of a task.`]
       : [notes.length || gaps.length ? unsure : none];
-    lines.push(...notes, ...totals);
+    head.push(...notes, ...totals);
+    const taskLines = [];
     for (const t of tasks.slice(-MAX_TASKS)) {
-      lines.push(t.line, ...t.lanes.slice(0, MAX_LANES));
-      if (t.lanes.length > MAX_LANES) lines.push(`and ${count(t.lanes.length - MAX_LANES, 'more lane', 'more lanes')} of task ${t.task_id}`);
+      taskLines.push(t.line, ...t.lanes.slice(0, MAX_LANES));
+      if (t.lanes.length > MAX_LANES) taskLines.push(`and ${count(t.lanes.length - MAX_LANES, 'more lane', 'more lanes')} of task ${t.task_id}`);
     }
-    if (tasks.length > MAX_TASKS) lines.push(`and ${count(tasks.length - MAX_TASKS, 'older task', 'older tasks')} not listed`);
-    lines.push(...gaps.slice(0, MAX_GAPS));
-    if (gaps.length > MAX_GAPS) lines.push(`and ${count(gaps.length - MAX_GAPS, 'more gap', 'more gaps')} in the log`);
-    return lines;
+    if (tasks.length > MAX_TASKS) taskLines.push(`and ${count(tasks.length - MAX_TASKS, 'older task', 'older tasks')} not listed`);
+    const gapLines = gaps.slice(0, MAX_GAPS);
+    if (gaps.length > MAX_GAPS) gapLines.push(`and ${count(gaps.length - MAX_GAPS, 'more gap', 'more gaps')} in the log`);
+    return { unread: false, head, tasks: taskLines, gaps: gapLines };
   }
 
-  // The summary must be written whatever goes wrong here.
-  function lines(at) {
-    try { return read(at); } catch (e) {
+  // The summary and the panel must show whatever goes wrong here.
+  function safe(at, sinceOf) {
+    try { return read(at, sinceOf); } catch (e) {
       refused(`the Composer's numbers failed (${errText(e)})`);
-      return ['Unavailable (Mako failed while counting; Logs has the reason).'];
+      return unavailable('Mako failed while counting; Logs has the reason');
     }
   }
+  function lines(at) {
+    const r = safe(at, (from) => `since the last summary time (${from})`);
+    return [...r.head, ...r.tasks, ...r.gaps];
+  }
+  const soFar = (now) => safe(now, (from) => `since ${from}`);
 
-  return { lines };
+  return { lines, soFar };
 }
 
 module.exports = { createDayMetrics, MAX_TASKS, MAX_LANES, MAX_GAPS };
