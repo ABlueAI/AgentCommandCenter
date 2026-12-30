@@ -187,9 +187,34 @@
     return c;
   }
 
+  // How many saved runs a scan could not read (a damaged or missing record). A folder that isn't
+  // named like a run is no run of Blue's, so it is not counted; Logs still counts it.
+  function countUnreadable(invalid) {
+    return (Array.isArray(invalid) ? invalid : []).filter((x) => !(x && x.reason === 'run-id-shape')).length;
+  }
+
+  // Which runs those are, for Logs: the run folder's own name (main sends it checked, never a path)
+  // and why. At most 20 lines.
+  function unreadableLines(invalid) {
+    const runs = (Array.isArray(invalid) ? invalid : []).filter((x) => countUnreadable([x]) === 1);
+    const lines = runs.slice(0, 20).map((x) => `not shown: ${(x && x.runLabel) || '(unrecognized run directory)'} (${(x && x.reason) || 'invalid'})`);
+    if (runs.length > 20) lines.push(`not shown: ${runs.length - 20} more`);
+    return lines;
+  }
+
+  // What the scan left out of the list, for the status line; '' when it left out nothing.
+  function leftOutNote(s) {
+    const n = (s && s.unreadable) || 0;
+    const parts = [];
+    if (n > 0) parts.push(`${n} run${n === 1 ? '' : 's'} not shown: the record can't be read (see Logs)`);
+    if (s && s.capExceeded === true) parts.push('there are more folders than Mako reads, so some runs are not shown');
+    return parts.join(' · ');
+  }
+
   // What the empty run list says (worker D 3c). A scan error wins; then a missing Video Scout
   // folder, named with the path main sent (its own fixed folder, library-ipc.js rootPath); then
-  // runs hidden by filters; only an existing, empty folder reads "No Video Scout runs found yet."
+  // runs hidden by filters; then runs that are there but can't be read; only a folder with no run
+  // in it reads "No Video Scout runs found yet."
   function emptyListMessage(s) {
     s = s || {};
     if (s.scanError) return s.scanError;
@@ -199,11 +224,13 @@
         ? `The Video Scout folder does not exist yet: ${s.rootPath}. The first Video Scout run creates it; nothing was changed.`
         : 'The Video Scout folder does not exist yet. The first Video Scout run creates it; nothing was changed.';
     }
+    const leftOut = leftOutNote(s);
+    if (leftOut) return `Nothing to list. ${leftOut[0].toUpperCase()}${leftOut.slice(1)}.`;
     return 'No Video Scout runs found yet.';
   }
 
   const api = {
-    emptyListMessage,
+    emptyListMessage, countUnreadable, unreadableLines, leftOutNote,
     MODE_VALUES, ROUTE_VALUES, OUTCOME_VALUES, DATE_KIND_VALUES, SORT_VALUES,
     filterEntries, sortEntries, formatDate, outcomeLabel, tokensLabel, offsetsLabel,
     reportStatusShort, reportStatusMessage, buildRunRow, buildMetaPanel, computeCounts,

@@ -277,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null, unreadable: 0, capExceeded: false };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -314,6 +314,7 @@ function renderLibraryList() {
       text: LV.emptyListMessage({
         scanError: libState.scanError, entryCount: libState.entries.length,
         rootExists: libState.rootExists, rootPath: libState.rootPath,
+        unreadable: libState.unreadable, capExceeded: libState.capExceeded,
       }),
     }));
   } else {
@@ -325,8 +326,9 @@ function renderLibraryList() {
     }
   }
   const c = LV.computeCounts(libState.entries);
+  const leftOut = LV.leftOutNote(libState);
   $('#libStatus').textContent = libState.scanning ? 'Scanning…' : libState.scanError ||
-    `${c.total} run(s) · ${c.available} with report · ${c.notPersisted} metadata-only · ${c.incomplete} incomplete · ${c.approximate} approx · ${c.unknown} unknown`;
+    `${leftOut ? `${leftOut} · ` : ''}${c.total} run(s) · ${c.available} with report · ${c.notPersisted} metadata-only · ${c.incomplete} incomplete · ${c.approximate} approx · ${c.unknown} unknown`;
 }
 
 // One scan at a time (#237): the list is inert and Refresh is disabled until the scan settles.
@@ -364,6 +366,8 @@ async function refreshLibrary({ preserveReader = false } = {}) {
       libState.entries = res.entries;
       libState.rootExists = res.rootExists !== false;
       libState.rootPath = typeof res.rootPath === 'string' ? res.rootPath : null;
+      libState.unreadable = LV.countUnreadable(res.invalid);
+      libState.capExceeded = res.capExceeded === true;
       if (!libState.rootExists) appendLog('[library] the Video Scout folder is missing; the Library names it.\n');
       if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
         libState.selectedHandle = null;
@@ -377,6 +381,7 @@ async function refreshLibrary({ preserveReader = false } = {}) {
         const byReason = {};
         for (const iv of (res.invalid || [])) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
         appendLog(`[library] ${res.invalidCount} invalid record(s) excluded: ${Object.entries(byReason).map(([k, v]) => `${k}x${v}`).join(', ')}\n`);
+        for (const line of LV.unreadableLines(res.invalid)) appendLog(`[library] ${line}\n`);
       }
     }
   } catch (e) {
@@ -435,6 +440,7 @@ function showReportText(text) {
 function renderMeta(entryLike) {
   const host = $('#libMetaHost');
   host.textContent = '';
+  $('#libReader').scrollTop = 0;              // a run opens at its top, wherever the last one was left
   host.appendChild(LV.buildMetaPanel({ el: agentDom.el, doc: document }, entryLike));
 }
 
