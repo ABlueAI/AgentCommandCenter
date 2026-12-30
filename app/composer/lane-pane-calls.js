@@ -10,6 +10,10 @@
 //   calls.isLanePane(paneId)
 //   calls.stateChange(view)             main.js's pane-status publishView: { paneId, state } when a lane
 //                                       pane's state changed since the last one fed, else null
+//   calls.lastState(paneId)             pane-status's last word on a lane pane, an aged-out view apart:
+//                                       a long tool call ages `working` out to unknown/stale after 2
+//                                       minutes, and Pause all must still reach it (S80 part 3; the
+//                                       window's own rule, renderer/pause-all.js noteView)
 //   calls.readReceipt(paneId)           only when `readStore` is given: the lane pane's receipt
 //                                       (receipt-store.js read), for this turn only
 //
@@ -98,7 +102,7 @@ function createLanePaneCalls(deps) {
     // The request was checked by lane-launch.js; checked again here so a status answer always fits.
     const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
     if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
-    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null });
+    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null, last: null });
   }
 
   function write(paneId, data) {
@@ -113,6 +117,10 @@ function createLanePaneCalls(deps) {
     return { ok: false, reason: typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 100) : REASON.NO_ANSWER };
   }
 
+  function keepLast(lane, raw, reason) { if (!(raw === 'unknown' && reason === 'stale')) lane.last = raw; }
+  // Reads the view first, so the answer is never older than the registry's.
+  function lastState(paneId) { return status(paneId) ? lanes.get(paneId).last : null; }
+
   function status(paneId) {
     const lane = lanes.get(paneId);
     if (!lane) return null;
@@ -120,6 +128,7 @@ function createLanePaneCalls(deps) {
     if (!view || typeof view !== 'object') return null;
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
     const state = STATE_MAP[raw];
+    keepLast(lane, raw, view.reason);
     if (lane.state !== state) { lane.state = state; lane.since = iso(); }
     const out = { pane_id: paneId, state, since: lane.since, model: lane.model, effort: lane.effort, tier: lane.tier };
     if (STATE_REASON[raw]) {
@@ -134,6 +143,7 @@ function createLanePaneCalls(deps) {
     const lane = typeof view.paneId === 'string' ? lanes.get(view.paneId) : undefined;
     if (!lane) return null;
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
+    keepLast(lane, raw, view.reason);
     // A published change also moves status()'s own state and `since`, so a turn that starts and ends
     // between two of send-path.js's polls still shows a `since` later than the send (Codex, #839).
     if (lane.state !== STATE_MAP[raw]) { lane.state = STATE_MAP[raw]; lane.since = iso(); }
@@ -154,7 +164,7 @@ function createLanePaneCalls(deps) {
     return r;
   }
 
-  const api = { noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id) };
+  const api = { noteLanePane, write, status, lastState, stateChange, isLanePane: (id) => lanes.has(id) };
   if (typeof d.readStore === 'function') api.readReceipt = readReceipt;
   return Object.freeze(api);
 }
