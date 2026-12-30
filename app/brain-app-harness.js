@@ -742,6 +742,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
   ipcMain.on('pty-release', () => {});
   ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart.push(id || 'unknown'); return { ok: true, id }; });
+  ipcMain.handle('pane-models', () => ({ ok: true, panes: {} })); // S18: its own test is brain-model-app-integration.test.js
   ipcMain.on('pty-kill', (_e, id) => { ipc.ptyKill.push(id); });
   ipcMain.on('pty-write', (_e, p) => { ipc.ptyWrite.push({ id: p && p.id, data: p && p.data }); });
   ipcMain.on('pty-resize', () => {});
