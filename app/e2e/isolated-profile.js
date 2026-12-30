@@ -22,7 +22,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app } = require('electron');
+const { app, safeStorage } = require('electron');
 
 function checkedDir(name) {
   const v = process.env[name];
@@ -63,6 +63,9 @@ if (process.env.MAKO_E2E_FAKE_MEDIA === '1') app.commandLine.appendSwitch('use-f
 // With MAKO_E2E_SOFTWARE_GL=1 (app/e2e/screen-fixes.js), Chromium's software WebGL, so the shark draws
 // on a machine with no GPU.
 if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// With MAKO_E2E_PLAIN_STORE=1 (app/e2e/saved-keys.js), and never on Windows, safeStorage works without
+// a keyring, with Electron's built-in password. On Windows it is always Windows' own encryption.
+if (process.env.MAKO_E2E_PLAIN_STORE === '1' && process.platform !== 'win32') safeStorage.setUsePlainTextEncryption(true);
 // No scenario reads the real GitHub: main's public-API reads (the agent list's PR data without gh,
 // app/agent-prs-fallback.js) fail as "GitHub could not be reached", the same answer an offline PC
 // gets. Every other fetch is left as it is.
