@@ -1508,18 +1508,18 @@ function handleTrustedIpc(channel, handler) {
 handleTrustedIpc('get-settings', async () => loadSettings());
 // Saved files whose content can't be read any more, and the click that sets one aside (damaged-files.js).
 function damagedFiles() {
-  const refusedFor = (res, mod, names) => !!res && res.ok === false && names.some((n) => res.reason === mod.REASON[n]);
+  const verdict = (res, mod, names) => (res.ok ? 'fine' : names.some((n) => res.reason === mod.REASON[n]) ? 'damaged' : 'unread');
   const file = settingsPath();
   return createDamagedFiles({
     userDataDir: app.getPath('userData'), fs,
-    isDamaged: {
+    look: {
       settings: () => {
-        try { settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: (m) => new Error(m) }); return false; }
-        catch (error) { return error.message === settingsFile.MESSAGES.invalid(file); }
+        try { settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: (m) => new Error(m) }); return 'fine'; }
+        catch (error) { return error.message === settingsFile.MESSAGES.invalid(file) ? 'damaged' : 'unread'; }
       },
       // Only the Mako that holds the profile reads and renames the session records.
-      sessions: () => sessionMemoryLease?.ok === true && refusedFor(sessionMemory().list(), sessionMemoryMod, ['INVALID', 'TOO_LARGE']),
-      agents: () => refusedFor(agentRecords().list(), agentRecordsMod, ['INVALID', 'INVALID_UTF8', 'TOO_LARGE']),
+      sessions: () => verdict(sessionMemoryResult(() => sessionMemory().list()), sessionMemoryMod, ['INVALID', 'TOO_LARGE']),
+      agents: () => verdict(agentRecords().list(), agentRecordsMod, ['INVALID', 'INVALID_UTF8', 'TOO_LARGE']),
     },
   });
 }

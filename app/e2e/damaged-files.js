@@ -10,11 +10,13 @@
 //   3. every damaged file is kept, byte for byte, under another name;
 //   4. a Claude pane opened then is recorded, and after a restart it is offered for Resume and no line
 //      is left.
-// The second run presses Later (nothing changes, and the next start says it again), and then, planted,
-// a button that sets nothing aside, which the checks must notice.
+// The second run: settings.json that can't be read but isn't damaged (a folder under its name) gets only
+// "Try again", which starts Mako once the file is back; a click on a file repaired meanwhile is refused
+// on the line; Later changes nothing, and the next start says it again; and, planted, a button that sets
+// nothing aside, which the checks must notice.
 //
-// Off Windows a stand-in for PowerShell starts the panes. Not covered: a file another program holds open
-// (app/damaged-files.test.js checks that it is never renamed), a real power cut.
+// Off Windows a stand-in for PowerShell starts the panes. Not covered: a file another program
+// really holds open, a real power cut, an agent made and named after its list was started anew.
 
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +36,7 @@ function scenario(S, planted) {
     id: planted ? 'damaged-files-planted' : 'damaged-files',
     steps: [],
     rows: ['S74'],
-    title: planted ? 'Later, and planted: a button that sets nothing aside' : "Mako's own saved files damaged, and put right by clicks",
+    title: planted ? 'Try again, a refused click, Later, and planted: a button that sets nothing aside' : "Mako's own saved files damaged, and put right by clicks",
     async run(ctx) {
       const calls = ctx.installClaudeStub();
       if (!ctx.isWindows) {
@@ -78,11 +80,41 @@ function scenario(S, planted) {
       await m.close();
 
       if (planted) {
+        // Not damaged, but it can't be read: a folder under its name.
+        const whole = fs.readFileSync(at('settings.json'));
+        fs.rmSync(at('settings.json'));
+        fs.mkdirSync(at('settings.json'));
+        const asides = () => fs.readdirSync(ctx.userData()).filter((f) => f.includes('.damaged-'));
+        m = await ctx.launch({
+          beforeBoot: async (early) => {
+            const line = early.page.locator('.damaged-file');
+            await line.waitFor({ timeout: STEP_MS });
+            S.unread = { lines: await lines(early), buttons: await line.locator('button').allTextContents() };
+            await line.getByRole('button', { name: 'Try again' }).click();
+            await until(async () => (await early.page.locator('#logView').textContent()).split('[settings]').length > 2);
+            await line.waitFor({ timeout: STEP_MS });
+            S.unread.stillThere = (await lines(early)).length;
+            fs.rmdirSync(at('settings.json'));
+            fs.writeFileSync(at('settings.json'), whole);
+            await line.getByRole('button', { name: 'Try again' }).click();
+          },
+        });
+        S.unread.after = { lines: await lines(m), asides: asides() };
+        await m.close();
+
+        const good = fs.readFileSync(at('session-memory.json'));
         const bytes = zeros('session-memory.json');
         const same = () => fs.readFileSync(at('session-memory.json')).equals(bytes);
         m = await ctx.launch();
         await until(async () => (await lines(m)).length > 0);
-        await lineOf(m, 'session-memory.json').getByRole('button', { name: 'Later' }).click();
+        // Repaired by hand while the line is up: the click is refused, on the line.
+        fs.writeFileSync(at('session-memory.json'), good);
+        const line = lineOf(m, 'session-memory.json');
+        await line.getByRole('button', { name: 'Start a new list' }).click();
+        await until(async () => /That did not work/.test((await lines(m))[0]));
+        S.refused = { lines: await lines(m), enabled: await line.getByRole('button', { name: 'Start a new list' }).isEnabled(), asides: asides(), whole: fs.readFileSync(at('session-memory.json')).equals(good) };
+        damage('session-memory.json', bytes);
+        await line.getByRole('button', { name: 'Later' }).click();
         S.later = { lines: await lines(m), untouched: same() };
         await m.close();
         m = await ctx.launch();
@@ -139,6 +171,9 @@ function scenario(S, planted) {
       const rows = () => m.page.$$eval('#resumeHost .resume-row', (ns) => ns.length);
       await until(async () => await rows() > 0);
       S.resumeRows = await rows();
+      // The lines are drawn after the Resume offer: wait for the same check, then two frames (m.log).
+      S.listAfter = await m.page.evaluate(() => window.cc.damagedFiles());
+      await m.log();
       S.after = await lines(m);
       S.pageErrors.push(...m.pageErrors);
       await m.close();

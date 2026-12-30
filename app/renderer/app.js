@@ -2920,16 +2920,16 @@ function startAquarium() {
 // name and starts a new one. Nothing is renamed without the click.
 const DAMAGED_WORDS = {
   settings: {
-    text: "Mako can't read its settings, so nothing here works yet. The file settings.json is damaged, or a newer Mako wrote it. A fresh start keeps that file under another name; you then pick your projects folder, theme and other settings again. Saved keys and agents are not touched.",
+    text: "Mako can't read its settings, so nothing here works yet. The file settings.json is damaged, or a newer Mako wrote it. A fresh start keeps that file under another name; you then pick your projects folder, vault folder, theme and other settings again. Pause all and quiet hours are then off and Authority is Medium, whatever you had. Saved keys and agents are not touched.",
     button: 'Start with fresh settings',
   },
   sessions: {
-    text: "Mako can't read its list of sessions (session-memory.json), so Resume offers nothing and new sessions are not recorded. A new list keeps the old file under another name. The conversations themselves are Claude Code's and are not touched.",
+    text: "Mako can't read its list of sessions (session-memory.json), so Resume offers nothing and new sessions are not recorded. The file is damaged, or a newer Mako wrote it. A new list keeps the old file under another name. The conversations themselves are Claude Code's and are not touched.",
     button: 'Start a new list',
     done: 'Done. Claude panes you open from now on can be resumed; one that is already open cannot.',
   },
   agents: {
-    text: "Mako can't read its agent names (agent-records.json), so agents show without their names. A new list keeps the old file under another name. The agents and their work are not touched.",
+    text: "Mako can't read its agent names (agent-records.json), so agents show without their names and some without Remove. The file is damaged, or a newer Mako wrote it. A new list keeps the old file under another name; it names only agents you make from then on. The agents and their work are not touched.",
     button: 'Start a new list',
     done: 'Done. Agents you make from now on keep their names.',
   },
@@ -2960,27 +2960,32 @@ function damagedLine(text, buttons) {
 // Sets the file aside; a refusal is written on the line. True once it is done.
 async function setDamagedAside(id, words) {
   let res;
-  try { res = await cc.damagedFileSetAside(id); } catch { res = null; }
-  if (res && res.ok) { appendLog(`[damaged-files] the old file is kept as ${res.keptAs}\n`); return true; }
-  words.textContent = `${DAMAGED_WORDS[id].text} That did not work: ${(res && res.reason) || 'no answer from Mako'}.`;
+  try { res = await cc.damagedFileSetAside(id); }
+  catch (error) { res = { ok: false, reason: error.message }; appendLog(`[damaged-files] ${error.message}\n`); }
+  if (res.ok) { appendLog(`[damaged-files] the old file is kept as ${res.keptAs} in ${res.folder}\n`); return true; }
+  words.textContent = `${DAMAGED_WORDS[id].text} That did not work: ${res.reason}.`;
   return false;
 }
+// null: the check itself failed (said in Logs), which is not the same as nothing damaged.
 async function damagedList() {
   try { return await cc.damagedFiles(); }
-  catch (error) { appendLog(`[damaged-files] could not look for damaged files: ${error.message}\n`); return []; }
+  catch (error) { appendLog(`[damaged-files] could not look for damaged files: ${error.message}\n`); return null; }
 }
 // Settles when the settings are worth reading again.
 async function settingsFixed() {
-  const damaged = (await damagedList()).some((f) => f.id === 'settings');
+  const list = await damagedList();
+  const damaged = !!list && list.some((f) => f.id === 'settings');
   await new Promise((resolve) => {
     const again = ({ line }) => { line.remove(); resolve(); };
     const fresh = async (o) => { if (await setDamagedAside('settings', o.words)) again(o); };
-    damagedLine(damaged ? DAMAGED_WORDS.settings.text : "Mako can't open its settings file, so nothing here works yet. Another program may be holding it. Logs has the reason.",
+    damagedLine(damaged ? DAMAGED_WORDS.settings.text
+      : !list ? "Mako can't open its settings file and could not check whether it is damaged, so nothing here works yet. Logs has the reason."
+      : "Mako can't open its settings file, so nothing here works yet. Another program may be holding it. Logs names its folder.",
       [...(damaged ? [[DAMAGED_WORDS.settings.button, fresh]] : []), ['Try again', again]]);
   });
 }
 async function showDamagedFiles() {
-  for (const { id } of await damagedList()) {
+  for (const { id } of (await damagedList()) || []) {
     const w = DAMAGED_WORDS[id];
     if (!w || !w.done) continue; // settings: boot's own line
     damagedLine(w.text, [
