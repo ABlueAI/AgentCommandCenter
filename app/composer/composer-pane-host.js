@@ -14,6 +14,7 @@
 //                 the Mako folder, with the scrubbed environment and the pane's dispatch reference
 //                 (pty-env.js composerDispatch); its output goes to the window as any pane's does.
 //   endPane(id)   kills a Composer pane's process tree (used when a stop came in while it started).
+//   write(id, s)  types into a running Composer pane; only composer-send.js calls it (part (b)).
 //                 On quit, main's one synchronous tree kill takes pids() instead.
 //
 // The role file is read once, when main starts, and each start runs from its own copy, so an edit
@@ -145,6 +146,14 @@ function createComposerPaneHost(deps) {
     return true;
   }
 
+  // S80 part 2c (b): Send types into the running pane (composer-send.js); false once it has ended.
+  function write(paneId, data) {
+    const child = children.get(paneId);
+    if (!child || typeof data !== 'string') return false;
+    child.write(data);
+    return true;
+  }
+
   function reservePaneId() { return d.reserveId(); }
 
   function isComposerPane(id) { return children.has(id); }
@@ -152,7 +161,7 @@ function createComposerPaneHost(deps) {
   // For Mako's synchronous tree kill on quit.
   function pids() { return [...children.values()].map((c) => c.pid).filter((p) => Number.isInteger(p)); }
 
-  return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
+  return { prepare, startPane, endPane, write, reservePaneId, isComposerPane, pids };
 }
 
 module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };

@@ -90,6 +90,10 @@ contextBridge.exposeInMainWorld('cc', {
   ptyStartLane: (id, requestId, size) => ipcRenderer.invoke('pty-start', { cols: size && size.cols, rows: size && size.rows }, id, requestId),
   onComposerLaneOpen: (cb) => ipcRenderer.on('composer-lane-open', (_e, p) => cb(p)),
   // S80 part 2, step 5: LLM Guard's "Try again" button and its warning's state; no arguments.
+  // S80 part 2c (b): Blue's message to the Composer pane (checked in main: composer/composer-send.js),
+  // and whether that pane is running, so the brain tab enables Send only then.
+  composerSend: (text) => ipcRenderer.invoke('composer-send', typeof text === 'string' ? text : ''),
+  composerPaneStatus: () => ipcRenderer.invoke('composer-pane-status'),
   composerDetectorRetry: () => ipcRenderer.invoke('composer-detector-retry'),
   composerDetectorStatus: () => ipcRenderer.invoke('composer-detector-status'),
   // S80 part 2: Blue's approval click on the plan card; only these four fields are sent.

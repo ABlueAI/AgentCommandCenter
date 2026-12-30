@@ -2646,11 +2646,36 @@ function startBrainStage() {
         if (sharkRenderer && !sharkRenderer.setLook({ show })) appendLog('[shark] REFUSED: the renderer did not take the stage view\n');
         savePreference('uiSharkView', view, 'the stage view');
       },
+      // S80 part 2c (b): Send to the Composer pane, checked in main (composer/composer-send.js).
+      sendToComposer: (text) => cc.composerSend(text),
     });
   } catch (e) {
     brainStage = null;
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
+  }
+  // S80 part 2c (b): Send is enabled only while the Composer pane runs (off by default); read at
+  // mount, and at focus and every 2 s while Blue is in the box (brain-stage.js watchWhileFocused),
+  // so a pane that starts, restarts or stops while he types is seen. A failed read is logged once
+  // per kind until a read succeeds again.
+  let composerReadFailure = null;
+  const readComposerState = () => {
+    if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
+    cc.composerPaneStatus().then((st) => { composerReadFailure = null; if (brainStage) brainStage.setComposerState(st && st.state); },
+      (e) => {
+        const kind = refusalKind(e, 'read-failed');
+        if (composerReadFailure !== kind) appendLog(`[brain] the Composer pane's state could not be read (${kind}); Send stays off\n`);
+        composerReadFailure = kind;
+        if (brainStage) brainStage.setComposerState('unknown');
+      });
+  };
+  readComposerState();
+  const composerInput = document.getElementById('makoMessageInput');
+  if (composerInput) {
+    const composerWatch = window.ccBrainStage.watchWhileFocused({ read: readComposerState, intervalMs: 2000,
+      setTimer: (fn, ms) => setInterval(fn, ms), clearTimer: (t) => clearInterval(t) });
+    composerInput.addEventListener('focus', composerWatch.focus);
+    composerInput.addEventListener('blur', composerWatch.blur);
   }
   // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
   // stall is time passing, not an event. This first one is the starting point: a pane opened from
@@ -2681,6 +2706,8 @@ function startBrainStage() {
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  // S81: the In-focus card's ask buttons follow the Composer pane too, not only the message box.
+  setInterval(() => { if (brainStageOnScreen()) readComposerState(); }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();

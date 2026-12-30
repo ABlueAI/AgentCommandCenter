@@ -969,6 +969,17 @@ function createDispatchCore(deps) {
     handle,
     noteInput,
     noteHiddenInput,
+    // S80 part 2c (b): Blue's own message, already typed into the Composer pane (composer-send.js).
+    // It counts as Blue speaking (noteInput 'blue') and is recorded as his in the conversation.
+    // Answers null, or why the record could not be written.
+    noteBlueMessage(caller, text) {
+      if (typeof text !== 'string' || !text) throw new TypeError('noteBlueMessage: text is required');
+      // Recorded only: S77's taint is NOT cleared here. Send can land while the Composer is mid-turn
+      // (Claude Code queues the words), so the words reaching the pane don't prove that the turn that
+      // read a receipt has ended. Clearing waits for the pane's turn state (part (f)); until then a
+      // tainted turn's start still waits for Blue's own click on the plan card.
+      return record({ kind: 'message', from: 'blue', text: sliceWhole(text, 8000) });
+    },
     clearContext,
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
