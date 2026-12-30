@@ -18,13 +18,13 @@ const test = (name, fn) => queue.push([name, fn]);
 
 const SID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const MCP = JSON.stringify({ mcpServers: { 'mako-dispatch': { type: 'stdio', command: '/usr/bin/node', args: ['/m/dispatch-shim.js'] } } });
-const good = { mcpConfig: MCP, settingsFile: '/u/composer/settings.json', roleFile: '/m/app/composer/composer.md', vault: '/v', sessionId: SID, platform: 'linux' };
+const good = { mcpConfig: MCP, settingsFile: '/u/composer/settings.json', roleFile: '/m/app/composer/composer.md', vault: '/v', sessionId: SID, projects: ['AgentCommandCenter', 'mako-vault'], platform: 'linux' };
 
 test('the start command is the locked line, flag for flag', () => {
   assert.deepEqual(cp.composerLaunchArgs(good), [
     '--restricted',
     '--tools', 'Read,Grep,Glob,Agent',
-    '--agents', triageAgents(cp.MODEL),
+    '--agents', triageAgents(cp.MODEL, ['AgentCommandCenter', 'mako-vault']),
     '--strict-mcp-config', '--mcp-config', MCP,
     '--settings', '/u/composer/settings.json',
     '--add-dir', '/v',
@@ -96,7 +96,7 @@ function rig(over) {
     },
     reservePaneId: () => `pty${++n}`,
     mintSessionId: () => crypto.randomUUID(),
-    prepare: async () => ({ nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }),
+    prepare: async () => ({ nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', projects: ['one-project'], cwd: '/m' }),
     startPane: async (o) => { calls.started.push(o); return startResults.length ? startResults.shift() : { ok: true }; },
     log: (l) => calls.logs.push(l),
     platform: 'linux',
@@ -123,6 +123,7 @@ test('on: one pane with its own token, its locked line and the role file', async
   const r = rig();
   const res = await r.pane.start();
   assert.deepEqual(res, { ok: true, paneId: 'pty1' });
+  assert.match(r.calls.started[0].args[r.calls.started[0].args.indexOf('--agents') + 1], /one-project/, 'the triage helper gets the names prepare() read');
   assert.equal(r.calls.started.length, 1);
   const s = r.calls.started[0];
   assert.equal(s.paneId, 'pty1');

@@ -110,6 +110,7 @@ async function main() {
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ tier: 2, files: ['.claude/settings.json'] })])), 'launcher_guard_denied'), 'a Tier 2 lane writing .claude/ is refused at the plan');
     assert(refused(await core.handle('composer-1', 'propose_plan', { ...PLAN([LANE()]), caller_id: 'composer-2' }), 'invalid_arguments'), 'a call naming its caller is refused by the strict schema (identity is the token, never an argument)');
     assert(refused(await core.handle('composer-1', 'no_such_tool', {}), 'invalid_arguments'), 'an unknown tool is refused');
+    assert(/SomeoneElse is not on the rail; it has "AgentCommandCenter"/.test((await core.handle('composer-1', 'propose_plan', PLAN([LANE()], { repo: 'SomeoneElse' }))).refusal.message), 'and the answer names the projects a plan can take');
   }
 
   process.stdout.write('Tiers and the model rule at start\n');

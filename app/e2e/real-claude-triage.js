@@ -15,11 +15,13 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const helpers = require('../helper-programs');
+const { railBlock } = require('../composer/rail-names');
 const { appsOffLaunch } = require('../connector-launch');
 const { MODEL, composerLaunchArgs, composerSettings } = require('../composer/composer-pane');
 const { NAME, EFFORT, TOOLS, OTHER_HELPERS, OWN_CHOICES, triageModel } = require('../composer/triage-helper');
 
 const ASK = 'TRIAGE-CHECK-ASK';
+const PROJECT = 'triage-check-project'; // the one project on the stand-in rail
 const ANSWER = 'TRIAGE-CHECK-ANSWER'; // what the stand-in says as the helper
 // Claude Code's own words for a call a deny rule stopped, so no other error counts as a refusal.
 const DENIED = /has been denied by permission rule 'Agent\(|Permission to use Agent with \w+:\* has been denied/;
@@ -37,6 +39,7 @@ function readRequest(j) {
     composer: text.includes(ASK),
     result: back ? (typeof back.content === 'string' ? back.content : JSON.stringify(back.content)) : null,
     refused: !!(back && back.is_error),
+    knows: JSON.stringify(j.system || '').includes(PROJECT), // its instructions name the project
   };
 }
 
@@ -80,9 +83,9 @@ async function runOnce(claude, input) {
     // The Mako folder the pane runs in has agents of its own; the pane must not be offered them.
     fs.writeFileSync(path.join(cwd, '.claude', 'agents', 'planted.md'), '---\nname: planted\ndescription: a project agent\n---\nPlanted.\n');
     fs.writeFileSync(settingsFile, JSON.stringify(appsOffLaunch({ settings: composerSettings() }).settings)); // as composer-pane-host.js writes it
-    fs.copyFileSync(path.join(COMPOSER_DIR, 'composer.md'), roleFile);
+    fs.writeFileSync(roleFile, `${fs.readFileSync(path.join(COMPOSER_DIR, 'composer.md'))}\n${railBlock([PROJECT])}\n`); // as composer-pane-host.js writes it
     const mcpConfig = JSON.stringify({ mcpServers: { 'mako-dispatch': { type: 'stdio', command: process.execPath, args: [path.join(COMPOSER_DIR, 'stand-in-server.js')] } } });
-    const args = ['-p', ...composerLaunchArgs({ mcpConfig, settingsFile, roleFile, vault, sessionId: crypto.randomUUID() }), ASK];
+    const args = ['-p', ...composerLaunchArgs({ mcpConfig, settingsFile, roleFile, vault, projects: [PROJECT], sessionId: crypto.randomUUID() }), ASK];
     // Only what a program needs to start, so no key or sign-in of Blue's reaches the run. The scrub is
     // off because Claude Code needs a sandbox program for it on Linux; the key here is a dummy.
     const env = {};
@@ -122,6 +125,7 @@ function judge(run, want) {
   const composers = run.seen.filter((r) => r.composer);
   const helpers = run.seen.filter((r) => !r.composer);
   if (composers.length !== 2 || composers.some((r) => r.model !== MODEL)) return `the Composer's own requests are not two on ${MODEL}`;
+  if (run.seen.some((r) => !r.knows)) return 'the projects\' names did not reach every request';
   // Without the dispatch tools in the Composer's own hands, a helper without them would prove nothing.
   if (!composers.every((r) => r.tools.some((t) => t.startsWith('mcp__mako-dispatch__')))) return 'the Composer itself had no dispatch tools';
   if (want === 'helper') {

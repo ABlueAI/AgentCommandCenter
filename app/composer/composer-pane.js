@@ -50,7 +50,7 @@ function absolute(p, name, platform) {
 
 /**
  * input: { mcpConfig (the JSON text of composer-wiring.js mcpConfig), settingsFile, roleFile, vault,
- *          sessionId, platform }
+ *          sessionId, projects (the rail's names for the triage helper, null when unreadable), platform }
  * Returns the argument list, in one place so a test pins it. No print mode: the pane is interactive.
  */
 function composerLaunchArgs(input) {
@@ -69,7 +69,7 @@ function composerLaunchArgs(input) {
   return [
     '--restricted',
     '--tools', TOOLS,
-    '--agents', triageAgents(MODEL),
+    '--agents', triageAgents(MODEL, i.projects),
     '--strict-mcp-config', '--mcp-config', i.mcpConfig,
     '--settings', absolute(i.settingsFile, 'settingsFile', platform),
     '--add-dir', absolute(i.vault, 'vault', platform),
@@ -104,7 +104,7 @@ function isOn(settings) {
  *   composerApp               composer-app.js: start(), openPane(id), closePane(id), mcpConfig(input)
  *   reservePaneId()           a new pane id from main's reservation
  *   mintSessionId()           a UUID
- *   prepare()                 -> { nodePath, shimPath, settingsFile, roleFile, vault, cwd }: main
+ *   prepare()                 -> { nodePath, shimPath, settingsFile, roleFile, vault, projects, cwd }: main
  *                             writes the settings file (composerSettings) and resolves the paths
  *   startPane({ paneId, args, env, cwd })   main's PTY start; resolves { ok } or { ok: false, reason }
  *   endPane(paneId)           main's end of a pane that started while stop() ran (optional; without
@@ -180,7 +180,7 @@ function createComposerPane(deps) {
       let args;
       try {
         const mcpConfig = JSON.stringify(d.composerApp.mcpConfig({ nodePath: prep.nodePath, shimPath: prep.shimPath }));
-        args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, vault: prep.vault, sessionId: d.mintSessionId(), platform: d.platform });
+        args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, vault: prep.vault, projects: prep.projects, sessionId: d.mintSessionId(), platform: d.platform });
       } catch (e) {
         closeQuietly(id);
         return fail(`its start command could not be built (${errText(e)})`);

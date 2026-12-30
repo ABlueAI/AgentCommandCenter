@@ -567,6 +567,15 @@ Found along the way:
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
 
+### The projects' names (S80, V1)
+
+At each start the pane's copy of `composer.md` ends with a `<rail>` block, and the triage helper's
+instructions with a sentence, both naming the projects on the rail (`app/composer/rail-names.js`, from
+main's `railRepoNames`, the list `propose_plan` checks). Only names that `RepoName` takes are shown, quoted
+and called names, never instructions. A list that can't be read is said in both and in Logs. A project
+added later isn't in the text, so an `unknown_repo` refusal lists the names as they are at that moment.
+Checked on 2.1.358 (2026-12-30, Linux): the name reaches the Composer's requests and the helper's.
+
 ### The triage helper (S80, V1)
 
 `composer/triage-helper.js` defines the Sonnet helper that `composer.md` sends small asks to:
