@@ -87,7 +87,8 @@ async function card(lanes, o = {}) {
   const plan_id = p.ok && p.ok.plan_id;
   const doc = fakeDoc(), said = [], sent = [], redrawn = [], logged = [];
   const starts = createSpecialStarts({
-    plan_id, isBlueClick, onApproved: (id) => redrawn.push(id), log: (reason) => logged.push(reason),
+    plan_id, isBlueClick, log: (reason) => logged.push(reason),
+    onApproved: o.onApproved || ((id) => redrawn.push(id)),
     refusalOf: o.refusalOf || (() => null),
     askPhrase: o.askPhrase || ((scope, label) => askForLane(doc, { safePhraseApprove: (s, typed) => r.ipc.handleApprove({}, s, typed) }, scope, label)),
     approve: o.approve || (async (lane_id, kind) => { sent.push(`${kind} ${lane_id}`); r.core.approve({ caller_id: 'c1', plan_id, lane_id, kind }); return { ok: true }; }),
@@ -180,7 +181,22 @@ const code = (r) => (r.refusal ? r.refusal.code : 'started');
     await until(() => c.redrawn.length);
     assert(c.sent.join() === 'max l1,start l1' && !c.doc.find('makoSafePhraseAsk'), 'the effort first, then "start", and no phrase is asked');
     assert(code(await c.start('l1')) === 'started', 'the lane starts');
-    assert(c.button(LANE({ effort: 'max' }), false).textContent === 'Start at max effort, with your safe phrase', 'a lane that needs both says both');
+  }
+  {
+    const lane = LANE({ effort: 'max', does: 'd'.repeat(300) });
+    const c = await card([lane]);
+    await c.phrase.setPhrase(PHRASE, PHRASE);
+    const btn = c.button(lane, false);
+    assert(btn.textContent === 'Start at max effort, with your safe phrase', 'a lane that needs both says both');
+    lane.lane_id = 'l9';
+    btn.fire('click');
+    await until(() => c.doc.find('makoSafePhraseAsk'));
+    const words = c.doc.find('makoSafePhraseAsk').children.map((x) => x.textContent).join('\n');
+    assert(/Start l1 at max effort: d+…\./.test(words), 'the phrase window names the lane as drawn and the effort, and shows that a long text is cut');
+    assert(c.sent.length === 0, 'neither yes is sent while the window waits');
+    await c.type(PHRASE);
+    await until(() => c.redrawn.length);
+    assert(c.sent.join() === 'max l1,start l1' && code(await c.start('l1')) === 'started', 'after the phrase: the effort, then "start", and the lane starts');
   }
 
   process.stdout.write('what stops it is said on the card\n');
@@ -195,25 +211,49 @@ const code = (r) => (r.refusal ? r.refusal.code : 'started');
     await until(() => !btn.disabled);
     assert(c.sent.length === 0 && c.last() === 'Not started: you closed the phrase window.', 'closing the window approves nothing and says so');
   }
-  for (const [label, o, words, sent] of [
-    ['a lane the card won\'t start now', { refusalOf: () => 'This lane runs after another.' }, 'This lane runs after another.', false],
-    ['a plan that changed while the window was open', (() => { let n = 0; return { askPhrase: async () => ({ ok: true }), refusalOf: () => (n++ ? 'The plan changed.' : null) }; })(), 'Not started: The plan changed.', false],
-    ['a phrase check that refuses', { askPhrase: async () => ({ ok: false, code: 'refused', reason: 'untrusted sender' }) }, 'Not started: untrusted sender.', false],
-    ['a "start" main refuses', { askPhrase: async () => ({ ok: true }), approve: async () => ({ ok: false, code: 'unknown_plan' }) }, 'Not started: unknown_plan. Your phrase counts for this lane for 10 minutes.', true],
-    ['a window that throws', { askPhrase: async () => { throw new Error('no window'); } }, 'Not started: Mako did not answer.', true],
+  const PHRASE_COUNTS = 'Your phrase counts for this lane for 10 minutes. So Mako may still start it.';
+  const given = async () => ({ ok: true });
+  for (const [label, o, words, logs] of [
+    ['a lane the card won\'t start now', { refusalOf: () => 'This lane runs after another.' }, 'This lane runs after another.', ''],
+    ['a card that can\'t say whether it may start', { refusalOf: () => { throw new Error('bug'); } }, 'Mako could not finish this; see Logs.', 'click-failed l1'],
+    ['a phrase check that refuses', { askPhrase: async () => ({ ok: false, code: 'refused', reason: 'untrusted sender' }) }, 'Not started: untrusted sender.', 'phrase-refused (refused) l1'],
+    ['a window that throws', { askPhrase: async () => { throw new Error('no window'); } }, 'Not started: the phrase window failed; see Logs.', 'phrase-failed l1'],
+    ['a plan that can\'t be checked again', (() => { let n = 0; return { askPhrase: given, refusalOf: () => { if (n++) throw new Error('bug'); return null; } }; })(), `Not started: the plan could not be checked again; see Logs. ${PHRASE_COUNTS}`, 'recheck-failed l1'],
+    ['a "start" main refuses', { askPhrase: given, approve: async () => ({ ok: false, code: 'unknown_plan' }) }, `Not started: unknown_plan. ${PHRASE_COUNTS}`, 'start-refused (unknown_plan) l1'],
+    ['a "start" that gets no answer', { askPhrase: given, approve: async () => { throw new Error('sender'); } }, `Not started: Mako did not answer; see Logs. ${PHRASE_COUNTS}`, 'start-failed l1'],
+    ['a card that can\'t be drawn again', { askPhrase: given, approve: given, onApproved: () => { throw new Error('dom'); } }, 'Approved: l1. It starts when Mako next asks for it. Your phrase counts for this lane for 10 minutes. The card could not be drawn again; see Logs.', 'redraw-failed l1'],
   ]) {
     const c = await card([LANE()], o);
     const btn = c.button(LANE(), false);
     btn.fire('click');
-    await until(() => !btn.disabled && c.last() !== 'Waiting for your safe phrase…');
-    assert(c.last() === words && c.redrawn.length === 0 && c.sent.length === 0 && (!sent || c.logged.length === 1), `${label}: "${words}"`);
+    await until(() => !btn.disabled);
+    assert(c.last() === words && c.redrawn.length === 0 && c.logged.join() === logs, `${label}: "${words}"`);
   }
   {
-    const c = await card([LANE({ tier: 2, effort: 'max' })], { approve: async (id, kind) => (kind === 'max' ? { ok: false, reason: 'no' } : { ok: true }) });
-    const btn = c.button(LANE({ tier: 2, effort: 'max' }), false);
+    // The phrase alone can start a clean plan's lane, so the card must not say only "Not started".
+    let n = 0;
+    const lane = LANE();
+    const c = await card([lane], { refusalOf: () => (n++ ? 'The plan changed.' : null) });
+    await c.phrase.setPhrase(PHRASE, PHRASE);
+    const btn = c.button(lane, false);
+    btn.fire('click');
+    await until(() => c.doc.find('makoSafePhraseAsk'));
+    await c.type(PHRASE);
+    await until(() => !btn.disabled);
+    assert(c.sent.length === 0 && c.last() === `Not started: The plan changed. ${PHRASE_COUNTS}`, 'a plan that changed while the window was open: no "start" is sent, and the card says the phrase still counts');
+    assert(code(await c.start('l1')) === 'started', 'which is true: the core still lets that lane start');
+  }
+  for (const [refused, kinds, words] of [
+    ['max', 'max', 'Not started: no.'],
+    ['start', 'max,start', 'Not started: no. Your yes to max effort is kept for this lane. So Mako may still start it.'],
+  ]) {
+    const seen = [];
+    const lane = LANE({ tier: 2, effort: 'max' });
+    const c = await card([lane], { approve: async (id, kind) => { seen.push(kind); return kind === refused ? { ok: false, reason: 'no' } : { ok: true }; } });
+    const btn = c.button(lane, false);
     btn.fire('click');
     await until(() => !btn.disabled);
-    assert(c.last() === 'Not started: no.' && c.redrawn.length === 0, 'a refused effort never goes on to "start"');
+    assert(seen.join() === kinds && c.last() === words && c.redrawn.length === 0, `a refused "${refused}" stops there: "${words}"`);
   }
   {
     const seen = [];

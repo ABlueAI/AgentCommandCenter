@@ -14,13 +14,14 @@
 //   deps: plan_id, isBlueClick(e), askPhrase(scope, label) -> { ok, code?, reason? },
 //         approve(laneId, 'max' | 'start', edits) -> { ok, code?, reason? }, onApproved(laneId),
 //         refusalOf(row) -> words saying why the card won't start this lane now, or null,
-//         log(reason, error?)
-// row.edits (#1295: how often the lane was changed) goes with both answers when the card has it, so a
-// yes counts only for the lane Blue saw.
+//         log(reason, error?): reason is this file's word, the lane and main's code; never typed text
+// row.edits (how often the lane was changed) goes with each answer when the card has it. Main checks it
+// only once #1295 is on main; until then a plan can't be changed at all.
 //
 // "start" goes with the phrase because a plan shaped by untrusted text, or read after a worker's report,
 // needs both (injectionGuard, trustCheck). It goes last, so a card never shows "approved" for a lane
-// whose phrase or effort was not given. The core checks all of it again when the Composer starts the lane.
+// whose phrase or effort was not given. An approval that went through can't be taken back here, so when a
+// later step fails the card says what still counts: the phrase alone can start a lane. The core checks all of it again when the Composer starts the lane.
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -48,35 +49,50 @@
     let busy = false; // one lane at a time: Blue answers one question at a time
 
     const reasonOf = (r) => String((r && (r.reason || r.code)) || 'Mako gave no reason').slice(0, 200);
+    const codeOf = (r) => (r && /^[a-z_-]{1,40}$/.test(String(r.code)) ? r.code : 'no-code');
+
+    // What the phrase window says. It cuts its label at 200 characters without a sign, so this one shows it.
+    function askLabel(row, need) {
+      const chars = [...`Start ${row.lane_id}${need.max ? ' at max effort' : ''}: ${row.does}`];
+      return chars.length > 190 ? `${chars.slice(0, 189).join('')}…` : chars.join('');
+    }
 
     // Answers the words for the card.
     async function run(row, need, say) {
-      let given = '';
+      const counts = []; // the approvals main has taken so far, in Blue's words
+      const stopped = (why, reason, err) => {
+        d.log(`${reason} ${row.lane_id}`, err);
+        return [`Not started: ${why}`, ...counts, ...(counts.length ? ['So Mako may still start it.'] : [])].join(' ');
+      };
       if (need.phrase) {
         say('Waiting for your safe phrase…');
-        const r = await d.askPhrase({ kind: 'start', plan_id: d.plan_id, lane_id: row.lane_id, ...(Number.isInteger(row.edits) ? { edits: row.edits } : {}) }, `Start ${row.lane_id}: ${row.does}`);
-        if (!r || r.ok !== true) {
-          if (r && r.code === 'cancelled') return 'Not started: you closed the phrase window.';
-          d.log('phrase-refused');
-          return `Not started: ${reasonOf(r)}.`;
-        }
-        given = ` Your phrase counts for this lane for ${PHRASE_MINUTES} minutes.`;
+        let r;
+        try { r = await d.askPhrase({ kind: 'start', plan_id: d.plan_id, lane_id: row.lane_id, ...(Number.isInteger(row.edits) ? { edits: row.edits } : {}) }, askLabel(row, need)); }
+        catch (err) { return stopped('the phrase window failed; see Logs.', 'phrase-failed', err); }
+        if (r && r.code === 'cancelled') return 'Not started: you closed the phrase window.';
+        if (!r || r.ok !== true) return stopped(`${reasonOf(r)}.`, `phrase-refused (${codeOf(r)})`);
+        counts.push(`Your phrase counts for this lane for ${PHRASE_MINUTES} minutes.`);
         // The plan can change while the window is open.
-        const why = d.refusalOf(row);
-        if (why) return `Not started: ${why}`;
+        let why;
+        try { why = d.refusalOf(row); } catch (err) { return stopped('the plan could not be checked again; see Logs.', 'recheck-failed', err); }
+        if (why) return stopped(why, 'changed-meanwhile');
       }
       for (const kind of need.max ? ['max', 'start'] : ['start']) {
-        const r = await d.approve(row.lane_id, kind, row.edits);
-        if (!r || r.ok !== true) {
-          d.log(`${kind}-refused`);
-          return `Not started: ${reasonOf(r)}.${given}`;
-        }
+        let r;
+        try { r = await d.approve(row.lane_id, kind, row.edits); }
+        catch (err) { return stopped('Mako did not answer; see Logs.', `${kind}-failed`, err); }
+        if (!r || r.ok !== true) return stopped(`${reasonOf(r)}.`, `${kind}-refused (${codeOf(r)})`);
+        if (kind === 'max') counts.push('Your yes to max effort is kept for this lane.');
       }
-      d.onApproved(row.lane_id);
-      return `Approved: ${row.lane_id}. It starts when Mako next asks for it.${given}`;
+      // The approvals stand whether or not the card can be drawn again.
+      let drawn = '';
+      try { d.onApproved(row.lane_id); } catch (err) { d.log(`redraw-failed ${row.lane_id}`, err); drawn = ' The card could not be drawn again; see Logs.'; }
+      return `Approved: ${row.lane_id}. It starts when Mako next asks for it.${need.phrase ? ` ${counts[0]}` : ''}${drawn}`;
     }
 
-    function button(doc, row, approved, say) {
+    function button(doc, shown, approved, say) {
+      // A copy: what Blue approves is the lane as it was drawn, whatever happens to the card's own row.
+      const row = Object.freeze({ ...shown });
       const need = needsOf(row);
       if (!need.phrase && !need.max) return null;
       const btn = doc.createElement('button');
@@ -88,13 +104,12 @@
       btn.addEventListener('click', (e) => {
         if (!d.isBlueClick(e)) { say('Only your own click acts on this card.'); return; }
         if (busy) { say('Answer the lane you just clicked first.'); return; }
-        const why = d.refusalOf(row);
-        if (why) { say(why); return; }
         busy = true;
         btn.disabled = true;
         Promise.resolve()
-          .then(() => run(row, need, say))
-          .then(say, (err) => { d.log('start-failed', err); say('Not started: Mako did not answer.'); })
+          .then(() => d.refusalOf(row) || run(row, need, say))
+          .then(say)
+          .catch((err) => { d.log(`click-failed ${row.lane_id}`, err); say('Mako could not finish this; see Logs.'); })
           .finally(() => { busy = false; btn.disabled = false; });
       });
       return btn;
