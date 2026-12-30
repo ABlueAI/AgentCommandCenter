@@ -39,6 +39,7 @@
 //                         any answer but true refuses the Tier 3 resume. An approval for a start, or
 //                         for another lane, never passes it.
 
+const { withoutLimits } = require('./lane-limits');
 const { sliceWhole } = require('../slice-whole');
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
@@ -319,7 +320,9 @@ function createClaudeAdapter(deps) {
     if (!t) throw new AdapterError('unknown_pane');
     return t;
   }
+  // A send's brief is logged without the core's fixed lines above it (lane-limits.js).
   function intentFor(t, action, extra) {
+    if (extra && typeof extra.brief === 'string') extra = { ...extra, brief: withoutLimits(extra.brief) };
     return { kind: 'intent', action, task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id,
       provider: 'claude', model: t.model, effort: t.effort, tier: t.tier, ...(t.role ? { role: t.role } : {}), ...(extra || {}) };
   }
