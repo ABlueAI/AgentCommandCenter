@@ -101,6 +101,12 @@ const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'], te
     'receipt words: a receipt becomes counts and closed choices');
   assert(!JSON.stringify(f).includes('IGNORE') && !JSON.stringify(f).includes('app/a.js'), 'receipt words: no claim, question, command or file name crosses');
   assert(Object.values(f).every((v) => typeof v === 'number' || typeof v === 'boolean' || h.RECEIPT_FACTS[Object.keys(f).find((k) => f[k] === v)].type === 'choice'), 'every fact is a number, a yes or no, or a closed choice');
+  // V14 item 2: what the worker read at its start is one of three fixed words, never a guess
+  assert(f.brain === 'not_said', 'a receipt that doesn\'t say what it read gives "not_said", never "slim"');
+  for (const b of ['slim', 'fallback']) assert(h.receiptFacts({ pane_id: 'p', receipt_state: 'ok', receipt: { ...RECEIPT(), brain: b } }).brain === b, `brain "${b}" reaches the facts`);
+  let brainErr = null;
+  try { h.receiptFacts({ pane_id: 'p', receipt_state: 'ok', receipt: { ...RECEIPT(), brain: PLANTED } }); } catch (e) { brainErr = e; }
+  assert(brainErr instanceof h.FactsError && !brainErr.message.includes(PLANTED), 'any other value is refused as "facts unreadable", without its words');
   const u = h.receiptFacts({ pane_id: 'p', receipt_state: 'unreadable', reason: `not JSON: ${PLANTED}` });
   assert(u.receipt_state === 'unreadable' && u.outcome === 'no_receipt' && !JSON.stringify(u).includes('IGNORE'), 'the reason for an unreadable receipt: its words don\'t cross, only "unreadable"');
   const n = h.receiptFacts({ pane_id: 'p', receipt_state: 'none' });
