@@ -864,7 +864,7 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
 
   // Quit as the app does: will-quit closes the session-memory profile lease, whose open lock file
   // would otherwise make the exit cleanup of USER_DATA fail on Windows (EBUSY).
-  for (const fn of record.appHandlers.get('will-quit') || []) fn();
+  for (const fn of record.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
   const leaseProbe = require('./session-memory').acquireProfileLease(USER_DATA);
   assert(leaseProbe.ok, 'will-quit released the session-memory profile lease');
   if (leaseProbe.ok) leaseProbe.release();

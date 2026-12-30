@@ -23,7 +23,7 @@ const ptyCwds = new WeakMap();
 const ptyModule = require('@lydell/node-pty');
 const pty = Object.freeze({
   spawn(file, args, options) {
-    const p = paneEnds.track(ptyModule.spawn(file, args, options)); // #1256: a quit waits for its end
+    const p = paneEnds.start(() => ptyModule.spawn(file, args, options)); // #1256: a quit waits for its end
     if (p && typeof p === 'object' && options && typeof options.cwd === 'string') ptyCwds.set(p, options.cwd);
     return p;
   },
@@ -1314,7 +1314,8 @@ app.whenReady().then(() => {
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
-// PTYs and exits synchronously never reaches it and the controlled run stayed OPEN with its remainder
+// PTYs and exits at once never reaches it (only the wait of #1256 lets it in, and not on every way out)
+// and the controlled run stayed OPEN with its remainder
 // (controlled live run -c). Close it here, synchronously, before ptys.clear()/app.quit()/teardown can
 // bypass it: kill the controlled pane, then ALWAYS note its exit (finally), even if kill() threw.
 // notePaneExit persists synchronously, voids the unused remainder and keeps consumed admissions; a
@@ -1365,6 +1366,7 @@ app.on('will-quit', () => {
   webScoutFenceLog?.close();
 });
 // #1256: the last step of a quit. A pane's end that arrives while Electron shuts down aborts Mako.
+// The lease above goes first on purpose: a Mako reopened during this wait then has its session history.
 const paneEnds = require('./pane-ends').createPaneEnds({ platform: process.platform, log: tlog });
 app.on('will-quit', (e) => { paneEnds.hold(e, () => app.quit()); });
 app.on('window-all-closed', () => {
@@ -3119,7 +3121,7 @@ const dailyNotes = createDailyNotes({
   retryFile: () => path.join(app.getPath('userData'), 'daily-notes-retries.json'),
   log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
-// Started in the one app.whenReady() handler and stopped in the one will-quit handler, above.
+// Started in the one app.whenReady() handler and stopped in the first will-quit handler, above.
 const knowsIpc = createKnowsIpc({
   assessSender: (e) => launcherGate.assess(e),
   knows: vaultKnows,

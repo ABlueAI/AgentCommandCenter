@@ -65,11 +65,12 @@ async function run(how) {
       }
       const proc = m.app.process();
       const t0 = Date.now();
-      if (how === 'window') await m.app.evaluate(({ BrowserWindow }) => { setImmediate(() => BrowserWindow.getAllWindows()[0].close()); });
-      else m.app.evaluate(({ app }) => { setImmediate(() => app.quit()); }).catch(() => { /* the answer can be lost with the window */ });
+      // The answer can be lost with the window: that Mako really closed is checked below.
+      m.app.evaluate(({ app, BrowserWindow }, byWindow) => { setImmediate(() => (byWindow ? BrowserWindow.getAllWindows()[0].close() : app.quit())); }, how === 'window').catch(() => {});
       const gone = await until(() => proc.exitCode !== null || proc.signalCode !== null, 20000);
       const ms = Date.now() - t0;
       await m.close().catch((e) => { if (!gone) throw e; });
+      if (!gone) throw new Error('Mako did not close by itself within 20 seconds');
       if (!fs.existsSync(file)) throw new Error('Electron\'s last event never came');
       seen = { ...JSON.parse(fs.readFileSync(file, 'utf8')), exit: `exit code ${proc.exitCode}, signal ${proc.signalCode}`, clean: proc.exitCode === 0, ms, late: m.mainOut.includes("didn't report their end") };
     },

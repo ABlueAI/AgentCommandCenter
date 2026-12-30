@@ -19,8 +19,8 @@ function world(platform) {
     clearTimeout: (t) => { w.timers = w.timers.filter((x) => x !== t); },
   });
   w.pane = (kill) => {
-    const p = { kills: 0, onExit: (fn) => { p.end = fn; }, kill: () => { p.kills += 1; if (kill) kill(); } };
-    return w.ends.track(p);
+    const p = { pid: 100 + (w.count = (w.count || 0) + 1), kills: 0, onExit: (fn) => { p.end = fn; }, kill: () => { p.kills += 1; if (kill) kill(p); } };
+    return w.ends.start(() => p);
   };
   // One will-quit: true when it was held.
   w.quit = () => { let held = false; w.ends.hold({ preventDefault: () => { held = true; } }, () => { w.quits += 1; }); return held; };
@@ -62,17 +62,39 @@ function world(platform) {
   a.end();
   w.pass(WINDOWS_KILL_AFTER_MS);
   assert(a.kills === 0 && b.kills === 1 && c.kills === 1, 'Windows: only the panes still running after 2 seconds are ended, and one that refuses stops no other');
-  assert(w.logs.length === 1 && w.logs[0].kind === 'error' && w.logs[0].line.includes('EPERM'), 'the refusal is logged with its code');
+  assert(w.logs.length === 1 && w.logs[0].kind === 'error' && w.logs[0].line.includes('EPERM') && w.logs[0].line.includes('102'), 'the refusal is logged with its code and process');
   w.pass(LIMIT_MS - WINDOWS_KILL_AFTER_MS);
   w.pass(0);
-  assert(w.quits === 1 && w.logs[1].kind === 'error' && w.logs[1].line.includes('2 pane(s)'), 'after 4 seconds Mako closes anyway and says how many never answered');
+  assert(w.quits === 1 && w.logs[1].kind === 'error' && w.logs[1].line.includes('2 pane(s)') && w.logs[1].line.includes('102, 103'), 'after 4 seconds Mako closes anyway and says which never answered');
   assert(!w.quit(), 'and is not held again');
+  b.end(); c.end();
+  w.pass(LIMIT_MS);
+  assert(w.quits === 1, 'an end that comes after that changes nothing');
 }
 {
   const w = world('linux');
   const a = w.pane();
   w.quit();
   assert(a.kills === 1, 'elsewhere the panes are ended at once (no taskkill ran there)');
+}
+for (const [platform, after] of [['linux', 0], ['win32', WINDOWS_KILL_AFTER_MS]]) {
+  const w = world(platform);
+  w.pane((p) => p.end()); w.pane((p) => p.end());
+  w.quit();
+  w.pass(after);
+  w.pass(0);
+  assert(w.quits === 1 && w.logs.length === 0 && w.timers.length === 0, `${platform}: panes that end when told to let the quit go on at once, without a complaint`);
+}
+
+for (const platform of ['linux', 'win32']) {
+  for (const open of [1, 0]) {
+    const w = world(platform);
+    if (open) w.pane();
+    w.quit();
+    let spawned = false, code = null;
+    try { w.ends.start(() => { spawned = true; }); } catch (e) { code = e.code; }
+    assert(!spawned && code === 'mako-closing', `${platform}: with ${open} pane(s) open, no new pane starts once Mako is closing`);
+  }
 }
 
 process.stdout.write(`\npane-ends: ${passed} passed, ${failed} failed\n`);
