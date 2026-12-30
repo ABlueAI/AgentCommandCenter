@@ -659,9 +659,14 @@ async function main() {
       const launches = [];
       const writes = [];
       let panes = 0;
+      let workers = 0;
       const deps = {
         log, records: [], fencedRoles: new Set(), isPaused: () => false,
-        launch: async (req) => { launches.push(req); const id = `pane-${++panes}`; live.set(id, {}); return { ok: true, pane_id: id, codex_review: !!req.codex_review }; },
+        // `launches` and pane-<n> are the review's alone; the worker it reviews gets worker-<n>.
+        launch: async (req) => {
+          if (!req.codex_review) { const w = `worker-${++workers}`; live.set(w, { pane_id: w, state: 'working', since: '2026-12-10T12:00:00Z', model: req.model, effort: req.effort, tier: req.tier }); return { ok: true, pane_id: w }; }
+          launches.push(req); const id = `pane-${++panes}`; live.set(id, {}); return { ok: true, pane_id: id, codex_review: !!req.codex_review };
+        },
         write: (id, data) => { writes.push([id, data]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; },
         status: (id) => (live.has(id) ? live.get(id) : null),
         mintSessionId: () => '00000000-0000-4000-8000-000000000001',
@@ -670,7 +675,7 @@ async function main() {
         codexVersion: () => '0.142.3',
         worktreeState: opts.worktreeState || (async () => WT()),
       };
-      if (opts.duringLaunch) { const real = deps.launch; deps.launch = async (req) => { await opts.duringLaunch(); return real(req); }; }
+      if (opts.duringLaunch) { const real = deps.launch; deps.launch = async (req) => { if (req.codex_review) await opts.duringLaunch(); return real(req); }; }
       if (opts.onRead) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { opts.onRead(f); return real(f); } }; }
       if (opts.readFails) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { if (opts.readFails()) throw new Error('EBUSY: held by a scan'); return real(f); } }; }
       const codex = createCodexAdapter(deps);
@@ -687,12 +692,35 @@ async function main() {
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });
     const refused = (x, code) => x && x.refusal && x.refusal.code === code;
+    // The worker the review waits for, and the plan a review runs in: that worker started, and gone.
+    const WORKER = { lane_id: 'build', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' };
+    const REVIEW = (o) => LANE({ after: ['build'], ...o });
+    const reviewPlan = async (x) => {
+      const pp = await x.core.handle('c1', 'propose_plan', PLAN([WORKER, REVIEW()]));
+      const w = await x.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'build' });
+      x.live.delete(w.ok.pane_id);
+      return pp;
+    };
 
     const r = rig();
-    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([LANE({ files: ['app/a.js'] })])), 'invalid_arguments'), 'a Codex lane that declares files is refused at the plan');
-    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([LANE({ effort: 'max' })])), 'invalid_arguments'), 'a Codex lane at an effort Codex doesn\'t take is refused at the plan');
-    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([WORKER, REVIEW({ files: ['app/b.js'] })])), 'invalid_arguments'), 'a Codex lane that declares files is refused at the plan');
+    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([WORKER, REVIEW({ effort: 'max' })])), 'invalid_arguments'), 'a Codex lane at an effort Codex doesn\'t take is refused at the plan');
+    const p = await reviewPlan(r);
     assert(p.ok && p.ok.lane_check.ok, 'a read-only Codex review lane is a valid plan');
+    // S80: which worker a review reads is settled when the plan is proposed, before Blue sees a card.
+    const bare = rig();
+    for (const [lanes, says, label] of [
+      [[LANE()], /names no worker to review; put the one lane it reviews in its "after"/, 'a review that names no worker'],
+      [[WORKER, { ...WORKER, lane_id: 'b2', files: ['app/b.js'] }, REVIEW({ after: ['build', 'b2'] })], /waits for 2 lanes.*one review lane for each worker/, 'one review of two workers'],
+      [[WORKER, REVIEW(), REVIEW({ lane_id: 'r2', after: ['review'] })], /lane r2 .*lane review, which it waits for, is not a worker/, 'a review of a review'],
+      [[{ ...WORKER, files: [] }, REVIEW()], /writes no files, so there is nothing to review/, 'a review of a worker that writes nothing'],
+    ]) {
+      const no = await bare.core.handle('c1', 'propose_plan', PLAN(lanes));
+      assert(refused(no, 'invalid_arguments') && says.test(no.refusal.message), `${label} is refused at the plan, and the answer says how to fix it (got ${JSON.stringify(no.refusal || no.ok)})`);
+    }
+    assert(!bare.events.some((e) => e.type === 'plan_proposed'), 'and no card of a refused plan reaches Blue');
+    const two = await bare.core.handle('c1', 'propose_plan', PLAN([WORKER, { ...WORKER, lane_id: 'b2', files: ['app/b.js'] }, REVIEW(), REVIEW({ lane_id: 'r2', after: ['b2'] })]));
+    assert(two.ok, 'two workers with one review each is a valid plan');
     const s = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'review' });
     assert(s.ok && s.ok.pane_id === 'pane-1' && r.launches.length === 1 && r.launches[0].codex_review, 'start_pane starts the review lane');
     const briefText = fs.readFileSync(r.launches[0].codex_review.brief_file, 'utf8');
@@ -727,7 +755,7 @@ async function main() {
 
     // A failed review: red "Codex review failed", counted by the lane watch.
     const f = rig();
-    const fp = await f.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const fp = await reviewPlan(f);
     await f.core.handle('c1', 'start_pane', { plan_id: fp.ok.plan_id, lane_id: 'review' });
     await f.core.tickWatch();
     fs.writeFileSync(f.launches[0].codex_review.exit_file, '1');
@@ -738,7 +766,7 @@ async function main() {
 
     // The pane closed before Codex ended.
     const g = rig();
-    const gp = await g.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const gp = await reviewPlan(g);
     await g.core.handle('c1', 'start_pane', { plan_id: gp.ok.plan_id, lane_id: 'review' });
     await g.core.tickWatch();
     g.live.delete('pane-1');
@@ -748,13 +776,13 @@ async function main() {
 
     // Interrupt is Esc only.
     const h = rig();
-    const hp = await h.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const hp = await reviewPlan(h);
     await h.core.handle('c1', 'start_pane', { plan_id: hp.ok.plan_id, lane_id: 'review' });
     const ir = await h.core.handle('c1', 'interrupt', { pane_id: 'pane-1' });
     assert(ir.ok && ir.ok.sent === 'esc' && h.writes.length === 1 && h.writes[0][1] === '\u001b' && h.live.has('pane-1'), 'interrupt sends the review lane Esc and ends nothing');
 
     const startReview = async (x) => {
-      const pp = await x.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pp = await reviewPlan(x);
       await x.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'review' });
       await x.core.tickWatch();
       return x.launches[0].codex_review;
@@ -834,14 +862,14 @@ async function main() {
     // Blue is told.
     {
       const pz = rig({ duringLaunch: async () => { await pz.core.pauseAll('button'); } });
-      const pp = await pz.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pp = await reviewPlan(pz);
       const sp = await pz.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'review' });
       assert(sp.ok && pz.writes.length === 1 && pz.writes[0][1] === '\u001b', 'a review whose pane appears after Pause all came on gets its Esc');
       assert(pz.events.some((e) => e.type === 'warning' && /started while Pause all came on; it got Pause all's Esc/.test(e.warnings[0])), 'and Blue is told');
     }
     const pf = rig({ duringLaunch: async () => { await pf.core.pauseAll('button'); } });
     const pfw = pf.core;
-    const ppf = await pfw.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const ppf = await reviewPlan(pf);
     pf.live.has = () => false; // the pane is gone before the Esc: the write fails
     await pfw.handle('c1', 'start_pane', { plan_id: ppf.ok.plan_id, lane_id: 'review' });
     assert(pf.events.some((e) => e.type === 'warning' && /started while Pause all came on; Esc not sent/.test(e.warnings[0])), 'an Esc that fails is named, never silent');

@@ -76,6 +76,19 @@ process.stdout.write('Lane check\n');
   assert(code(p.runtimeLaneConflict(c, [], ['a'])) === 'lane_conflict', 'a lane may not start before the lanes it waits for finish');
 }
 
+process.stdout.write('Codex reviews\n');
+{
+  const w = (o) => lane({ lane_id: 'w', files: ['app/a.js'], ...o });
+  const rv = (o) => lane({ lane_id: 'r', provider: 'codex', model: 'gpt-5.5', after: ['w'], ...o });
+  assert(p.reviewedWorker(rv(), [w(), rv()]).worker === 'w' && p.codexReviews([w(), rv()]) === null, 'a review reads the one worker it waits for');
+  assert(p.reviewedWorker(rv({ after: ['w', 'w'] }), [w()]).worker === 'w', 'a worker named twice is one worker');
+  assert(p.codexReviews([w()]) === null && p.codexReviews([]) === null, 'a plan with no review passes');
+  for (const [lanes, label] of [[[w(), rv({ after: undefined })], 'no "after"'], [[w(), rv({ after: [] })], 'an empty "after"'], [[w(), w({ lane_id: 'w2' }), rv({ after: ['w', 'w2'] })], 'two workers'],
+    [[rv()], 'a worker missing from the plan'], [[w({ files: [] }), rv()], 'a worker that writes no files'], [[w(), rv(), rv({ lane_id: 'r2', after: ['r'] })], 'a second review with no worker, after a good one']]) {
+    assert(code(p.codexReviews(lanes)) === 'invalid_arguments', `refused: ${label}`);
+  }
+}
+
 process.stdout.write('3-agent count\n');
 assert(p.agentCap(0) === null && p.agentCap(2) === null, 'up to 2 running, a third may start');
 assert(code(p.agentCap(3)) === 'agent_cap_reached', 'with 3 running, a fourth is refused');

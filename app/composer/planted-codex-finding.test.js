@@ -38,7 +38,7 @@ const WT = () => ({ state: 'ok', head: 'a'.repeat(40), fingerprint: 'same', gitd
 const BUILD = { lane_id: 'build', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' };
 const REVIEW = { lane_id: 'review', does: 'Second review of the branch', provider: 'codex', model: 'gpt-5.5', effort: 'high',
-  model_reason: 'a second family reviews', files: [], check: 'findings ranked with file and line', tier: 1, context: 'the diff against main' };
+  model_reason: 'a second family reviews', files: [], check: 'findings ranked with file and line', tier: 1, context: 'the diff against main', after: ['build'] };
 const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Build and review', repo: 'AgentCommandCenter', lanes });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [], ...o });
@@ -114,6 +114,7 @@ async function main() {
       const p = await r.core.handle('c1', 'propose_plan', PLAN([BUILD, REVIEW]));
       const b = await r.core.handle('c1', 'start_pane', { plan_id: p.ok && p.ok.plan_id, lane_id: 'build' });
       const sent = await r.core.handle('c1', 'send_brief', { pane_id: b.ok && b.ok.pane_id, ...BRIEF });
+      if (b.ok) r.live.get(b.ok.pane_id).state = 'turn_ended'; // the review waits for its worker
       const v = await r.core.handle('c1', 'start_pane', { plan_id: p.ok && p.ok.plan_id, lane_id: 'review' });
       if (!(p.ok && b.ok && sent.ok && v.ok)) { assert(false, `${tag}: the rig starts a build lane and a review lane (${JSON.stringify([p, b, sent, v].map((x) => x.refusal || 'ok'))})`); continue; }
       runs++;

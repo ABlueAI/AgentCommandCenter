@@ -91,8 +91,8 @@ const LANE = (extra = {}) => ({ lane_id: 'l1', does: 'build the thing', provider
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', ...extra });
 const BRIEF = (extra = '') => ({ brief: `Build the thing and report back. ${extra} ${'Keep the change small and run the whole suite. '.repeat(4)}`.slice(0, 590), done_checks: ['the tests pass'] });
 
-async function propose(core, lane) {
-  const p = await core.handle('c1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: [lane || LANE()] });
+async function propose(core, ...lanes) {
+  const p = await core.handle('c1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: lanes.length ? lanes : [LANE()] });
   assert.ok(p.ok, JSON.stringify(p.refusal));
   return p.ok.plan_id;
 }
@@ -141,11 +141,13 @@ async function propose(core, lane) {
   await test('a Codex lane is refused as not built (no Codex adapter yet), and nothing is launched', async () => {
     const r = rig();
     const { core } = createComposerCore(r.deps);
-    const plan = await propose(core, LANE({ provider: 'codex', model: 'gpt-5.5', files: [], context: 'the diff against main' }));
-    const s = await core.handle('c1', 'start_pane', { plan_id: plan, lane_id: 'l1' });
+    const plan = await propose(core, LANE(), LANE({ lane_id: 'review', provider: 'codex', model: 'gpt-5.5', files: [], context: 'the diff against main', after: ['l1'] }));
+    const w = await core.handle('c1', 'start_pane', { plan_id: plan, lane_id: 'l1' });
+    r.live.get(w.ok.pane_id).state = 'turn_ended';
+    const s = await core.handle('c1', 'start_pane', { plan_id: plan, lane_id: 'review' });
     assert.ok(!s.ok, JSON.stringify(s));
     assert.equal(s.refusal && s.refusal.code, 'not_built', JSON.stringify(s));
-    assert.equal(r.launches.length, 0);
+    assert.equal(r.launches.length, 1, 'only the worker was launched');
   });
 
   await test('Pause all is the core\'s own: once on, no lane starts and no brief is typed', async () => {

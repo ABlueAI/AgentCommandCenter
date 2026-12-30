@@ -440,6 +440,7 @@ function createDispatchCore(deps) {
         check(policy.sensitivePathTier(lane));
         check(policy.codexLane(lane)); // S83: a Codex lane is read-only review: no files
       }
+      check(policy.codexReviews(args.lanes)); // V6: refused here, so the Composer corrects it before Blue sees a card
       const lc = policy.laneCheck(args.lanes);
       const planId = `plan-${randomId()}`;
       // S92: the plan carries the label of the context it was proposed in.
