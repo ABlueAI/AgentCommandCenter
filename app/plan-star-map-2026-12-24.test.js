@@ -65,9 +65,13 @@ for (const gone of ['inside each project\'s cloud on the shark', 'fewer than 8 o
 process.stdout.write('\nS98: part 1 carries the reader\'s and viewer\'s safety tests\n');
 const p1 = (all.split('**Part 1 tests:**')[1] || '').split('**Part 2 tests**')[0];
 assert(p1.length > 0, 'the row has a "Part 1 tests" list before "Part 2 tests"');
-for (const t of ['inside the shark, and the shark hidden', 'the ESO photo\'s credit is visible', 'clicking the shark\'s body each open the full nebula', 'no standing button drops a project', 'a test proves no process starts', '`node_modules` folder', 'shows exactly the cap and a visible note', 'never opened through the shell', 'never a white empty one', 'a fixture plain folder that is neither a git repository nor a vault is not refused', 'a click on the shark\'s body no longer opens "What Mako knows", and the Mako button still does']) {
+for (const t of ['inside the shark, and the shark hidden', 'the ESO photo\'s credit is visible', 'clicking the shark\'s body each open the full nebula', 'no standing button drops a project', 'a test proves no process starts', '`node_modules` folder', 'shows exactly the cap and a visible note', 'never opened through the shell', 'never a white empty one', 'a fixture plain folder that is neither a git repository nor a vault is not refused']) {
   assert(p1.includes(t), `part 1's tests include "${t}"`);
 }
+// Part 2 moves the shark's click (the row says so), so part 1 can't be held to it (issue #948).
+const p2 = all.split('**Part 2 tests**')[1] || '';
+const clickMoved = 'a click on the shark\'s body no longer opens "What Mako knows", and the Mako button still does';
+assert(p2.includes(clickMoved) && !p1.includes(clickMoved), 'the moved shark click is tested in part 2, not in part 1');
 
 process.stdout.write('\nS98: Blue\'s finish line (Q41)\n');
 assert(all.includes('every review stays'), 'every review stays');
