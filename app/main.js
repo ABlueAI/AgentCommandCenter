@@ -25,6 +25,7 @@ const pty = Object.freeze({
   spawn(file, args, options) {
     const p = ptyModule.spawn(file, args, options);
     if (p && typeof p === 'object' && options && typeof options.cwd === 'string') ptyCwds.set(p, options.cwd);
+    if (p && typeof p === 'object') paneJobs.track(p); // #1244, below
     return p;
   },
 });
@@ -145,6 +146,10 @@ const processTree = createProcessTreeKiller({
   platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'),
   execFile: helpers.execFile, execFileSync: helpers.execFileSync,
   log: tlog,
+});
+// #1244: what an agent let go of ends with its pane too, except programs with windows (pane-jobs.js).
+const paneJobs = require('./pane-jobs').createPaneJobs({
+  platform: process.platform, spawn: helpers.spawn, exe: () => helpers.path('powershell'), log: tlog,
 });
 const { createAdmissionBudget, REASON: ADMISSION_REASON } = require('./admission-budget');
 const { createAdmissionLedgerStore } = require('./admission-budget-store');
@@ -1347,6 +1352,18 @@ function killPaneTreesOnShutdown() {
 // A quit started by app.quit() (e.g. the default menu's Exit) never emits window-all-closed.
 // Listeners run in registration order, so the tree kill runs before the controlled-run closure.
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
+// #1244: then what those panes' agents let go of. Quitting waits for it once, at most QUIT_MS.
+let paneJobsEnding = null;
+app.on('before-quit', (e) => {
+  if (paneJobsEnding === 'done') return;
+  if (!paneJobsEnding) {
+    const pending = paneJobs.endAll();
+    if (!pending) { paneJobsEnding = 'done'; return; }
+    paneJobsEnding = pending;
+    pending.finally(() => { paneJobsEnding = 'done'; app.quit(); });
+  }
+  e.preventDefault();
+});
 // S96: nothing is remembered as on. An apps pane's list, guard copy and folder go with Mako.
 app.on('before-quit', () => {
   if (!appsProfileHeld()) return; // another Mako holds the profile: its apps' files are its own

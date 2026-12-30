@@ -49,7 +49,7 @@ async function main() {
   if (isWindows) {
     const S = await run('quit', true);
     const same = (a, b) => a.length > 0 && a.slice().sort().join() === b.slice().sort().join();
-    if (S) assert(same(S.pane.left, S.servers.pane) && same(S.quit.left, S.servers.quit), 'planted: without taskkill exactly the servers live on, both times', { pane: S.pane.left, quit: S.quit.left, servers: S.servers });
+    if (S) assert(same(S.pane.left, S.cutLoose.pane) && same(S.quit.left, S.cutLoose.quit), 'planted: without either way to end them exactly the servers and orphans live on, both times', { pane: S.pane.left, quit: S.quit.left, cutLoose: S.cutLoose });
   }
   process.stdout.write(`\nquit-leaves-nothing-app-integration: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);

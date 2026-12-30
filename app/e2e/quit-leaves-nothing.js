@@ -8,10 +8,10 @@
 //   window    one Claude pane is closed with its ✕: all of its programs end, and the other pane's go on.
 //             Then a second ✕ and, at once, the window's own ✕, with a + Shell busy too: nothing is left;
 //   quit      the same end through app.quit(), as the menu's Exit does it;
-//   planted   Mako can't find taskkill, so only the panes' screens are closed: the dev server lives on, and
-//             the check must say so, after the pane's ✕ and after the quit (Windows only).
-// The orphan (a program whose starter has already ended) is only reported: Windows keeps no link from it to
-// the pane, so taskkill's tree doesn't reach it.
+//   planted   Mako can't find taskkill, nor PowerShell for pane-jobs.js, so only the panes' screens are closed:
+//             the servers and orphans live on, and the check must say so, both times (Windows only).
+// The orphan (a program whose starter has already ended) is out of reach of taskkill's tree; pane-jobs.js
+// ends it (issue #1244).
 
 const fs = require('fs');
 const path = require('path');
@@ -27,7 +27,7 @@ const isWindows = process.platform === 'win32';
 const STUB = path.join(__dirname, 'stubs', 'tree-stub.js');
 // Mako ends a pane's programs by their tree only on Windows (process-tree.js). Elsewhere the closing
 // terminal ends what shares its screen, and a program cut loose lives on.
-const MUST_END = isWindows ? ['agent', 'child', 'server', 'typed'] : ['agent', 'child', 'typed'];
+const MUST_END = isWindows ? ['agent', 'child', 'server', 'orphan', 'typed'] : ['agent', 'child', 'typed'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(pred, ms) {
@@ -123,7 +123,7 @@ function scenario(S, how, planted) {
     if (planted) await m.app.evaluate(() => {
       const h = process.mainModule.require('./helper-programs');
       const real = h.path;
-      h.path = (name) => { if (name === 'taskkill') throw Object.assign(new Error('taskkill-not-found'), { code: 'taskkill-not-found' }); return real(name); };
+      h.path = (name) => { if (name === 'taskkill' || name === 'powershell') throw Object.assign(new Error(`${name}-not-found`), { code: `${name}-not-found` }); return real(name); };
     });
     const openClaude = async () => {
       await openView(m, 'agents');
@@ -191,8 +191,8 @@ function scenario(S, how, planted) {
       .filter((r) => !first.concat(others).some((p) => p.pid === r.pid)).map((r) => ({ kind: 'other', pid: r.pid, name: r.name }));
     const all = others.concat(mine);
     S.counted = all.length;
-    const servers = (list) => list.filter((p) => p.kind === 'server').map((p) => `server ${p.name} ${p.pid}`);
-    S.servers = { pane: servers(first), quit: servers(others) };
+    const cutLoose = (list) => list.filter((p) => p.kind === 'server' || p.kind === 'orphan').map((p) => `${p.kind} ${p.name} ${p.pid}`);
+    S.cutLoose = { pane: cutLoose(first), quit: cutLoose(others) };
     const proc = m.app.process(); // taken now: Playwright can't give it once Mako is gone
     panes.splice(panes.indexOf(closed), 1);
     await closeOne();
@@ -209,7 +209,7 @@ function scenario(S, how, planted) {
     S.exit = `exit code ${proc.exitCode}, signal ${proc.signalCode}`;
     const afterQuit = await listUntil((rows) => !judge(all, rows, mustEnd).left.length, goneMs);
     S.quit = judge(all, afterQuit, mustEnd);
-    S.log = m.mainOut.split(/\r?\n/).filter((l) => l.includes('[process-tree]')).map((l) => l.slice(0, 200));
+    S.log = m.mainOut.split(/\r?\n/).filter((l) => /\[(process-tree|pane-jobs)\]/.test(l)).map((l) => l.slice(0, 200));
 
     ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
   }
