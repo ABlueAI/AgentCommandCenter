@@ -472,9 +472,16 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Not Match 'status|rev-list|worktree\|remove'
     }
 
-    It 'remove-agent refuses a Git directory whose path differs only by an invisible character' {
+    It 'remove-agent refuses a Git directory whose path differs only by an invisible character (<What>)' -TestCases @(
+        @{ What = 'a soft hyphen inside'; GitName = ('.g' + [char]0xAD + 'it') }
+        @{ What = 'a no-break space at the end'; GitName = ('.git' + [char]0xA0) }
+        @{ What = 'a wide space at the end'; GitName = ('.git' + [char]0x3000) }
+        @{ What = 'a next-line sign at the end'; GitName = ('.git' + [char]0x85) }
+        @{ What = 'a zero-width space at the end'; GitName = ('.git' + [char]0x200B) }
+    ) {
+        param($What, $GitName)
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
-        $fixture.WorktreeCommon = (Join-Path $fixture.Root ('.g' + [char]0xAD + 'it'))
+        $fixture.WorktreeCommon = "$($fixture.Root)\$GitName"
         Push-Location $TestDrive
         try { { & $removeAgent -Task sample-task } | Should Throw 'is not a worktree of this repository' } finally { Pop-Location }
         ($fixture.Calls -join ', ') | Should Not Match 'status|worktree\|remove'

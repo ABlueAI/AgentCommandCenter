@@ -82,9 +82,10 @@ $repoCommon = (& $GitExe -C $repoRoot rev-parse --path-format=absolute --git-com
 if ($LASTEXITCODE -ne 0 -or -not $repoCommon) { throw "Could not read the repository's Git directory, so nothing was removed." }
 $wtCommon = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-common-dir)
 if ($LASTEXITCODE -ne 0 -or -not $wtCommon) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
-$normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
-# Letter by letter: -ne also takes two paths as equal that differ only by an invisible character.
-if (-not [string]::Equals((& $normalize $wtCommon), (& $normalize $repoCommon), [System.StringComparison]::OrdinalIgnoreCase)) {
+$normalize = { param($p) [System.IO.Path]::GetFullPath([string]$p).TrimEnd('\', '/') }
+# Letter by letter: -ne also takes two paths as equal that differ only by an invisible character, and
+# GetFullPath drops blank ones at the end, so a path that ends in one is refused as it stands.
+if (([string]$wtCommon) -match '\s\z' -or -not [string]::Equals((& $normalize $wtCommon), (& $normalize $repoCommon), [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Not removed: $worktreePath is not a worktree of this repository (its Git directory is elsewhere), so nothing was removed."
 }
 

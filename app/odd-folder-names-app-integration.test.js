@@ -18,7 +18,7 @@ const isWindows = process.platform === 'win32';
 const EXPECTED_LOGS = [
   ...EXPECTED_MAIN_ERRORS,
   /agent-prs: gh gave no PR data for .+ \(exit-\d+: /, // no gh sign-in in a test profile
-  /agent-prs: PR data for .+ is incomplete: .*GitHub: (?:network-error|http-)[^)]*\)$/, // and no such repository on GitHub
+  /agent-prs: PR data for .+ is incomplete: [^\r\n]* \(git: (?:ok|no-default-branch, [^;\r\n]*); GitHub: network-error\)$/, // the harness refuses GitHub reads
   /\[build-mode\] refused get: not-readable \(build mode: not a repository name\)$/, // the PR's follow-up
   /Agent pane started WITHOUT the ABlueAgent token/,
   /(?:pty-start|New agent) refused: (?:cwd-)?forbidden-char$/, // the refused project
