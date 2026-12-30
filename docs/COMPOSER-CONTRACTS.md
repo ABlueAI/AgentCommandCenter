@@ -144,6 +144,7 @@ file), `at` and `kind`:
 | `pause`, `resume` | `by` (`button` or `phrase`) |
 | `drop` (S76) | `task_id`, `lane_id`, `by: "blue"`: Blue dropped the task from the recovery card |
 | `lane_pr` (S80 part 3) | `task_id`, `lane_id`, `repo` (GitHub's `owner/name`), `branch`, `number`: the lane's own PR, found by the app from the branch Mako made for the lane (`lane-pr-record.js`), never named by a worker. The branch is what names the lane: two plans may use the same task and lane ids |
+| `approval` (S80 part 3) | `task_id`, `lane_ids`, `what` (`start`, `max`, `brief`, `phrase`): one approval Blue gave and the lanes it covered, for the record and the metrics. Nothing reads it back as a permission, and it never holds the phrase or a brief |
 
 S76 added the optional fields and the `drop` kind, all within version 1 (no existing record
 changes meaning). `session_id` is a lower-case UUID: a Claude start mints it before the launch and

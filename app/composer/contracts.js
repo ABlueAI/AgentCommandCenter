@@ -378,7 +378,7 @@ function parseReceiptMessage(message) {
 // The event log (V5): one JSON object per line (JSON Lines), append only, written before the side
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
-const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'lane_pr'];
+const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'lane_pr', 'approval'];
 // The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
 const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
@@ -448,6 +448,9 @@ const EventRecord = z.discriminatedUnion('kind', [
   z.strictObject({ ...EventBase, kind: z.literal('drop'), task_id: Id, lane_id: Id, by: z.literal('blue') }),
   // S80 part 3: the PR the app found for a lane, by the branch Mako made for it (lane-pr-record.js).
   z.strictObject({ ...EventBase, kind: z.literal('lane_pr'), task_id: Id, lane_id: Id, repo: GithubRepo, branch: GitBranch, number: z.number().int().min(1) }),
+  // S80 part 3: one approval Blue gave, for the lanes it covered. History only: nothing reads it back as
+  // a permission. 'brief' is a waiting text he approved, 'phrase' his safe phrase (never its words).
+  z.strictObject({ ...EventBase, kind: z.literal('approval'), task_id: Id, lane_ids: z.array(Id).min(1).max(MAX_LANES), what: z.enum(['start', 'max', 'brief', 'phrase']) }),
 ]);
 
 // ---------------------------------------------------------------------------------------------
