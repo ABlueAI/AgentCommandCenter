@@ -128,8 +128,8 @@ function harness(opts) {
     term.dispose();
   }
 
-  // A Gemini pane ignores bracketed-paste mode (the Gemini prompt drops the escapes), so its paste
-  // arrives as plain text even while the program has enabled the mode.
+  // A Gemini pane's paste is marked as one once the program asks for that: a plain one loses empty
+  // lines, and a "!" at its start opens Gemini's shell mode (app/e2e/real-gemini-pane.js).
   {
     const term = new Terminal({ ignoreBracketedPasteMode: pastePolicyFor({ paneCli: 'gemini' }).ignoreBracketedPaste });
     term._core.textarea = { value: '' };
@@ -137,7 +137,7 @@ function harness(opts) {
     term.onData((text) => data.push(text));
     await new Promise((resolve) => term.write('\x1b[?2004h', resolve));
     term.paste('one\ntwo');
-    assert(data.length === 1 && data[0] === 'one\rtwo', 'a Gemini pane pastes without bracketed-paste escapes');
+    assert(data.length === 1 && data[0] === '\x1b[200~one\rtwo\x1b[201~', 'a Gemini pane pastes with bracketed-paste escapes');
     term.dispose();
   }
 
@@ -148,8 +148,8 @@ function harness(opts) {
       [{ paneCli: null }, true, false, 'a shell pane with no CLI'],
       [{ paneCli: 'claude' }, false, false, 'a Claude pane'],
       [{ paneCli: 'codex' }, false, false, 'a Codex pane'],
-      [{ paneCli: 'gemini' }, false, true, 'a Gemini pane (including the Video Scout role)'],
-      [{ paneCli: 'gemini', claudeVideoScout: true }, false, true, 'a Claude Video Scout pane'],
+      [{ paneCli: 'gemini' }, false, false, 'a Gemini pane (including the Video Scout role)'],
+      [{ paneCli: 'gemini', claudeVideoScout: true }, false, false, 'a Claude Video Scout pane'],
     ];
     for (const [input, confirm, ignoreBracketed, label] of cases) {
       const policy = pastePolicyFor(input);
@@ -288,7 +288,7 @@ function harness(opts) {
     assert(/confirmMultiline: pastePolicy\.confirmMultiline\s*\?/.test(appSrc),
       'multiline confirmation follows the paste policy');
     assert(/if \(pastePolicy\.ignoreBracketedPaste\) term\.options\.ignoreBracketedPasteMode = true;/.test(appSrc),
-      'Gemini panes turn off bracketed paste through the paste policy');
+      'only the paste policy can turn a pane\'s bracketed paste off');
     assert(/if \(!terms\.has\(id\) \|\| term\.options\.disableStdin\) return false;\s*term\.paste\(text\);/.test(appSrc),
       'paste refuses a closed or input-disabled pane before reaching xterm');
     const startFailed = /const onStartFailed = \(reason, cancel\) => \{[\s\S]*?\n  \};/.exec(appSrc);

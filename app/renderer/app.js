@@ -734,7 +734,7 @@ async function openInAppTerminal(opts = {}) {
   // The CLI this pane actually runs: a role always launches its role CLI.
   const paneCli = role ? ROLES[role].cli : cli;
   // Paste behaviour per pane (clipboard-consumer.js pastePolicyFor): shell panes confirm a multiline
-  // paste; Gemini panes get plain text because the Gemini prompt drops bracketed-paste escapes.
+  // paste; none turns bracketed paste off, a Gemini pane included.
   const pastePolicy = window.ccClipboardConsumer.pastePolicyFor({ paneCli, claudeVideoScout });
   if (pastePolicy.ignoreBracketedPaste) term.options.ignoreBracketedPasteMode = true;
   const clip = window.ccClipboardConsumer.createClipboardConsumer({

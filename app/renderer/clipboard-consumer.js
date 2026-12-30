@@ -100,14 +100,14 @@
   }
 
   // Which paste behaviour a pane gets, from the CLI it actually runs. Plain shell panes confirm a
-  // paste with a line break (pasted lines can run commands). Gemini panes ignore bracketed-paste
-  // mode: the Gemini prompt silently drops xterm's bracketed-paste escapes, so they get plain text,
-  // as before term.paste() was used. Every other pane keeps xterm's standard bracketed paste.
+  // paste with a line break (pasted lines can run commands). No pane turns xterm's bracketed paste
+  // off, Gemini's included: without it Gemini CLI loses empty lines and tabs, and takes a text that
+  // starts with "!" for a shell command (app/e2e/real-gemini-pane.js pastes into a real one).
   function pastePolicyFor(facts) {
     const f = facts || {};
     return {
       confirmMultiline: !f.paneCli && !f.claudeVideoScout,
-      ignoreBracketedPaste: f.paneCli === 'gemini',
+      ignoreBracketedPaste: false,
     };
   }
 
