@@ -700,6 +700,10 @@ async function openInAppTerminal(opts = {}) {
     disableStdin: true,
     // Route OSC 8 through the same app policy as detected text links, including rejected schemes.
     linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: true },
+    // Windows' console layer (ConPTY) keeps the top of its screen where it is when a pane gets higher.
+    // Without this xterm moves scrolled-back lines onto the screen instead, and ConPTY then writes over
+    // them (pane-resize-app-integration.test.js).
+    windowsPty: cc.windowsBuild ? { backend: 'conpty', buildNumber: cc.windowsBuild } : {},
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
