@@ -73,6 +73,7 @@ process.stdout.write('Lane check\n');
   assert(code(p.planShape([{ ...a, after: ['b'] }, { ...b, after: ['a'] }])) === 'invalid_arguments', 'a cycle is refused');
   assert(code(p.runtimeLaneConflict(c, [a], [])) === null, 'a lane may start beside a running lane with other files');
   assert(code(p.runtimeLaneConflict(b, [a], [])) === 'lane_conflict', 'a lane may not start while a running lane writes its files');
+  assert(p.waitsFor([a, { ...b, after: ['a'] }, { ...c, after: ['b'] }], 'c', 'a') && !p.waitsFor([a, { ...b, after: ['a'] }], 'a', 'b'), 'a lane waits for another directly or through others, one way only');
   assert(code(p.runtimeLaneConflict(c, [], ['a'])) === 'lane_conflict', 'a lane may not start before the lanes it waits for finish');
 }
 

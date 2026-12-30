@@ -68,7 +68,7 @@ function createLaneWatch(deps) {
   function lane(paneId) {
     if (!lanes.has(paneId)) {
       lanes.set(paneId, {
-        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
+        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, turnDone: false, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
@@ -92,6 +92,10 @@ function createLaneWatch(deps) {
     const l = lanes.get(paneId);
     return l.turnOpen && !l.turnHandled && ended(l, t());
   }
+
+  // The last brief's turn was counted with a report that says done, and the pane has not worked since
+  // (work Blue typed there himself counts as work).
+  const restsDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnHandled && lanes.get(paneId).turnDone;
 
   // Before a brief goes in: null when it may, or a refusal { code, reason }. `rebrief` says this
   // brief is the one re-brief V3a allows, so the core checks the lane's tier for it.
@@ -119,6 +123,7 @@ function createLaneWatch(deps) {
     l.turnStart = at.toISOString();
     l.turnOpen = true;
     l.turnHandled = false;
+    l.turnDone = false;
     l.excused = false;
     l.idleSince = null;
     l.unknownSince = null;
@@ -155,7 +160,7 @@ function createLaneWatch(deps) {
   }
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
-    if (state === 'working') { l.excused = false; l.resetAt = null; }
+    if (state === 'working') { l.excused = false; l.resetAt = null; l.turnDone = false; }
     // The pane or its process is no longer there, until a later state shows it again ('unknown'
     // only says the status couldn't be read, so it doesn't bring the pane back).
     if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
@@ -267,6 +272,7 @@ function createLaneWatch(deps) {
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
+    l.turnDone = !!done && ended(l, nowMs);
     if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
     if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
@@ -300,7 +306,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

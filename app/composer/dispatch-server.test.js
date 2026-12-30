@@ -57,6 +57,7 @@ function rig(opts) {
     },
     status: (id) => { if (o.statusThrows && o.statusThrows(id)) throw new Error('pane-status unreadable'); return live.get(id) || null; },
     lastMessage: (id) => (o.lastMessage ? o.lastMessage(id) : undefined),
+    ...(o.claimCheck ? { claimCheck: o.claimCheck } : {}),
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
@@ -178,9 +179,84 @@ async function main() {
     await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' });
     assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), 'nor while that lane still runs');
     live.get('pane-1').state = 'turn_ended';
-    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), 'a finished lane whose pane is still open still holds its files');
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), 'an ended pane that left no done report still holds its files');
     live.get('pane-1').state = 'gone';
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' })).ok, 'it starts once the earlier lane is done and gone');
+  }
+
+  process.stdout.write('V3: lanes that write the same file run one after another, with the first pane still open\n');
+  {
+    const said = (outcome) => '```mako-receipt\n' + JSON.stringify({ v: 1, outcome, files_changed: ['x.js'], tests: [], open_questions: [], claims: [] }) + '\n```';
+    const start = (r, id, lane) => r.core.handle('c1', 'start_pane', { plan_id: id, lane_id: lane });
+    const brief = (r, pane) => r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    const end = async (r, pane) => { r.live.get(pane).state = 'turn_ended'; await r.core.onPaneState(pane, 'turn_ended'); };
+    const chain = (more) => [LANE({ lane_id: 'a', files: ['x.js'] }), LANE({ lane_id: 'b', files: ['X.js'], after: ['a'] }), ...(more || [])];
+    // Lane a started, briefed and ended with this outcome; its pane stays open.
+    const ran = async (o, lanes) => {
+      const opts = Object.assign(o || {}, { lastMessage: () => said((o && o.outcome) || 'done') });
+      const r = rig(opts);
+      const id = await plan(r.core, 'c1', lanes || chain());
+      await start(r, id, 'a');
+      if (!(await brief(r, 'pane-1')).ok) throw new Error('the first brief did not go in');
+      if (!o || !o.running) await end(r, 'pane-1');
+      return { ...r, id };
+    };
+    const r = await ran();
+    assert((await start(r, r.id, 'b')).ok && r.launches.length === 2, 'a lane that waits for a finished one starts, though both write x.js and the first pane is open');
+    const typed = r.writes.length;
+    const no = await brief(r, 'pane-1');
+    assert(refused(no, 'lane_conflict') && /lane b waited for lane a/.test(no.refusal.message) && r.writes.length === typed, 'the finished lane then gets no new brief: nothing is typed');
+    assert((await brief(r, 'pane-2')).ok, 'the later lane takes its brief');
+    await end(r, 'pane-2');
+    assert(refused(await brief(r, 'pane-1'), 'lane_conflict'), 'also while the later lane rests with its pane open');
+    r.live.get('pane-2').state = 'gone';
+    assert((await brief(r, 'pane-1')).ok, 'once the later pane has closed, the first lane may be briefed again');
+
+    const f = await ran({ outcome: 'failed' });
+    const held = await start(f, f.id, 'b');
+    assert(refused(held, 'lane_conflict') && /the pane of lane a is still open/.test(held.refusal.message) && !/is running/.test(held.refusal.message), 'a lane whose report says failed keeps its files for its retry, and the reason says its pane is open');
+    const w = await ran({ running: true });
+    assert(refused(await start(w, w.id, 'b'), 'lane_conflict'), 'a lane still at work keeps its files');
+    const t = await ran();
+    await t.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    await t.core.onPaneState('pane-1', 'working'); await t.core.onPaneState('pane-1', 'turn_ended');
+    assert(refused(await start(t, t.id, 'b'), 'lane_conflict'), 'a pane that worked again after its report (Blue typed there) keeps its files');
+    const s = await ran();
+    await s.core.onWorkerWrite('pane-1', '/w/AgentCommandCenter/other.js');
+    assert(refused(await start(s, s.id, 'b'), 'lane_conflict'), 'a lane stopped for writing outside its files keeps them');
+
+    const u = await ran(null, [LANE({ lane_id: 'a', files: ['x.js'] })]);
+    const other = await plan(u.core, 'c1', [LANE({ lane_id: 'z', files: ['x.js'] })]);
+    assert(refused(await start(u, other, 'z'), 'lane_conflict'), 'a lane of another plan, which waits for nobody, does not get them');
+
+    const c = await ran(null, chain([LANE({ lane_id: 'c', files: ['x.js'], after: ['b'] })]));
+    await start(c, c.id, 'b'); await brief(c, 'pane-2'); await end(c, 'pane-2');
+    assert((await start(c, c.id, 'c')).ok, 'a third in the chain starts after the second, with both panes open');
+    assert(refused(await brief(c, 'pane-1'), 'lane_conflict') && refused(await brief(c, 'pane-2'), 'lane_conflict'), 'and neither earlier lane gets a brief');
+
+    const bad = await ran({ claimCheck: async () => ({ state: 'mismatch', mismatches: [{ kind: 'file_not_in_git', detail: 'x.js was not changed' }], not_checked: [] }) });
+    assert(refused(await start(bad, bad.id, 'b'), 'lane_conflict'), 'a done report that does not match git keeps the files: that lane has work left');
+
+    const lo = {};
+    const l = await ran(lo);
+    lo.launchRefuses = true;
+    assert(!(await start(l, l.id, 'b').catch(() => ({}))).ok && (await brief(l, 'pane-1')).ok, 'a later lane that failed to launch leaves the first one free to be briefed');
+
+    // A start and a brief at the same moment: only one of them gets the files.
+    let gate = null;
+    const g = await ran({ launchGate: () => gate });
+    let open; gate = new Promise((res) => { open = res; });
+    const starting = start(g, g.id, 'b');
+    await new Promise((res) => setTimeout(res, 20));
+    assert(refused(await brief(g, 'pane-1'), 'lane_conflict'), 'a brief that comes while the later lane is launching is refused');
+    open();
+    assert((await starting).ok, 'and the launch goes on');
+    const h = await ran();
+    const both = await Promise.all([brief(h, 'pane-1'), start(h, h.id, 'b')]);
+    assert(both.filter((x) => x.ok).length === 1, 'a brief and a start at the same moment: one goes through', both);
+    const h2 = await ran();
+    const both2 = await Promise.all([start(h2, h2.id, 'b'), brief(h2, 'pane-1')]);
+    assert(both2.filter((x) => x.ok).length === 1, 'the same in the other order');
   }
 
   process.stdout.write('S94: hidden characters in evidence or a receipt reach Blue as a warning\n');

@@ -209,6 +209,8 @@ function createDispatchCore(deps) {
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
+  const sending = new Map(); // pane_id -> briefs on their way into it: none, or it hands no file over
+  const handedTo = new Map(); // pane_id of a finished lane -> the lanes that write its files now: Map(lane_id -> pane_id, or null while it launches)
   const retryWords = new Map(); // S97: pane_id -> { caller, id, key, ref } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
   const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
@@ -362,6 +364,21 @@ function createDispatchCore(deps) {
     }
   }
 
+  // V3 "they run one after another": a finished lane whose pane is still open lets a lane of its own
+  // plan that waits for it write the files they share. Only when its report says done and no check
+  // found it false, the pane has not worked since, it is not held or stopped, and no brief is queued
+  // for it or on its way.
+  const handsOver = (p) => watch.restsDone(p.pane_id) && !/^red\|/.test(claimMarks.get(p.pane_id) || '') && !heldLanes.has(p.pane_id) && !stopped.has(p.pane_id)
+    && !sending.get(p.pane_id) && !d.sendPath.isQueued(p.pane_id);
+  // From then on that finished lane gets no brief while the later lane's pane is open.
+  async function filesTaken(p) {
+    for (const [laneId, paneId] of handedTo.get(p.pane_id) || []) {
+      if (paneId === null || (await liveState(panes.get(paneId))) !== 'gone') {
+        throw new Refused('lane_conflict', `lane ${laneId} waited for lane ${p.lane_id} and now writes the same files; lane ${p.lane_id} gets no new brief while the pane of lane ${laneId} is open`);
+      }
+    }
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -387,7 +404,16 @@ function createDispatchCore(deps) {
         const s = await liveState(panes.get(paneId));
         if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
       }
-      const running = await runningLanes((p) => p.repo === plan.repo);
+      // The lanes it waits for, directly or through others, that write its files and have finished.
+      const ended = new Set();
+      for (const p of panes.values()) {
+        if (p.plan_id !== plan.plan_id || !policy.sharedFiles(lane, p.lane).length || !policy.waitsFor([...plan.lanes.values()], lane.lane_id, p.lane_id)) continue;
+        if ((await liveState(p)) !== 'turn_ended') continue;
+        await settle(p);
+        ended.add(p);
+      }
+      // One that hands its files over still counts as an open pane, but holds no files here.
+      const running = (await runningLanes((p) => p.repo === plan.repo)).map((p) => (ended.has(p) && handsOver(p) ? { ...p, lane: { ...p.lane, files: [] }, handing: p } : p));
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
       checkBuildMode(plan, lane, running.length);
@@ -403,7 +429,16 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const startedAt = now();
       const since = watch.mark();
-      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
+      // Looked at again with no await before the launch: a brief or new work may have come meanwhile.
+      const handing = running.filter((p) => p.handing).map((p) => p.handing);
+      check(policy.runtimeLaneConflict(lane, handing.filter((p) => !handsOver(p)).map((p) => p.lane), []));
+      for (const p of handing) handedTo.set(p.pane_id, new Map(handedTo.get(p.pane_id)).set(lane.lane_id, null));
+      let res = null;
+      try {
+        res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
+      } finally { // a launch that failed gives the files back
+        for (const p of handing) { if (res) handedTo.get(p.pane_id).set(lane.lane_id, res.pane_id); else handedTo.get(p.pane_id).delete(lane.lane_id); }
+      }
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
@@ -463,6 +498,7 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       if (heldLanes.has(p.pane_id)) throw new Refused('lane_held', heldLanes.get(p.pane_id));
+      await filesTaken(p);
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
       // goes in under the lane's own tier (Tier 1 by itself, Tier 2 after Blue's "start", Tier 3
       // after the phrase), and uses that approval up. S92: after untrusted input, Tier 1 waits for
@@ -603,6 +639,16 @@ function createDispatchCore(deps) {
     }
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
+
+  // A brief is counted while it is on its way, so a start can't take that lane's files over meanwhile.
+  const sendBrief = tools.send_brief;
+  tools.send_brief = async (caller, args) => {
+    const id = args.pane_id;
+    sending.set(id, (sending.get(id) || 0) + 1);
+    try { return await sendBrief(caller, args); } finally {
+      if (sending.get(id) > 1) sending.set(id, sending.get(id) - 1); else sending.delete(id);
+    }
+  };
 
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
   // (fail closed): it is never treated as Blue. Blue's words clear only S77's taint; the S92 label
