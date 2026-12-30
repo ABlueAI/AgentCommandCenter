@@ -28,17 +28,20 @@
 //             for good (a held brief, a second refusal of one start, any refusal with no lane after its task's
 //             first yes): then no later early yes is counted, and the same refusal again isn't either. So lanes
 //             that each wait for Blue after a report can count as fewer steps than he took.
-//             stalled is null, unknown, while the log holds none
+//             stalled is null, unknown, while the log holds none.
+//             Once the log holds a record of a yes (`approval`), those are counted instead of the refusals: one
+//             per click, on its task. A start or restart that needed his word and has no such record still
+//             counts, because a Tier 2 restart writes none and a full disk can lose one
 //   parts     the same words in groups, for a view that must stay short (day-metrics.js):
 //             { tasks: [{ task_id, line, lanes: [line] }], totals: [line], gaps: [line] }
 //   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
 //             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
 //
-// Two fields come from work that isn't on `main` yet, so on today's log every lane is "tokens unknown" and
-// no lane says which files it read: `tokens` on a receipt record (the lane's total so far, which the app
-// fills in, never the worker) and `receipt.brain` (V14 item 2). The record format takes neither yet. And
-// nothing writes a stall, a pane's own permission prompt or a long-run warning (V4d) to the log yet, so they
-// can't be counted; `lines` says so.
+// Three things come from work that isn't on `main` yet: the `approval` record; `tokens` on a receipt record (the
+// lane's total so far, which the app fills in, never the worker); and `receipt.brain` (V14 item 2). The record
+// format takes none of them yet, so on today's log his steps are worked out from the refusals, every lane is
+// "tokens unknown" and no lane says which files it read. And nothing writes a stall, a pane's own permission
+// prompt or a long-run warning (V4d) to the log yet, so they can't be counted; `lines` says so.
 
 const MINUTE = 60 * 1000;
 // Refusals that wait for Blue. runtime_mode_escalation_denied is what a Tier 2 or 3 start gets once the
@@ -100,6 +103,8 @@ function fold(records, gaps, from, to) {
   const steps = { total: 0, needs_you: 0, approvals: 0, stalled: null, no_task: 0 };
   let inside = false; // whether this record is in the window
   const asked = openQuestions(); // refusals Blue has not answered yet: the same one, tried again, asks him once
+  const recorded = records.some((r) => r.kind === 'approval' && Date.parse(r.at) < to);
+  const mayRestart = new Set(); // lanes with a recorded yes that no new pane has used yet
   const taskOf = (id) => {
     if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false, active: false });
     if (inside) tasks.get(id).active = true;
@@ -149,7 +154,7 @@ function fold(records, gaps, from, to) {
       // (recovery.js). Not counted when it answered a question already counted, or when the same restart is
       // tried again before the lane had a pane.
       if (r.action === 'resume') {
-        if ((r.tier === 2 || r.tier === 3) && !lane.restarted && !answered) step('approvals', r.task_id);
+        if ((r.tier === 2 || r.tier === 3) && !lane.restarted && !answered && !mayRestart.has(laneKey(r.task_id, r.lane_id))) step('approvals', r.task_id);
         lane.restarted = true;
       }
       if (r.action === 'start' && task.startedAt === null) task.startedAt = at;
@@ -161,7 +166,7 @@ function fold(records, gaps, from, to) {
     } else if (r.kind === 'state') {
       const named = r.task_id && r.lane_id ? laneOf(r.task_id, r.lane_id) : null;
       if (named) taskOf(r.task_id); // a lane whose start was archived still has a task to show it under
-      if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); }
+      if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); mayRestart.delete(laneKey(r.task_id, r.lane_id)); }
       const lane = named || touch(byPane.get(r.pane_id)) || null;
       if (lane && lane.pane === r.pane_id) { lane.restarted = false; lane.ended = r.to === 'gone'; }
       const kind = r.to === 'needs_you' ? 'needs_you' : r.to === 'stalled' ? 'stalled' : null;
@@ -172,9 +177,13 @@ function fold(records, gaps, from, to) {
     } else if (r.kind === 'drop') {
       const lane = touch(lanes.get(laneKey(r.task_id, r.lane_id)));
       if (lane) lane.ended = true;
+    } else if (r.kind === 'approval') {
+      step('approvals', r.task_id);
+      taskOf(r.task_id).allowed = true;
+      if (r.what === 'start' || r.what === 'phrase') for (const id of r.lane_ids) mayRestart.add(laneKey(r.task_id, id));
     } else if (r.kind === 'refusal' && ASKS_BLUE.has(r.code)) {
       const lane = touch(byPane.get(r.pane_id)) || null;
-      if (!asked.add(r.code, r.message, lane)) continue;
+      if (recorded || !asked.add(r.code, r.message, lane)) continue;
       step('approvals', lane ? lane.task_id : null);
     } else if (r.kind === 'receipt') {
       if (r.receipt_state === 'none') continue; // it says there is no receipt

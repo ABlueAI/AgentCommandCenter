@@ -219,6 +219,40 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(only.tasks[0].ms === null && has(only, 'time unknown (it ended without a report)'), 'a task whose only lane was dropped does not say "yet"', only.lines);
 }
 
+process.stdout.write('\nThe log\'s own record of each yes\n');
+{
+  // The record format has no `approval` yet (#1242 adds it), so these are given as they will be read.
+  const yes = (what, lanes, o) => ({ kind: 'approval', task_id: 'task-a', lane_ids: lanes, what, ...o });
+  const read = (events, window) => laneMetrics({ state: 'ok', problems: [], records: events.map(([min, e], i) => ({ v: 1, seq: i + 1, at: new Date(T0 + min * 60000).toISOString(), ...e })) }, window);
+  const gate = refused('tier_needs_start', 'lane one is Tier 2: waits for Blue to say "start"');
+  const t2 = (lane, o) => intent('start', lane, { tier: 2, ...o });
+  const up = (lane, pane) => state(lane, pane, 'starting');
+
+  const m = read([[0, gate], [1, yes('start', ['one'])], [1, t2('one')], [1, up('one', 'p1')]]);
+  assert(m.steps.approvals === 1 && m.steps.no_task === 0 && m.tasks[0].steps === 1 && has(m, 'Task task-a: time unknown (no receipt yet); you stepped in at least 1 time.'), 'a yes after a refused start is one step, on its task', m.lines);
+  const each = read([[0, yes('start', ['one'])], [1, t2('one')], [2, yes('start', ['two'])], [3, t2('two')], [4, yes('max', ['two'])], [5, yes('phrase', ['three'])]]);
+  assert(each.steps.approvals === 4 && each.tasks[0].steps === 4, 'every click is its own step, also in one task before Mako had to ask', each.steps);
+  assert(read([[0, yes('start', ['one', 'two'])], [1, t2('one')], [2, t2('two')]]).steps.approvals === 1, 'one "start all" is one, however many lanes it starts');
+  const twins = read([[0, gate], [0, { ...gate, message: `${gate.message} ` }], [1, yes('start', ['one'])], [1, t2('one')], [2, yes('start', ['one'], { task_id: 'task-b' })], [2, t2('one', { task_id: 'task-b' })]]);
+  assert(twins.steps.approvals === 2 && twins.tasks.map((t) => t.steps).join() === '1,1', 'same-named lanes of two tasks each get their own', twins.tasks);
+  assert(read([[0, yes('start', ['one'])], [1, t2('one')], [5, gate], [6, refused('model_needs_ask', 'opus-5.5 at max effort: Blue is asked first')]]).steps.approvals === 1, 'a question he has not answered is no step of his');
+  const quiet = read([[0, gate], [1, yes('brief', ['one'])]]);
+  assert(quiet.steps.approvals === 1 && has(quiet, 'its start is not in this log'), 'a yes to a task with no start in the log is shown with its task', quiet.lines);
+
+  // What the records leave out is still counted: a click the log could not take, and a Tier 2 restart, which writes none.
+  assert(read([[0, yes('start', ['one'])], [1, t2('one')], [2, t2('one', { task_id: 'task-b' })]]).steps.approvals === 2, 'a start that needed his word and has no record is a step');
+  const gone = [[0, yes('start', ['one'])], [0, t2('one')], [0, up('one', 'p1')], [5, state('one', 'p1', 'gone')]];
+  const again = [9, intent('resume', 'one', { tier: 2, pane_id: 'p1' })];
+  assert(read([...gone, again]).steps.approvals === 2, 'a restart with no record is a step: the yes to the start does not cover it', read([...gone, again]).steps);
+  assert(read([...gone, [8, yes('phrase', ['one'])], again]).steps.approvals === 2, 'a restart with its own record is counted once');
+  assert(read([...gone, [8, yes('phrase', ['one'])], again, [9, state('one', 'p2', 'starting')], [10, state('one', 'p2', 'gone')], [11, intent('resume', 'one', { tier: 2, pane_id: 'p2' })]]).steps.approvals === 3, 'and that record covers one restart, not the next');
+
+  // One day: his click just before 22:00, the start just after.
+  const night = [[99, yes('start', ['one'])], [101, t2('one')], [110, gate]];
+  const day = (from, to) => read(night, { from: T0 + from * 60000, to: T0 + to * 60000 }).steps.approvals;
+  assert(day(0, 100) === 1 && day(100, 200) === 0, 'a click belongs to the day he made it, whenever its lane starts', [day(0, 100), day(100, 200)]);
+}
+
 process.stdout.write('\nOne day of the log\n');
 {
   // Minutes 0 to 100 are the day before, 100 to 200 the day asked for.
