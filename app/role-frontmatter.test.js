@@ -59,6 +59,11 @@ for (const r of ['web-scout', 'operator', 'source-scout', 'builder', 'reviewer',
     'a plain scalar containing interior quotes parses (codebase-scout description)');
 }
 
+// D-187 (Blue, 2026-12-26): a Builder pane runs on Opus, not Sonnet.
+{
+  const b = parseRoleFrontmatter(fs.readFileSync(path.join(ROLES_DIR, 'builder.md'), 'utf8'));
+  assert(b.ok && /^(opus|claude-opus-[0-9-]+)$/.test(String(b.scalars.model)), 'builder.md names an Opus model (D-187), got ' + (b.ok && b.scalars.model));
+}
 section('STRUCTURAL BINDING \u2014 the block is not a bag of substrings');
 {
   const multi = parseRoleFrontmatter(role({ hooks: [
