@@ -2674,7 +2674,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
   }, worktrees);
 });
 
-// Build a review diff for a worktree (this branch vs main, including uncommitted work) and
+// Build a review diff for a worktree (what this branch changed since it left main, including uncommitted work) and
 // write it to .agent-review.diff in that worktree so the read-only Reviewer can Read it —
 // the Reviewer has no shell, so the launcher produces the diff for it (Blue Helm spec §2).
 ipcMain.handle('review-diff', async (e, req) => {
@@ -2724,10 +2724,20 @@ ipcMain.handle('review-diff', async (e, req) => {
       JSON.stringify(name.length > 120 ? sliceWhole(name, 120) + '…' : name)).join(', ');
     return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
   }
+  // The diff starts at the newest commit this checkout shares with the base branch, here or on origin
+  // as last fetched, not at the base's tip: work merged there after the agent started would otherwise
+  // show as undone by the agent, and a base this PC hasn't pulled yet as the agent's own work.
   let diff;
   try {
+    const known = [`refs/heads/${base}`, `refs/remotes/origin/${base}`];
+    const refs = (await runHelper('git', ['-C', dir.dir, 'for-each-ref', '--format=%(refname)', ...known],
+      { env: gitEnv, windowsHide: true })).split(/\r?\n/).filter((name) => known.includes(name));
+    if (!refs.length) return refuse('git-diff-failed', `no branch ${base}`);
+    const start = (await runHelper('git', ['-C', dir.dir, 'merge-base', '--end-of-options', 'HEAD', ...refs],
+      { env: gitEnv, windowsHide: true })).trim();
+    if (!/^[0-9a-f]{40,64}$/.test(start)) return refuse('git-diff-failed', 'git named no shared commit');
     diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
-      `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+      start, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }
