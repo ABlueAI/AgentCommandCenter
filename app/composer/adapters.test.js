@@ -174,6 +174,37 @@ async function main() {
     assert(recs.length === 2 && recs[0].receipt_state === 'ok' && recs[1].receipt_state === 'unreadable', 'both receipts are recorded in the event log');
   }
 
+  process.stdout.write('\nA lane\'s tokens on its receipt record (V14 "Metrics")\n');
+  {
+    const msg = (text) => `Done.\n\`\`\`mako-receipt\n{"v":1,"outcome":"done","files_changed":[],"tests":[],"open_questions":["${text}"],"claims":[]}\n\`\`\``;
+    let message = msg('one');
+    let answer = async () => 1200;
+    const asked = [];
+    const { deps, readAll } = rig({ lastMessage: () => message });
+    const a = createClaudeAdapter({ ...deps, laneTokens: (sid) => { asked.push(sid); return answer(); } });
+    await a.start(SPEC);
+    const recs = () => readAll().filter((r) => r.kind === 'receipt');
+    const sid = readAll().find((r) => r.kind === 'intent').session_id;
+    const out = await a.receipt('pane-1');
+    assert(recs().length === 1 && recs()[0].tokens === 1200 && asked.length === 1 && asked[0] === sid, 'the count for the lane\'s own session is on the record');
+    assert(!('tokens' in out), 'the answer the Composer gets carries no count');
+    answer = async () => 9999;
+    await a.receipt('pane-1');
+    assert(recs().length === 1 && asked.length === 1, 'the same receipt read again is not counted or written again');
+    for (const [bad, what] of [[async () => null, 'an unknown count'], [async () => 0, 'a zero'], [async () => 1.5, 'a broken number'], [async () => '12', 'a text'], [() => { throw new Error('x'); }, 'a throw'], [async () => { throw new Error('x'); }, 'a rejection']]) {
+      message = msg(what);
+      answer = bad;
+      const before = recs().length;
+      const r = await a.receipt('pane-1');
+      assert(r.receipt_state === 'ok' && !r.warnings && recs().length === before + 1 && !('tokens' in recs()[before]), `${what}: the receipt is still recorded, without a count`);
+    }
+    message = msg('two reads at once');
+    answer = () => new Promise((resolve) => setTimeout(() => resolve(7), 20));
+    const before = recs().length;
+    await Promise.all([a.receipt('pane-1'), a.receipt('pane-1')]);
+    assert(recs().length === before + 1 && recs()[before].tokens === 7, 'two reads at once write one record');
+  }
+
   process.stdout.write('\nThe intent must be on record, or nothing happens\n');
   {
     const dir = path.join(tmpRoot, 'unreadable');

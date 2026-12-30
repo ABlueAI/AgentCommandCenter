@@ -41,6 +41,7 @@
 //   getEventLog()        { log, records } of the Composer's event log, or null while it isn't open
 //   getSafePhrase()      the app's safe phrase, or null; a throw means it couldn't be opened, so
 //                        Tier 3 is refused (no phrase gate) and the reason is logged
+//   laneTokens(session_id)  optional: the tokens a lane has used so far, or null (adapters.js)
 //   paneCalls            { write, status, readReceipt | lastMessage }, the calls on a running pane
 //                        (adapters.js); null until part 2's step 4, so start() refuses until then
 //   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
@@ -118,6 +119,7 @@ function createComposerApp(deps) {
         write: pc.write,
         status: pc.status,
         mintSessionId: d.mintSessionId,
+        laneTokens: d.laneTokens,
         fencedRoles: d.fencedRoles,
         repos: d.repos,
         buildMode: d.buildMode,

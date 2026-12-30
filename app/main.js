@@ -219,6 +219,7 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 // S79: the safe phrase (Tier 3's approval): scrypt hash in safeStorage, its Settings box and window.
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
+const { createLaneTokens } = require('./composer/lane-tokens');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
@@ -3559,6 +3560,15 @@ function laneReceiptPart(lane, launch, id, definition) {
     return { ok: false, reason: 'lane-receipt-failed' };
   }
 }
+// S80, V14 "Metrics": a lane's tokens so far, from Claude Code's own session record. Only the number
+// leaves lane-tokens.js; when there is none, Logs say why by a fixed code.
+async function laneTokens(sessionId) {
+  const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.USERPROFILE || app.getPath('home'), '.claude');
+  const r = await createLaneTokens({ projectsDir: path.resolve(claudeDir, 'projects') }).read(sessionId);
+  if (r.ok) return r.tokens;
+  tlog(`[composer] a worker's tokens are unknown: ${r.reason}`, 'error');
+  return null;
+}
 // The receipt store reads only a lane pane's own file (receipt-store.js), made on first use, since
 // userData is set only after app ready.
 let laneReceiptStoreInstance = null;
@@ -3586,6 +3596,7 @@ const composerApp = createComposerApp({
   paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status, readReceipt: lanePaneCalls.readReceipt },
   launch: (req) => lanes.launch(req),
   mintSessionId: () => crypto.randomUUID(),
+  laneTokens,
   fencedRoles: FENCED_ROLES,
   repos: railRepoNames,
   buildMode: (repo) => getBuildModeStore().effective(repo),

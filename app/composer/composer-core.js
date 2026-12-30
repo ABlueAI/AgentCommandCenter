@@ -30,6 +30,7 @@
 //   launch, write, status  the launcher's calls, as adapters.js describes them
 //   readReceipt          optional (S78, step 4 of part 2): receipt-store.js read(); else lastMessage
 //   lastMessage          the Stop hook's last message for a pane (needed while readReceipt is absent)
+//   laneTokens(session_id)  optional: the tokens a lane has used so far, or null (adapters.js)
 //   mintSessionId()      crypto.randomUUID in the app
 //   fencedRoles          Set of fenced role names (main.js FENCED_ROLES)
 //   safePhrase           optional: the app's createSafePhrase(...) instance; absent means Tier 3 is
@@ -77,6 +78,7 @@ function createComposerCore(deps) {
   };
   if (typeof d.readReceipt === 'function') adapterDeps.readReceipt = d.readReceipt;
   else adapterDeps.lastMessage = d.lastMessage;
+  if (typeof d.laneTokens === 'function') adapterDeps.laneTokens = d.laneTokens;
   if (hooks) {
     adapterDeps.phraseCheckAvailable = hooks.phraseCheckAvailable;
     adapterDeps.usePhraseApproval = hooks.usePhraseApproval;
