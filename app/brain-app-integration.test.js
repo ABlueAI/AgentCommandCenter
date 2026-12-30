@@ -101,6 +101,11 @@ eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card s
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
 // S18: the finished card's Open PR, by real clicks in the running app.
+eq(S.verdictShell, null, 'S18: a finished + Shell pane has no line about a PR');
+assert(/^PR not known: /.test(S.verdictUnlisted || ''), `S18: folders git could not list: the PR is not known, never "no PR" (got ${JSON.stringify(S.verdictUnlisted)})`);
+assert(/^NOT READY: PR #77 is still a draft/.test(S.verdictDraft || ''), `S18: a finished agent's card says its PR is a draft (got ${JSON.stringify(S.verdictDraft)})`);
+assert(/^PR #77 is marked ready on GitHub.* Its TLDR says whether it is READY TO MERGE\.$/.test(S.verdictReady || ''), `S18: and once it is marked ready, where the verdict is read (got ${JSON.stringify(S.verdictReady)})`);
+assert(/^PR not known: /.test(S.verdictFailedRefresh || ''), `S18: after a failed agent refresh the old lists are not trusted (got ${JSON.stringify(S.verdictFailedRefresh)})`);
 eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
 assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
 assert(/^Not opened: worktrees-not-listed\. Git could not list/.test(S.openPrUnlistedNotice || '') && Array.isArray(S.openPrUnlistedOpened) && S.openPrUnlistedOpened.length === 0, `S18: when git listed no folders, Open PR says git failed and opens nothing, never "pick its project" (got ${JSON.stringify(S.openPrUnlistedNotice)})`);

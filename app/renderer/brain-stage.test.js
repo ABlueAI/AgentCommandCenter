@@ -900,6 +900,25 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
 }
 
+process.stdout.write('\nS18: the finished card\'s READY TO MERGE or NOT READY line (prVerdict)\n');
+{
+  const H1 = 'a'.repeat(40), H2 = 'b'.repeat(40);
+  const pr = (over) => Object.assign({ number: 9, headRefName: 'claude/x', state: 'OPEN', isDraft: true, headRefOid: H1 }, over);
+  const at = new Date(2026, 11, 27, 9, 5).getTime();
+  const say = (prs, over) => B.prVerdict(Object.assign({ worktree: 'C:/wt/x', repo: 'C:/r', worktrees: [{ path: 'C:/wt/x', branch: 'claude/x', head: H1 }], prs, readAt: at, githubUrl: '' }, over));
+  eq(say([pr()]), 'NOT READY: PR #9 is still a draft (PR list read at 09:05).', 'a draft (also with no GitHub link: only Open PR needs one)');
+  eq(say([pr({ isDraft: false })]), 'PR #9 is marked ready on GitHub (PR list read at 09:05). Its TLDR says whether it is READY TO MERGE.', 'marked ready: where the verdict is');
+  assert(/^NOT READY: .*can't tell if it is a draft/.test(say([pr({ isDraft: undefined })])), 'a PR whose draft state was not read is never called ready');
+  eq(say([pr({ state: 'CLOSED', isDraft: false })]), 'NOT READY: PR #9 was closed without a merge (PR list read at 09:05).', 'closed');
+  eq(say([pr({ state: 'MERGED', isDraft: false })]), 'PR #9 is merged (PR list read at 09:05).', 'merged');
+  eq(say([pr({ state: 'MERGED', isDraft: false, headRefOid: H2 })]), 'PR #9 is merged, but this agent\'s folder is on another commit now (PR list read at 09:05).', 'merged, and the agent has worked on since');
+  eq(say([pr({ state: 'MERGED', isDraft: false }), pr({ number: 12 })]), 'NOT READY: PR #12 is still a draft (PR list read at 09:05).', 'an open PR on the branch comes before a merged one, as in Open PR');
+  eq(say([]), 'NOT READY: its branch has no PR in the list Mako last read at 09:05.', 'no PR on the branch: says which list');
+  eq(say([], { readAt: null }), 'NOT READY: its branch has no PR in the list Mako last read.', 'an unknown read time is left out');
+  for (const over of [{ prs: null }, { prs: [], prsNote: 'signed out' }, { worktreesListed: false }]) assert(/^PR not known: /.test(say([], over)), `lists not read in full: not known, never "no PR" (${JSON.stringify(over)})`);
+  for (const over of [{ worktree: '' }, { worktree: 'C:/r' }, { worktree: 'C:/wt/other' }, { repo: '' }, { worktrees: [{ path: 'C:/wt/x', branch: '(detached)' }] }]) eq(say([pr()], over), '', `a pane that can have no PR gets no line (${JSON.stringify(over)})`);
+}
+
 process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prLinkFor)\n');
 {
   const GH = 'https://github.com/ABlueAI/AgentCommandCenter';
