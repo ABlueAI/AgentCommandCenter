@@ -209,7 +209,7 @@ function createComposerApp(deps) {
 
   // V3: Blue's edit of one lane that hasn't started (plan-edit.js). Nothing calls it yet: its fixed IPC
   // call and the card's form come with the plan card (S80 part 2c (c)). Answers { ok: true, lane,
-  // fields, lane_check } or { ok: false, code, reason }, never throws. Blue's text is never in Logs.
+  // fields, lane_check, approvals_dropped } or { ok: false, code, reason }, never throws. Blue's text is never in Logs.
   const EDIT_KEYS = ['caller_id', 'plan_id', 'lane_id', 'changes'];
   async function editLane(input) {
     const no = (code, why2) => {
@@ -223,6 +223,8 @@ function createComposerApp(deps) {
     try {
       return { ok: true, ...(await built.composer.core.editLane({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: a.lane_id, changes: a.changes })) };
     } catch (e) {
+      // A Mako fault, not a refusal: Logs name its type, never its message, which can quote Blue's text.
+      if (typeof (e && e.code) !== 'string') log(`[composer] a plan edit failed (${(e && e.name) || 'Error'})`);
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'edit_failed', why(e));
     }
   }

@@ -307,7 +307,7 @@ async function main() {
     assert(good.ok === true && good.fields[0] === 'does' && got.length === 1 && got[0].changes.does === 'x', 'a checked edit reaches the core and its answer comes back');
     ce.core().editLane = () => { throw new Error('core broke'); };
     const broke2 = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
-    assert(broke2.ok === false && broke2.code === 'edit_failed' && broke2.reason === 'core broke', 'a throw from the core is answered, never thrown');
+    assert(broke2.ok === false && broke2.code === 'edit_failed' && broke2.reason === 'core broke' && eRig.logs.includes('[composer] a plan edit failed (Error)') && !eRig.logs.some((l) => l.includes('core broke')), 'a throw from the core is answered, never thrown; Logs name its type only');
     await ce.stop();
   }
 

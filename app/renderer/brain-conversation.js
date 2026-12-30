@@ -342,6 +342,8 @@
   }
 
   /**
+   * Not for the card's Edit button: that goes to main's editLane (composer/plan-edit.js), which keeps
+   * the plan's id and drops the lane's approvals. This makes a new plan the Composer doesn't know.
    * Edit one field of one lane before it starts. The answer is a new propose_plan call with the
    * edited plan, so the server checks it again; the card never changes a plan by itself.
    */
