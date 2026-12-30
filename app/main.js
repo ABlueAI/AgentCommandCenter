@@ -391,6 +391,7 @@ function appsOffDefinition(launch, definition) {
     const off = connectorLaunch.appsOffLaunch({
       settings: definition && definition.settings ? definition.settings : undefined,
       denyRules: safePhraseMod.PHRASE_DENY_RULES,
+      ownModel: true, // #1261: the project's settings can't change the model Mako asked for
     });
     const settingsArg = encodeRoleArg(off.settings);
     if (settingsArg.length + ((definition && definition.roleArg) || '').length > 24000) return { ok: false, reason: 'apps-off-settings-too-long' };
