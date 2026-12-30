@@ -124,6 +124,10 @@ const REFUSAL_CODES = {
   // S95: the repository's build mode (off, steady, full tilt; app/build-mode.js).
   build_mode_limit: 'The repository\'s build mode does not allow this: too many lanes, a build-ahead too deep, or a bundle it does not allow.',
   build_mode_unreadable: 'The repository\'s build mode could not be read, so no new lane starts.',
+  // S80 part 3 (brief-approval.js): Blue's "start" for a brief names the text he was shown.
+  brief_changed: 'The brief that waits is not the one that was shown; Blue reads the new one and approves that.',
+  // Once he has approved a brief, the app sends it itself (sendApproved): the Composer's own repeat is refused.
+  brief_already_given: 'Blue approved this very text and Mako gives it to the worker itself; it is not sent twice.',
   // S83 (V6): `codex exec` takes its brief when it starts and ends by itself.
   lane_runs_once: 'A Codex review lane takes its brief from the plan card when it starts and runs once; nothing is typed into it.',
   // S97 (held-words.js): a worker's words are held back from the Composer.

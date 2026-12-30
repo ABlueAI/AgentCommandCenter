@@ -26,8 +26,12 @@
 //                        own click (fields checked here, then worker-server.js answer). Its failure to start is named in Logs and
 //                        in workers.status(); the Composer still starts (a worker's ask is then refused).
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
-//                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
-//                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
+//                        fixed IPC call): { caller_id, plan_id, lane_id, kind, brief_id? } checked here, then the
+//                        core's approve (with a brief_id, approveBrief); answers { ok: true } or { ok: false, code, reason }, never throws
+//   composer.waitingBriefs()   the briefs that wait for his "start", with every word that goes in, for his
+//                        card (waiting-briefs.js); { ok: false, reason } when they can't be read, never throws
+//   composer.briefApproved({ plan_id, lane_id, brief_id })   his phrase approved a waiting brief (safe-phrase-ipc.js):
+//                        the app sends that text now, as approve does after his click; never rejects
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
@@ -58,6 +62,8 @@ const { createAskBroker } = require('./worker-server');
 const { createWorkerWiring } = require('./worker-wiring');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
+const { BRIEF_ID_RE } = require('./brief-approval');
+const { createWaitingBriefs } = require('./waiting-briefs');
 
 const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
 const REASONS = Object.freeze({
@@ -92,6 +98,40 @@ function createComposerApp(deps) {
     reason = detail ? `${REASONS[code]}: ${detail}` : REASONS[code];
     log(`[composer] not started: ${reason}`);
     return { ok: false, reason: code, detail: reason };
+  }
+
+  // S80 part 3: a waiting brief is kept for Blue's card before anything else hears of it. Only that one
+  // may stop the event: the core then says the brief could not be shown (orWait).
+  const briefs = createWaitingBriefs({
+    waits: (scope) => built.composer.core.briefWaits(scope),
+    openHeld: (caller, id) => built.composer.core.openHeld(caller, id),
+    paneOf: (id) => {
+      const p = built.composer.core.snapshot().panes.find((x) => x.pane_id === id);
+      const st = d.paneCalls.status(id);
+      return { task_id: p ? p.task_id : null, gone: !p || !st || st.state === 'gone' };
+    },
+    send: (caller, args) => built.composer.core.sendApproved(caller, args),
+    isPaused: () => built.composer.core.isPaused(),
+    log,
+  });
+  // Blue approved a waiting brief (approve below, or his phrase in safe-phrase-ipc.js): the app sends it.
+  function briefApproved(scope) {
+    if (!built) return Promise.resolve();
+    return Promise.resolve().then(() => briefs.approved(scope)).catch((e) => log(`[composer] an approved brief could not be sent (${(e && e.name) || 'Error'})`));
+  }
+  function tellBriefs(event) {
+    try { briefs.note(event); } catch (e) {
+      log(`[composer] a waiting brief could not be kept for its card (${(e && e.name) || 'Error'})`);
+      if (event && event.type === 'brief_waiting') throw e;
+    }
+    d.onEvent(event);
+  }
+  function waitingBriefs() {
+    if (!built) return { ok: true, briefs: [] };
+    try { return briefs.read(); } catch (e) {
+      log(`[composer] the waiting briefs could not be read (${(e && e.name) || 'Error'})`);
+      return { ok: false, reason: 'read-failed' };
+    }
   }
 
   function build() {
@@ -129,7 +169,7 @@ function createComposerApp(deps) {
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
       for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
-      const composer = createComposerCore(coreDeps);
+      const composer = createComposerCore({ ...coreDeps, onEvent: tellBriefs });
       const wiring = createComposerWiring({
         net: d.net,
         serve: (caller) => createDispatchMcpServer(composer.core, caller),
@@ -156,6 +196,7 @@ function createComposerApp(deps) {
   let watchHandle = null;
   let ticking = null;
   function tick() {
+    if (built) briefs.tick().catch((e) => log(`[composer] the approved briefs could not be sent (${(e && e.name) || 'Error'})`)); // not waited for: a send can take a while
     if (ticking || !built) return ticking;
     ticking = Promise.resolve()
       .then(() => built.composer.core.tickWatch())
@@ -222,7 +263,7 @@ function createComposerApp(deps) {
   // input is still checked field by field before the core sees it. Opus 5.5 at max needs a lane:
   // Blue approves it one lane at a time, never for a whole plan at once. A refusal is answered and
   // named in Logs by its code only (a plan's text can quote a worker), never thrown to the renderer.
-  const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind'];
+  const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind', 'brief_id'];
   function approve(input) {
     const no = (code, why2) => {
       log(`[composer] an approval was refused (${code})`);
@@ -230,15 +271,20 @@ function createComposerApp(deps) {
     };
     if (!built) return no('not_started', reason || 'the Composer is not started');
     const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
-    if (!a || Object.keys(a).some((k) => !APPROVE_KEYS.includes(k))) return no('bad_approval', 'an approval takes caller_id, plan_id, lane_id and kind only');
+    if (!a || Object.keys(a).some((k) => !APPROVE_KEYS.includes(k))) return no('bad_approval', 'an approval takes caller_id, plan_id, lane_id, kind and brief_id only');
     if (!Id.safeParse(a.caller_id).success) return no('bad_approval', 'the approval names no Composer pane');
     if (!Id.safeParse(a.plan_id).success) return no('bad_approval', 'the approval names no plan');
     const laneId = a.lane_id === undefined ? null : a.lane_id;
     if (laneId !== null && !Id.safeParse(laneId).success) return no('bad_approval', 'the approval\'s lane is not a lane id');
+    const brief = a.brief_id;
+    if (brief !== undefined && (typeof brief !== 'string' || !BRIEF_ID_RE.test(brief) || a.kind !== 'start' || laneId === null)) return no('bad_approval', 'a brief is approved with start, for one lane, by its fingerprint');
     if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
     if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
     try {
-      built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
+      if (brief !== undefined) {
+        built.composer.core.approveBrief({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
+        briefApproved({ plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
+      } else built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
     } catch (e) {
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'approve_failed', why(e));
     }
@@ -293,6 +339,9 @@ function createComposerApp(deps) {
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,
+    waitingBriefs,
+    briefApproved,
+    briefWaits: (scope) => !!built && built.composer.core.briefWaits(scope),
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };

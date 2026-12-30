@@ -849,6 +849,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-card-small { padding: 8px 12px; gap: 4px; }
 .mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; }
 .mk-card-alert { border-color: var(--mk-status-needs); }
+[data-kind="waiting-brief"] .mk-overline, [data-kind="waiting-brief"] .mk-msg-text { margin: 0; }
 .mk-convo-line { margin: 0; }
 .mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
 .mk-message-box { background: var(--mk-composer); border: 1px solid var(--mk-composer-line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }

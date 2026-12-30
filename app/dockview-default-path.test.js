@@ -66,7 +66,7 @@ const mainSrc = read('main.js');
 const preloadSrc = read('preload.js');
 const appSrc = read('renderer', 'app.js');
 const appCode = stripComments(appSrc);
-const indexSrc = read('renderer', 'index.html');
+const indexSrc = read('renderer', 'index.html').replace('<script src="brain-brief-cards.js"></script>', ''); // S80 part 3: not in the script count below; brain-brief-cards.test.js pins that it loads once
 const cssSrc = read('renderer', 'styles.css');
 const adapterSrc = read('renderer', 'dockview-prototype.js');
 const adapterCode = stripComments(adapterSrc);

@@ -101,6 +101,42 @@ async function open(name, settings) {
   control.release();
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs' && document.getElementById('makoBrain'))`);
 }
+
+// S80 part 3: a brief that waits for Blue's "start": its card, what else goes in, and his real click.
+const waiting = { briefs: [], approved: [] };
+async function scenarioBriefs() {
+  const id = 'a'.repeat(64);
+  waiting.briefs = [{ caller_id: 'composer-1', pane_id: 'pty1', plan_id: 'plan-1', lane_id: 'build', task_id: 'login-page', tier: 2, code: 'tier_needs_start', brief_id: id, approved: false, asked: 1, holds: null, refused: null,
+    text: { brief: 'Fix the login page <img src=x onerror="window.__briefXss=1">. The last try left the old button in place; remove it, and keep the page working with the keyboard alone.', done_checks: ['the tests pass', 'the old button is gone'] },
+    attached: [{ id: 'var_0123456789abcdef', what: 'report', source: 'receipt', text: 'I could not finish: the button is used in two places.' }] }];
+  await open('briefs', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const card = '#makoWaitingBriefs [data-kind="waiting-brief"]';
+  const button = `${card} [data-action="approveBrief"]`;
+  const out = {};
+  await run(`window.__t.waitFor(() => document.querySelector(${JSON.stringify(button)}))`);
+  out.shown = await run(`window.__t.shown(${JSON.stringify(card)})`);
+  out.text = await run(`document.querySelector(${JSON.stringify(card)}).textContent`);
+  await sleep(700); // a click right after a card appears is refused
+  await run(`document.querySelector(${JSON.stringify(button)}).click(); true`);
+  await sleep(200);
+  out.afterCodeClick = waiting.approved.length;
+  const opened = `document.querySelector(${JSON.stringify(`${card} details`)}).open`;
+  out.reportBefore = await run(opened);
+  for (let i = 0; i < 5 && !(await run(opened)); i++) { await realClick(`${card} summary`); await sleep(300); }
+  out.reportAfter = await run(opened);
+  await shot('waiting-brief');
+  // The page can shift between measuring the button and the click landing: made again, as a person would.
+  for (let i = 0; i < 5 && !waiting.approved.length; i++) { await realClick(button); for (let t = 0; t < 30 && !waiting.approved.length; t++) await sleep(50); }
+  await run(`window.__t.waitFor(() => /Approved, this text only/.test(document.querySelector(${JSON.stringify(card)}).textContent))`);
+  out.approved = waiting.approved;
+  out.buttonsLeft = await run(`document.querySelectorAll(${JSON.stringify(button)}).length`);
+  waiting.briefs[0].holds = 'paused';
+  out.paused = await run(`window.__t.waitFor(() => /after you press Resume all/.test(document.querySelector(${JSON.stringify(card)}).textContent))`);
+  waiting.briefs = []; // it went in
+  out.gone = await run(`window.__t.waitFor(() => !document.querySelector(${JSON.stringify(card)}))`);
+  out.xss = await run(`window.__briefXss === 1`);
+  return out;
+}
 // The stage view picker (hide the shark): the saved view reaches the renderer when it starts, a
 // pick reaches the drawing and the save, and a failed save shows the save-error banner.
 async function scenarioSharkView() {
@@ -795,6 +831,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
   ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
   ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
+  ipcMain.handle('composer-briefs-read', () => ({ ok: true, briefs: waiting.briefs }));
+  ipcMain.handle('composer-approve', (_e, a) => { waiting.approved.push(a); for (const b of waiting.briefs) b.approved = true; return { ok: true }; });
 
   win = new BrowserWindow({
     show: false, width: 1440, height: 900,
@@ -817,6 +855,10 @@ app.whenReady().then(async () => {
   for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
+  }
+  if (!fatal) {
+    try { scenarios.briefs = await scenarioBriefs(); progress('briefs: done'); }
+    catch (e) { fatal = { scenario: 'briefs', error: String((e && e.message) || e) }; progress(`briefs: FAILED ${fatal.error}`); }
   }
   clearTimeout(watchdog);
   process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, shots, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
