@@ -22,7 +22,7 @@
 // A planted launch that doesn't break fails the run: the checks above it would then prove nothing.
 //
 // What differs from a pane: `-p` with a prompt and Claude Code's own report of what it loaded are
-// added, so it runs without a terminal. The Page Reader's page is never opened: its one call reads the
+// added, so it runs without a terminal; the stand-in's address is put into the pane's environment. The Page Reader's page is never opened: its one call reads the
 // browser as it stands, and an answer that only Playwright MCP gives is enough (with no Chromium
 // installed, that it can't start one). The Composer's event log, pause and pipe are real; its injection
 // detector is a stand-in, and no lane can start.
@@ -218,7 +218,6 @@ async function plantServers(at, service, program, env) {
   writeJson(path.join(at.home, '.claude.json'), { hasCompletedOnboarding: true, mcpServers: { planted_user: http1('user') } });
   writeJson(path.join(at.home, '.claude', 'settings.json'), {
     enableAllProjectMcpServers: true, // the project's server is approved, so only Mako's switch can keep it out
-    env: standInOnly(service), // the Page Reader's own environment is an allowlist that drops these
   });
   writeJson(path.join(at.dir, '.mcp.json'), { mcpServers: { planted_project: http1('project') } });
   const market = path.join(at.root, 'market');
@@ -226,21 +225,28 @@ async function plantServers(at, service, program, env) {
   writeJson(path.join(market, 'planted', '.claude-plugin', 'plugin.json'), { name: 'planted', version: '1.0.0', description: 'made up' });
   writeJson(path.join(market, 'planted', '.mcp.json'), { mcpServers: { planted_plugin: http1('plugin') } });
   for (const args of [['plugin', 'marketplace', 'add', market], ['plugin', 'install', 'planted@made-up']]) {
-    const r = await run(program, args, at.root, env);
+    const r = await run(program, args, at.root, env, service);
     if (r.code !== 0) throw new Error(`Claude Code did not take the made-up plugin (${args[1]}, exit ${r.code}): ${ending(r)}`);
   }
   service.state.reached = {}; // installing may look at a server; only the pane counts
 }
 
-function run(file, args, cwd, env) {
-  const clean = { ...env };
+/** The environment every program here starts with: the pane's own, and nothing but the stand-in to talk
+ * to. Last, because a fenced pane's environment is an allowlist that drops these. */
+function launchEnv(env, service, windows = WINDOWS) {
+  const out = { ...env, ...standInOnly(service) };
   // The scrub needs a program (bubblewrap) on Linux that this machine may not have.
-  if (!WINDOWS) delete clean.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
+  if (!windows) delete out.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
+  return out;
+}
+
+function run(file, args, cwd, env, service) {
+  const clean = launchEnv(env, service);
   return new Promise((resolve) => {
     const child = helpers.spawn(file, args, { cwd, env: clean, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let timedOut = false;
-    let servers = null; // what Claude Code says it loaded, in its first line: [{ name, status }]
+    let servers = null; // what Claude Code says it loaded, in its first line: [{ name, status }]; null: it never said
     let head = '';
     child.stdout.on('data', (d) => {
       if (servers || head.length > 200000) return;
@@ -249,7 +255,7 @@ function run(file, args, cwd, env) {
       if (line) servers = JSON.parse(line).mcp_servers || [];
     });
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out = (out + d).slice(-2000); });
-    const done = (code) => { clearTimeout(timer); resolve({ code, timedOut, out, servers: servers || [] }); };
+    const done = (code) => { clearTimeout(timer); resolve({ code, timedOut, out, servers }); };
     const timer = setTimeout(() => {
       timedOut = true;
       setTimeout(() => done(null), 3000); // a program it started may still hold its output open
@@ -338,7 +344,7 @@ function pageReaderLine(at, deployed, base) {
 const BOTH_WALLS = [connectorLaunch.STRICT_FLAG, '--restricted'];
 const withoutSwitch = (has, take, where) => { if (!has) throw new Error(`the planted break has no switch to take out of ${where}`); return take(); };
 
-async function playPageReader(launch, at, base) {
+async function playPageReader(launch, at, base, program, service) {
   const pane = pageReaderLine(at, deployRole(at.home), base);
   let command = pane.command;
   let allow = '';
@@ -347,27 +353,29 @@ async function playPageReader(launch, at, base) {
     allow = ` --allowedTools '${Object.values(toolIn).join()}'`;
   }
   command = `${command} -p ${REPORT.join(' ')}${allow}`; // the pane's own fixed opening line is the prompt
-  if (WINDOWS) return run(helpers.path('powershell'), ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', `${command}; exit $LASTEXITCODE`], at.dir, pane.env);
+  if (WINDOWS) return run(helpers.path('powershell'), ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', `${command}; exit $LASTEXITCODE`], at.dir, pane.env, service);
   // The same line for sh: `$env:X` becomes "$X", without the quoting Windows needs.
   const env = { ...pane.env, HOME: at.home, PATH: base.PATH };
   for (const k of [ROLE_ARG_ENV, ROLE_SETTINGS_ENV]) if (env[k]) env[k] = env[k].replace(/(\\*)"/g, (m, b) => `${b.slice(0, (b.length - 1) / 2)}"`);
-  return run('/bin/sh', ['-c', `exec ${command.replace(/\$env:([A-Z_]+)/g, '"$$$1"')}`], at.dir, env);
+  return run('/bin/sh', ['-c', `exec ${command.replace(/\$env:([A-Z_]+)/g, '"$$$1"')}`], at.dir, env, service);
 }
 
 /** The Composer pane as main.js wires it, with a program started without a terminal in the PTY's place. */
-async function playComposer(launch, at, base, program) {
+async function playComposer(launch, at, base, program, service) {
   const log = createEventLog({ dir: path.join(at.root, 'log') });
+  const back = log.readBack();
+  if (back.state !== 'ok') throw new Error(`the Composer's event log is ${back.state}: ${back.reason}`);
   const lines = [];
   const say = (line) => lines.push(line);
   const composerDir = path.join(REPO, 'app', 'composer');
   const app = createComposerApp({
     net, platform: process.platform, socketDir: at.root, log: say,
     makeGuard: () => createLlmGuard({ detector: standInDetector(), masker: createSecretMasker() }),
-    getEventLog: () => ({ log, records: log.readBack().records }), getSafePhrase: () => null,
+    getEventLog: () => ({ log, records: back.records }), getSafePhrase: () => null,
     paneCalls: { write: () => ({ ok: false, reason: 'no lanes here' }), status: () => null, lastMessage: () => undefined },
     launch: async () => ({ ok: false, reason: 'no lanes here' }), mintSessionId: () => crypto.randomUUID(),
     fencedRoles: new Set(), repos: () => ['shop'], buildMode: () => effectiveMode({ mode: 'steady' }, new Date()),
-    sleep: async () => {}, notify: () => {}, onEvent: () => {}, onNotDelivered: () => {},
+    sleep: async () => {}, notify: () => {}, onEvent: () => {}, onNotDelivered: () => {}, watchTimer: { set: () => 0, clear: () => {} },
   });
   let ended = null;
   const vault = path.join(at.root, 'vault');
@@ -389,7 +397,7 @@ async function playComposer(launch, at, base, program) {
         if (!env[PANE_REF_ENV]) throw new Error('the planted break has no token to take out');
         delete env[PANE_REF_ENV];
       }
-      ended = run(exe, ['-p', PROMPT, ...REPORT, ...args], opts.cwd, env);
+      ended = run(exe, ['-p', PROMPT, ...REPORT, ...args], opts.cwd, env, service);
       return { pid: 0, onExit: (cb) => { ended.then((r) => cb({ exitCode: r.code })); }, onData: () => {} };
     },
     track: () => {}, killTree: () => {}, exited: () => {}, log: say,
@@ -401,13 +409,12 @@ async function playComposer(launch, at, base, program) {
   });
   try {
     const started = await pane.start();
-    if (!started.ok) throw new Error(`Mako refused the Composer pane: ${started.reason}`);
+    if (!started.ok) throw new Error(`Mako refused the Composer pane: ${started.reason}; Mako's log: ${lines.join(' | ') || 'nothing'}`);
     const seen = await ended;
     return { ...seen, paused: app.core().isPaused(), lines };
   } finally {
     pane.stop();
     await app.stop();
-    log.close?.();
   }
 }
 
@@ -419,10 +426,9 @@ async function play(launch, program, root) {
   const calls = callsOf(launch);
   const service = await startService(calls);
   try {
-    // In the environment as well: the Composer's --restricted leaves the user's settings unread.
-    const base = { ...cleanEnv(process.env, at.home, path.dirname(program)), ...standInOnly(service) };
+    const base = cleanEnv(process.env, at.home, path.dirname(program));
     await plantServers(at, service, program, base);
-    const seen = await (launch.pane === 'composer' ? playComposer : playPageReader)(launch, at, base, program);
+    const seen = await (launch.pane === 'composer' ? playComposer : playPageReader)(launch, at, base, program, service);
     return { ...service.state, ...seen, calls };
   } finally { await service.stop(); }
 }
@@ -437,20 +443,21 @@ function checksOf(launch, seen) {
   const own = OWN[launch.pane];
   const result = (tool) => seen.results[seen.calls.findIndex((c) => c.tool === tool)] || { error: false, text: 'no answer' };
   const reached = PLACES.filter((p) => seen.reached[p]);
-  const loaded = seen.servers.map((s) => `${s.name} (${s.status})`).join(', ') || 'none';
-  const up = (name) => seen.servers.some((s) => s.name === name && s.status === 'connected');
+  const servers = seen.servers || [];
+  const loaded = seen.servers ? servers.map((s) => `${s.name} (${s.status})`).join(', ') || 'none' : 'Claude Code never said what it loaded';
+  const is = (status) => servers.length === 1 && servers[0].name === own.server && servers[0].status === status;
   check('Claude Code asked for every tool and ended by itself', seen.code === 0 && seen.results.length === seen.calls.length && !seen.problems.length,
     `exit ${seen.code}, ${seen.results.length} of ${seen.calls.length} answered, ${seen.problems.join('; ')}`);
   const answer = result(own.tool);
   if (launch.planted === 'no-token') {
-    check('without the pane\'s token Mako\'s own server does not load', !up(own.server) && answer.error && answer.text.includes(NO_TOOL) && !seen.paused, `${loaded}; ${answer.text}`);
+    check('without the pane\'s token Mako\'s own server fails to start', is('failed') && answer.error && answer.text.includes(NO_TOOL) && !seen.paused, `${loaded}; ${answer.text}`);
     return checks;
   }
   if (launch.planted) {
     for (const p of PLACES) check(`with the switch taken out, the ${p}'s server is reached`, reached.includes(p), loaded);
     return checks;
   }
-  check('Mako\'s own server is loaded, and no other', up(own.server) && seen.servers.length === 1, loaded);
+  check('Mako\'s own server is loaded, and no other', is('connected'), loaded);
   const tools = seen.offered.filter((t) => t.startsWith('mcp__'));
   check('its tools are there, and no other server\'s', [...tools].sort().join() === [...TOOLS_DUE[launch.pane]].sort().join(), tools.join(', ') || 'none');
   if (launch.pane === 'composer') check('a call reaches Mako: "pause all" pauses the Composer', !answer.error && seen.paused === true, answer.text);
@@ -472,6 +479,7 @@ async function main() {
   if (argv.some((a) => a !== '--keep')) { process.stderr.write('usage: real-claude-own-servers.js [--keep]\n'); return 2; }
   const program = claudeProgram();
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mako-own-')));
+  if (!WINDOWS) process.stdout.write('  not Windows: the panes run without CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, so what it takes away is not checked\n');
   let failed = 0;
   try {
     for (const launch of LAUNCHES) {
@@ -488,6 +496,7 @@ async function main() {
         if (!c.ok) failed++;
       }
       if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${ending(seen)}\n    Mako's log: ${(seen.lines || []).join(' | ') || 'nothing'}\n    the stand-in was also asked for: ${[...new Set(seen.other)].join(', ') || 'nothing else'}\n`);
+      else for (const [what, list] of [['Mako\'s log', seen.lines], ['the stand-in was also asked for', seen.other]]) if (list && list.length) process.stdout.write(`    ${what}: ${[...new Set(list)].join(' | ')}\n`);
       process.stdout.write(`    (${((Date.now() - started) / 1000).toFixed(1)} s)\n`);
     }
   } finally {
@@ -505,4 +514,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { process.stderr.write(`real-claude-own-servers crashed: ${e.stack}\n`); process.exit(1); });
 }
 
-module.exports = { answerFor, callsOf, checksOf, cleanEnv, standInOnly, startService, toolIn, INSTALL, LAUNCHES, NO_TOOL, OWN, PLACES, TOOLS_DUE };
+module.exports = { answerFor, callsOf, checksOf, cleanEnv, launchEnv, mainLaunchCode, startService, toolIn, INSTALL, LAUNCHES, NO_TOOL, OWN, PLACES, TOOLS_DUE };

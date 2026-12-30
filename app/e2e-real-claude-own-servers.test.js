@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const e2e = require('./e2e/real-claude-own-servers.js');
+const { buildPtyEnv } = require('./pty-env');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -51,11 +52,16 @@ async function main() {
   const mcp = async (name, body) => { const r = await fetch(s.serverUrl(name), { method: 'POST', body: JSON.stringify(body) }); return r.status === 200 ? (await r.json()).result : r.status; };
   const result = (n, text = 'x') => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: text }] });
   try {
-    const only1 = e2e.standInOnly(s);
-    assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(s.url) && only1.ANTHROPIC_BASE_URL === s.url && only1.ANTHROPIC_AUTH_TOKEN === s.login && s.login.startsWith('made-up-'), 'Claude Code gets the stand-in\'s address on this machine, and its made-up login');
-    assert(only1.HTTPS_PROXY === 'http://127.0.0.1:9' && only1.HTTP_PROXY === only1.HTTPS_PROXY && only1.NO_PROXY === '127.0.0.1', 'and every other address goes to a closed port');
+    // The Page Reader's environment is an allowlist that drops every one of these, so they go in last.
+    const fenced = buildPtyEnv({ baseEnv: { ...env, ANTHROPIC_BASE_URL: 'other', HTTPS_PROXY: 'other' }, fencedRole: true, videoScout: false, paneStatusEnv: {} });
+    const plain = buildPtyEnv({ baseEnv: env, fencedRole: false, videoScout: false, paneStatusEnv: {} });
+    const last = [fenced, plain].map((x) => e2e.launchEnv(x, s, true));
+    assert(!('ANTHROPIC_BASE_URL' in fenced) && /^http:\/\/127\.0\.0\.1:\d+$/.test(s.url) && s.login.startsWith('made-up-')
+      && last.every((x) => x.ANTHROPIC_BASE_URL === s.url && x.ANTHROPIC_AUTH_TOKEN === s.login), 'both panes get the stand-in\'s address on this machine and its made-up login, also the one whose environment is an allowlist');
+    assert(last.every((x) => x.HTTPS_PROXY === 'http://127.0.0.1:9' && x.HTTP_PROXY === x.HTTPS_PROXY && x.NO_PROXY === '127.0.0.1'), 'and every other address goes to a closed port');
     const source = fs.readFileSync(path.join(__dirname, 'e2e', 'real-claude-own-servers.js'), 'utf8');
-    assert(/const base = \{ \.\.\.cleanEnv\([^\n]*\), \.\.\.standInOnly\(service\) \};/.test(source), 'both in the launch\'s own environment, since the Composer leaves the user\'s settings unread');
+    assert((source.match(/helpers\.spawn\(/g) || []).length === 1 && /const clean = launchEnv\(env, service\);/.test(source) && /helpers\.spawn\(file, args, \{ cwd, env: clean,/.test(source), 'and Claude Code is started in one place only, with that environment');
+    assert(last[1].CLAUDE_CODE_SUBPROCESS_ENV_SCRUB === '1' && !('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB' in e2e.launchEnv(plain, s, false)), 'on Windows a pane keeps Mako\'s subprocess scrub');
     assert((await ask('another', {})).status === 401 && s.state.problems.length === 1, 'it refuses a request without this run\'s login, and remembers it');
     const events = (await (await ask(s.login, { model: 'm', tools: [{ name: 'Read' }], messages: [result(0, 'seen')] })).text()).split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     assert(events[1].content_block.name === e2e.toolIn.user && events.at(-1).type === 'message_stop' && s.state.offered.join() === 'Read' && s.state.results[0].text === 'seen', 'it streams the next request whole, and keeps the tools offered and the results');
@@ -66,6 +72,9 @@ async function main() {
   assert(e2e.LAUNCHES.every((l) => e2e.callsOf(l).map((c) => c.tool).join() === [e2e.OWN[l.pane].tool, ...e2e.PLACES.map((p) => e2e.toolIn[p])].join()), 'Mako\'s own server first, then a tool of every planted one');
   assert(e2e.answerFor({ messages: [] }, calls).tool === e2e.OWN.composer.tool && e2e.answerFor({ messages: [0, 1, 2, 3].map((n) => result(n)) }, calls).text === 'Done, made up.', 'one after another, then the end');
   assert(Object.entries(e2e.OWN).every(([pane, o]) => e2e.TOOLS_DUE[pane].includes(o.tool)), 'each call is one of the tools that pane is given');
+
+  const code = e2e.mainLaunchCode();
+  assert(code.FENCED_ROLES.has('page-reader') && typeof code.buildAgentCommand === 'function' && typeof code.appsOffDefinition === 'function', 'main.js\'s own launch code can still be read here');
 
   process.stdout.write('\nthe checks\n');
   for (const l of e2e.LAUNCHES) assert(bad(l.id, () => {}).length === 0, `${l.id}: all pass when everything is right`);
@@ -82,6 +91,10 @@ async function main() {
   assert(only(bad('page-reader', (x) => { x.results[0] = { error: true, text: '[fence-outside-sandbox] refused' }; }), 'a call reaches'), 'fails when the fence answered, not Playwright');
   assert(only(bad('composer', (x) => { x.paused = false; }), 'a call reaches'), 'fails when "pause all" was answered but Mako did not pause');
   assert(only(bad('planted-no-token', (x) => { x.servers[0].status = 'connected'; }), 'without the pane\'s token'), 'fails when the Composer\'s server loads without the token');
+  assert(only(bad('planted-no-token', (x) => { x.servers = []; }), 'without the pane\'s token'), 'or was never tried at all');
+  assert(only(bad('planted-no-token', (x) => { x.paused = true; }), 'without the pane\'s token'), 'or a call without the token still paused Mako');
+  assert(only(bad('planted-no-token', (x) => { x.results[0] = yes; }), 'without the pane\'s token'), 'or was answered');
+  assert(only(bad('composer', (x) => { x.servers = null; }), 'Mako\'s own server is loaded'), 'fails when Claude Code never said what it loaded');
   assert(only(bad('composer', (x) => { x.code = null; }), 'Claude Code asked'), 'fails when Claude Code had to be stopped');
   assert(only(bad('composer', (x) => { x.problems = ['x']; }), 'Claude Code asked'), 'fails when the stand-in got a request it should not have');
   assert(bad('composer', (x) => { x.results.pop(); }).length === 2, 'fails when a tool was never answered');
