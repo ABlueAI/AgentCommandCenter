@@ -366,6 +366,13 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   edit and a new request does. The Composer isn't told of the edit. The core sends `plan_edited`. Nothing calls it until the plan card
   has its form.
 
+**What every brief tells the worker about its limits** (`lane-limits.js`): above the Composer's brief,
+the core puts Mako's own fixed text with the files of the lane it checks writes against, that a write
+to any other file stops the worker, and that the lane ends at one draft pull request, kept a draft; a
+lane with no files is told it only reads. Files that don't fit in what an adapter sends are counted in
+the text and in a warning to Blue; the longest retries carry one line that points back instead. It
+allows and refuses nothing: `writeCheck` does. The event log keeps the brief without it.
+
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
