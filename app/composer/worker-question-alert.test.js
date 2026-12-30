@@ -157,6 +157,8 @@ async function main() {
       onWorkerQuestion: (e) => onWorkerQuestion(e),
     });
     await c.start();
+    // The open ones: a plain list, or since #1198 a list inside the listener's state.
+    const open = () => { const q = c.workers.questions(); return Array.isArray(q) ? q : q.questions; };
     const pane = c.workers.openPane('pty7');
     const node = process.platform === 'win32' ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/bin/node';
     const srv = c.workers.mcpConfig({ nodePath: node, shimPath: path.join(__dirname, 'dispatch-shim.js') }).mcpServers['mako-worker'];
@@ -167,12 +169,12 @@ async function main() {
       await client.connect(new StdioClientTransport({ command: process.execPath, args: srv.args, env, stderr: 'pipe' }));
       const asking = client.callTool({ name: 'ask', arguments: { question: QUESTION, options: ['app', 'docs'] } });
       assert(await until(() => d.toasts.length === 1) && d.taskbar.waiting() === 1 && events.includes('worker_question'), 'a worker\'s own "ask" shows the toast and the badge, and still reaches onEvent');
-      assert(c.workers.answer({ question_id: c.workers.questions()[0].question_id, answer: 'docs' }).ok === true && d.openToasts().length === 0 && d.taskbar.waiting() === 0, 'Blue\'s answer takes them away');
+      assert(c.workers.answer({ question_id: open()[0].question_id, answer: 'docs' }).ok === true && d.openToasts().length === 0 && d.taskbar.waiting() === 0, 'Blue\'s answer takes them away');
       assert((await asking).structuredContent.answer === 'docs', 'and the worker has it');
       refuse = 'question_answered';
       const third = client.callTool({ name: 'ask', arguments: { question: QUESTION, options: ['a', 'b'] } });
       await until(() => d.taskbar.waiting() === 1);
-      c.workers.answer({ question_id: c.workers.questions()[0].question_id, answer: 'a' });
+      c.workers.answer({ question_id: open()[0].question_id, answer: 'a' });
       await third;
       assert(d.toasts.length === 2 && d.openToasts().length === 0 && d.taskbar.waiting() === 0, 'an answer the other listener fails on still takes them away');
       assert(logs.some((l) => /brain tab's side failed \(Error\)/.test(l)), 'and Logs name that failure');
@@ -182,8 +184,8 @@ async function main() {
       refuse = null;
       onWorkerQuestion = () => { throw new Error('PRIVATE'); };
       const second = client.callTool({ name: 'ask', arguments: { question: QUESTION, options: ['a', 'b'] } });
-      assert(await until(() => c.workers.questions().length === 1), 'a listener that throws doesn\'t refuse the question');
-      c.workers.answer({ question_id: c.workers.questions()[0].question_id, answer: 'a' });
+      assert(await until(() => open().length === 1), 'a listener that throws doesn\'t refuse the question');
+      c.workers.answer({ question_id: open()[0].question_id, answer: 'a' });
       assert((await second).structuredContent.answer === 'a' && logs.some((l) => /a worker's question could not be announced/.test(l)) && !logs.join().includes('PRIVATE'), 'it is named in Logs, without its words');
     } finally {
       try { await client.close(); } catch { /* gone */ }
