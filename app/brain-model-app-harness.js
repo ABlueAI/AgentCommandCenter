@@ -76,7 +76,7 @@ const scenarios = {
     reply(2, 'claude-sonnet-5-6', 'medium');
     reply(3, 'claude-haiku-4-5-20251001');
     await showBrain();
-    // Two marks from the Composer's log on one node: the model still has its own line under them.
+    // A mark from the Composer's log on one node: the model still has its own line under them.
     records = [{ v: 1, seq: 1, at: new Date().toISOString(), kind: 'receipt', pane_id: c, receipt_state: 'none' }];
     out.marked = await until(async () => (await nodeOf(c)).lines.length === 3, 12000);
     out.arrived = await until(async () => (await nodeOf(a)).model !== '', 12000);

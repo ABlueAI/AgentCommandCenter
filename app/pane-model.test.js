@@ -91,7 +91,12 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   eq((await read()).pty2.label, 'Fable 5.2', 'the next read');
   assert(reads.length === 1 && reads[0] < 1000, `reads only what is new (${reads})`);
   fs.appendFileSync(big, tool(MAX_READ + 10));
-  eq((await read()).pty2.label, 'Fable 5.2', 'more than 4 MB of other lines keeps what is known');
+  logs.length = 0;
+  eq([(await read()).pty2, (await read()).pty2], [{ unreadable: true }, { unreadable: true }], 'more than 4 MB of other lines, part of it not looked at: unknown, since a reply may be in there');
+  eq(logs, ["[brain] the model of a pane could not be read from Claude Code's session record (part-not-read)"], 'said once in Logs');
+  fs.appendFileSync(big, reply('claude-sonnet-5-6', 'low'));
+  eq((await read()).pty2.label, 'Sonnet 5.6', 'the next reply names it again');
+  logs.length = 0;
   fs.writeFileSync(big, reply('claude-opus-5-5', 'high'));
   eq((await read()).pty2.label, 'Opus 5.5', 'a record written anew is read anew');
 

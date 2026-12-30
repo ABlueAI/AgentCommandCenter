@@ -78,7 +78,7 @@ function createPaneModels(deps) {
   if (!Array.isArray(d.projectsDirs) || !d.projectsDirs.length || !d.projectsDirs.every((p) => typeof p === 'string' && path.isAbsolute(p))) throw new TypeError('pane-model needs projectsDirs, absolute paths');
   const fsp = d.fsp || nodeFsp;
   const now = d.now || Date.now;
-  const sessions = new Map(); // session id -> { file, searchedAt, searchFault, size, next, shown, logged, fails }
+  const sessions = new Map(); // session id -> { file, searchedAt, searchFault, size, next, shown, why, logged, fails }
 
   async function find(sessionId, s) {
     const t = now();
@@ -129,7 +129,9 @@ function createPaneModels(deps) {
       // A cut first line is skipped, unless the read starts where a line does.
       const from = start === s.next ? 0 : buf.indexOf(NEWLINE) + 1;
       const found = last >= from ? newestReply(buf.subarray(from, last)) : null;
-      if (found) s.shown = found;
+      if (found) { s.shown = found; s.why = 'unknown-form'; }
+      // The last read allowed began past bytes never looked at: a newer reply may be among them.
+      else if (start > s.next && most === MAX_READ) { s.shown = UNREAD; s.why = 'part-not-read'; }
       if (found || start === s.next || most === MAX_READ) {
         if (last >= 0) s.next = start + last + 1;
         s.size = size;
@@ -147,12 +149,12 @@ function createPaneModels(deps) {
 
   async function readOne(sessionId) {
     let s = sessions.get(sessionId);
-    if (!s) { s = { file: null, searchedAt: null, searchFault: null, size: -1, next: 0, shown: null, logged: '', fails: 0 }; sessions.set(sessionId, s); }
+    if (!s) { s = { file: null, searchedAt: null, searchFault: null, size: -1, next: 0, shown: null, why: '', logged: '', fails: 0 }; sessions.set(sessionId, s); }
     try {
       if (!s.file) await find(sessionId, s);
       if (s.file) await refresh(s);
       s.fails = 0;
-      if (s.shown === UNREAD) logOnce(s, 'unknown-form');
+      if (s.shown === UNREAD) logOnce(s, s.why);
       else s.logged = '';
     } catch (e) {
       if (gone(e)) { s.file = null; s.searchedAt = null; s.size = -1; s.next = 0; return s.shown; }
