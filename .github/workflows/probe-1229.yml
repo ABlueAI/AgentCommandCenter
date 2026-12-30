@@ -1,0 +1,32 @@
+# TEMPORARY (issue #1229): removed before review. Read-only token, no secret.
+name: Probe 1229
+on:
+  push:
+    branches: [claude/issue-1229-answer-in-view]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Probe 1229 (${{ matrix.variant }})
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, conpty]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - working-directory: app
+        run: npm ci --no-audit --no-fund
+      - working-directory: app/e2e/real-gemini
+        run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+      - working-directory: app
+        timeout-minutes: 5
+        run: node e2e/gemini-view-probe.js ${{ matrix.variant }}
