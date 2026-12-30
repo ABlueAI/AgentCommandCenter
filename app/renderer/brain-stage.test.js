@@ -753,6 +753,21 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+process.stdout.write('\nThe shark\'s note keeps its error colour when only the shark\'s state changes\n');
+{
+  const host = new Node('div');
+  const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  const note = byId(host, 'makoSharkNote');
+  const red = () => /\bmk-shark-error\b/.test(note.className);
+  stage.setShark({ note: 'The shark stopped (webgl-context-lost)', error: true });
+  assert(red(), 'an error note is in the error colour');
+  // app.js sharkStateApply sends the state alone, every 5 seconds.
+  stage.setShark({ state: 'Idle' });
+  eq([note.textContent, red()], ['The shark stopped (webgl-context-lost)', true], 'the state alone changes neither its words nor its colour');
+  stage.setShark({ note: 'The shark is drawing again' });
+  eq([note.textContent, red()], ['The shark is drawing again', false], 'the next ordinary note clears it');
+}
+
 process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
 {
   eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
