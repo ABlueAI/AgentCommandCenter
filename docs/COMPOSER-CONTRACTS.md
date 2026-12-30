@@ -58,7 +58,7 @@ is when the pane entered its current state: it moves only on a state event (pane
 `lastEventAt`), never on a read or a refresh, because the send path uses it to confirm a submit.
 
 Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
-repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
+repository is named as it is on the rail, spaces inside the name included; S77 refuses names not on it (`unknown_repo`).
 
 ## Refusals
 
