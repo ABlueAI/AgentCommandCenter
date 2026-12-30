@@ -21,8 +21,9 @@
 //                              the line and folder it really started, or { ok: false, reason }
 //
 // Which folder: a review lane reads one worker's branch, in that worker's own worktree. The worker is
-// the one Claude lane the review waits for (`after`). None, several, another Codex lane, or a worker
-// with no folder or two is refused by name, never guessed: a review of the wrong branch would read as a
+// the one Claude lane the review waits for (`after`); dispatch-policy.js reviewedWorker is the rule, and
+// the plan's own check uses it too. None, several, another Codex lane, a lane that writes no files, or a
+// worker with no folder or two is refused by name, never guessed: a review of the wrong branch would read as a
 // pass for the right one. The folder must be a linked worktree (its .git is a file that points into a
 // `worktrees` folder), so the shared checkout, a folder inside it and a submodule are refused. That it
 // is the planned repository's, on the lane's own branch, is for `foldersOf` to know. A folder with
@@ -45,6 +46,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { schemas } = require('./contracts');
 const { reviewCommand, CARD_TITLE } = require('./codex-review');
+const { reviewedWorker } = require('./dispatch-policy');
 const { sliceWhole } = require('../slice-whole');
 
 const FIELDS = ['provider', 'repo', 'model', 'effort', 'tier', 'role', 'task_id', 'lane_id', 'session_id', 'resume', 'codex_review'];
@@ -82,14 +84,9 @@ function createCodexReviewStart(deps) {
     if (!lane) refuse(`no plan of this task has lane ${x.lane_id}`);
     if (plan.repo !== x.repo) refuse('the plan is for another repository');
     if (lane.provider !== 'codex') refuse(`lane ${x.lane_id} is not a Codex review lane`);
-    const after = [...new Set(lane.after || [])];
-    if (after.length !== 1) {
-      refuse(after.length ? `the review waits for ${after.length} workers, and a review reads one worker's branch: propose one review for each`
-        : 'the review names no worker to review: it must wait for exactly one ("after")');
-    }
-    const worker = plan.lanes.find((l) => isObject(l) && l.lane_id === after[0]);
-    if (!worker || worker.provider !== 'claude') refuse(`lane ${after[0]}, which the review waits for, is not a worker with a branch of its own`);
-    return after[0];
+    const { worker, refusal } = reviewedWorker(lane, plan.lanes.filter(isObject));
+    if (refusal) refuse(refusal.reason);
+    return worker;
   }
 
   // The real path of a worker's folder, once it is seen to be a worktree of its own.

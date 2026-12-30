@@ -225,7 +225,9 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 (`app/composer/codex-review.js`, the Codex half of `adapters.js`, and the dispatch core):
 
 - **The plan:** a Codex lane declares no files and takes effort `low`, `medium` or `high`; anything
-  else is `invalid_arguments` at `propose_plan` (`dispatch-policy.js` `codexLane`). Its tier, the
+  else is `invalid_arguments` at `propose_plan` (`dispatch-policy.js` `codexLane`). So is one that doesn't
+  wait (`after`) for exactly one Claude lane that writes files (`reviewedWorker`, the same rule its start uses);
+  the answer says what to change, and Blue sees no card. Its tier, the
   model rule (`gpt-*`) and the 3-agent count apply as for any lane.
 - **The start:** the core builds the review brief from the lane as the plan card shows it (a fixed
   read-only review frame against `main`, with `does`, `check` and `context` as data, control
@@ -246,7 +248,7 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   Move-Item -LiteralPath '<exit.txt>.tmp' -Destination '<exit.txt>' -Force }`. The exit file appears
   whole (written, then moved); after Ctrl+C too, by the builder's reading that PowerShell runs `finally` when Ctrl+C stops the command (not verified on the PC). No brief text reaches the command line. The pane
   stays open for Blue to read when Codex ends. The launcher's half is `codex-review-start.js` (not
-  connected yet): the review waits for exactly one Claude lane (`after`) and runs in that lane's own
+  connected yet): the review runs in its worker's own
   worktree; none, several, a worktree Mako can't tell, or one with its own `.codex` settings is refused
   by name. It builds the command again and runs it only if the two are the same. `worktreeState` answers
   the folder it read (`dir`), which the adapter gives back for the check after the review; a folder gone

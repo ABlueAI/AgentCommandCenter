@@ -15,6 +15,9 @@
 //   agentCap(running)                 at most 3 agents at once per task
 //   codexLane(lane)                   a Codex lane is the read-only review lane (S83): no files,
 //                                      effort low, medium or high
+//   reviewedWorker(lane, lanes)       the one worker lane a Codex review reads, or a refusal; one rule
+//                                      for the plan's check and for the review's start
+//   codexReviews(lanes)               every Codex lane of a plan names such a worker
 //   sensitivePathTier(lane)           a lane declaring a sensitive path must be Tier 3
 //   writeCheck(lane, file)            a worker's write: sensitive paths for Tier 1 and 2, and
 //                                      anything outside the lane's declared files, stop the lane
@@ -219,6 +222,27 @@ function runtimeLaneConflict(lane, running, unfinishedAfter) {
   return null;
 }
 
+// S80 (V6): a review reads one worker's branch, in that worker's own worktree, so it waits ("after")
+// for exactly one Claude lane that writes files. Two workers get two reviews.
+// -> { worker: lane_id } or { refusal }
+function reviewedWorker(lane, lanes) {
+  const no = (reason) => ({ refusal: refuse('invalid_arguments', `lane ${lane.lane_id} is a Codex review lane: ${reason}`) });
+  const after = [...new Set(lane.after || [])];
+  if (after.length === 0) return no('it names no worker to review; put the one lane it reviews in its "after"');
+  if (after.length > 1) return no(`it waits for ${after.length} lanes, and a review reads one worker's branch; propose one review lane for each worker`);
+  const worker = lanes.find((l) => l && l.lane_id === after[0]);
+  if (!worker || worker.provider !== 'claude') return no(`lane ${after[0]}, which it waits for, is not a worker with a branch of its own; name the worker lane it reviews`);
+  if ((worker.files || []).length === 0) return no(`lane ${after[0]}, which it waits for, writes no files, so there is nothing to review`);
+  return { worker: after[0] };
+}
+function codexReviews(lanes) {
+  for (const lane of lanes) {
+    const refusal = lane.provider === 'codex' ? reviewedWorker(lane, lanes).refusal : null;
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
 // S83 (V6): in v1 a Codex lane is the read-only review lane. It declares no files (its sandbox is
 // read-only and its receipt must list none), and its effort is one Codex takes (low, medium, high).
 const CODEX_LANE_EFFORTS = ['low', 'medium', 'high'];
@@ -272,6 +296,8 @@ module.exports = {
   isSensitivePath,
   sensitivePathTier,
   codexLane,
+  reviewedWorker,
+  codexReviews,
   CODEX_LANE_EFFORTS,
   laneCheck,
   planShape,

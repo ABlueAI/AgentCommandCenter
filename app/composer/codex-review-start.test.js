@@ -189,8 +189,8 @@ async function folders() {
   const plan = (...lanes) => ({ plan: { repo: REPO, lanes } });
   const cases = [
     ['a review that names no worker', plan(LANE(), REVIEW({ after: undefined })), /names no worker to review/],
-    ['a review of two workers', plan(LANE(), LANE({ lane_id: 'b' }), REVIEW({ after: ['a', 'b'] })), /one worker's branch: propose one review for each/],
-    ['a review of another review', plan(LANE(), REVIEW({ lane_id: 'r1' }), REVIEW({ after: ['r1'] })), /lane r1, which the review waits for, is not a worker/],
+    ['a review of two workers', plan(LANE(), LANE({ lane_id: 'b' }), REVIEW({ after: ['a', 'b'] })), /one worker's branch; propose one review lane for each worker/],
+    ['a review of another review', plan(LANE(), REVIEW({ lane_id: 'r1' }), REVIEW({ after: ['r1'] })), /lane r1, which it waits for, is not a worker/],
     ['a lane that is no review', plan(LANE({ lane_id: 'review' })), /not a Codex review lane/],
     ['a lane in no plan', plan(LANE()), /no plan of this task has lane review/],
     ['a plan for another repository', { plan: { repo: 'other', lanes: [LANE(), REVIEW()] } }, /another repository/],
@@ -206,7 +206,8 @@ async function folders() {
     ['a folder with Codex settings of its own', { folders: { a: [treeSettings] } }, /Codex settings of its own/],
     ['a folder name with a control character', { folders: { a: [`${treeA}\n`] } }, /not a full path/],
     ['a plan that can\'t be read', { plan: { repo: REPO } }, /task's plan could not be read/],
-    ['a worker missing from the plan', plan(REVIEW()), /lane a, which the review waits for, is not a worker/],
+    ['a review of a worker that writes nothing', plan(LANE({ files: [] }), REVIEW()), /writes no files, so there is nothing to review/],
+    ['a worker missing from the plan', plan(REVIEW()), /lane a, which it waits for, is not a worker/],
     ['a plan lookup that throws', { planOf: () => { throw new Error('plans broke'); } }, /plans broke/],
     ['a folder lookup that throws', { foldersOf: () => { throw new Error('folders broke'); } }, /folders broke/],
   ];
