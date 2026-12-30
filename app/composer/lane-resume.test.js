@@ -26,7 +26,9 @@ fs.mkdirSync(repo);
 git(['init', '-q']);
 git(['commit', '-q', '--allow-empty', '-m', 'first']);
 const tree = (name) => { const dir = path.join(root, 'agents', name); git(['worktree', 'add', '-q', '-b', name, dir]); return dir; };
-const listed = (repoDir) => git(['worktree', 'list', '--porcelain'], repoDir).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => path.normalize(l.slice(9).trim()));
+const raw = (repoDir) => git(['worktree', 'list', '--porcelain'], repoDir).split(/\r?\n\r?\n/).filter((x) => x.startsWith('worktree '));
+const pathOf = (x) => path.normalize(x.split(/\r?\n/)[0].slice(9));
+const listed = (repoDir) => raw(repoDir).filter((x) => !/^prunable/m.test(x)).map(pathOf); // as main.js listGitWorktrees
 const fold = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 const sameFolder = (a, b) => fold(a) === fold(b); // as main.js sameResumeFolder
 const SID = (i) => `0f8fad5b-d9cb-469f-a165-${String(i).padStart(12, '0')}`;
@@ -36,14 +38,16 @@ let stores = 0;
 function stopped(where, o = {}) {
   const dir = path.join(root, `data-${++stores}`);
   fs.mkdirSync(dir);
-  const store = createSessionMemoryStore({ userDataDir: dir });
+  let clock = Date.parse('2026-12-30T04:00:00Z');
+  const store = createSessionMemoryStore({ userDataDir: dir, now: () => new Date(clock += 1000) });
   where.forEach((worktree, i) => { const r = store.recordStart({ sessionId: SID(i + 1), paneId: `pty${i + 1}`, role: 'builder', cli: 'claude', worktree, ...o }); assert.equal(r.ok, true, r.reason); });
+  if (o.ended) store.recordStop(SID(1), o.ended);
   store.closeOpen(STOP_REASON.UNKNOWN);
   const running = new Set();
   const deps = { offer: () => store.resumeOffer(), running: () => running, worktrees: async (r) => listed(r), sameFolder, exists: (p) => fs.existsSync(p) };
   return { store, running, deps, find: (extra = {}, more = {}) => laneResumeFolder({ session_id: SID(1), role: null, repo_dir: repo, ...extra }, { ...deps, ...more }) };
 }
-const no = async (p, reason) => assert.deepEqual(await p, { ok: false, reason, text: TEXT[reason] });
+const no = async (p, reason, cause) => { assert.ok(TEXT[reason], reason); assert.deepEqual(await p, { ok: false, reason, text: TEXT[reason], ...(cause ? { cause } : {}) }); };
 
 (async () => {
   const a = tree('lane-a');
@@ -65,11 +69,17 @@ const no = async (p, reason) => assert.deepEqual(await p, { ok: false, reason, t
     await no(r.find(), 'lane-resume-running');
     assert.deepEqual(await r.find({ session_id: SID(2) }), { ok: true, dir: b });
   });
-  await test('a session that ended by itself, was dismissed or was never recorded is refused', async () => {
+  await test('a session that ended, was closed or dismissed, is from an older stop, or was never recorded is refused', async () => {
     const r = stopped([a]);
     r.store.markOffered(SID(1));
     await no(r.find(), 'lane-resume-not-offered');
     await no(stopped([]).find(), 'lane-resume-not-offered');
+    for (const ended of [STOP_REASON.EXITED, STOP_REASON.CLOSED]) await no(stopped([a, b], { ended }).find(), 'lane-resume-not-offered');
+    const older = stopped([a]);
+    assert.equal((await older.find()).ok, true);
+    older.store.recordStart({ sessionId: SID(7), paneId: 'pty1', role: 'builder', cli: 'claude', worktree: b });
+    older.store.closeOpen(STOP_REASON.UNKNOWN);
+    await no(older.find(), 'lane-resume-not-offered');
   });
   await test('never the project\'s shared folder, and never another project\'s', async () => {
     await no(stopped([repo]).find(), 'lane-resume-shared-folder');
@@ -79,6 +89,8 @@ const no = async (p, reason) => assert.deepEqual(await p, { ok: false, reason, t
     git(['commit', '-q', '--allow-empty', '-m', 'first'], other);
     await no(stopped([a]).find({ repo_dir: other }), 'lane-resume-folder-foreign');
     await no(stopped([root]).find(), 'lane-resume-folder-foreign');
+    // The project's folder can itself be a linked worktree.
+    await no(stopped([b]).find({ repo_dir: b }), 'lane-resume-shared-folder');
     // Asked from inside a worktree, git still names the shared folder first.
     await no(stopped([repo]).find({ repo_dir: b }), 'lane-resume-shared-folder');
   });
@@ -86,8 +98,10 @@ const no = async (p, reason) => assert.deepEqual(await p, { ok: false, reason, t
     const c = tree('lane-c');
     const r = stopped([c]);
     fs.rmSync(c, { recursive: true, force: true });
-    assert.ok(listed(repo).some((x) => sameFolder(x, c)), 'git still lists it');
+    assert.ok(raw(repo).some((x) => sameFolder(pathOf(x), c)), 'git still lists it');
     await no(r.find(), 'lane-resume-folder-gone');
+    fs.mkdirSync(c);
+    await no(r.find(), 'lane-resume-folder-foreign'); // an ordinary folder made again at its place
     const e = tree('lane-e');
     const s = stopped([e]);
     git(['worktree', 'remove', e]);
@@ -101,11 +115,19 @@ const no = async (p, reason) => assert.deepEqual(await p, { ok: false, reason, t
   await test('what can\'t be read refuses, and nothing throws', async () => {
     const r = stopped([a]);
     const boom = () => { throw new Error('x'); };
-    for (const offer of [boom, () => null, () => ({ ok: false, reason: 'locked' })]) await no(r.find({}, { offer }), 'lane-resume-record-unreadable');
-    for (const running of [boom, () => null]) await no(r.find({}, { running }), 'lane-resume-record-unreadable');
-    for (const worktrees of [boom, async () => boom(), async () => [], async () => null, async () => [repo, undefined]]) await no(r.find({}, { worktrees }), 'lane-resume-git-unreadable');
-    await no(r.find({}, { exists: boom }), 'lane-resume-folder-gone');
-    for (const bad of [{ session_id: null }, { session_id: 'x; rm' }, { repo_dir: 'shop' }, { repo_dir: null }]) await no(r.find(bad), 'lane-resume-malformed');
+    const denied = () => { throw Object.assign(new Error('EACCES: C:\\PRIVATE'), { code: 'EACCES' }); };
+    await no(r.find({}, { offer: boom }), 'lane-resume-record-unreadable', 'Error');
+    await no(r.find({}, { offer: () => null }), 'lane-resume-record-unreadable');
+    await no(r.find({}, { offer: () => ({ ok: false, reason: 'session-memory-invalid' }) }), 'lane-resume-record-unreadable', 'session-memory-invalid');
+    await no(r.find({}, { running: boom }), 'lane-resume-panes-unreadable', 'Error');
+    await no(r.find({}, { running: () => null }), 'lane-resume-panes-unreadable');
+    await no(r.find({}, { worktrees: async () => denied() }), 'lane-resume-git-unreadable', 'EACCES');
+    for (const worktrees of [async () => [], async () => null, async () => [repo, undefined]]) await no(r.find({}, { worktrees }), 'lane-resume-git-unreadable');
+    await no(r.find({}, { exists: denied }), 'lane-resume-folder-unchecked', 'EACCES');
+    await no(r.find({}, { sameFolder: boom }), 'lane-resume-folder-unchecked', 'Error');
+    for (const bad of [{ session_id: null }, { session_id: 'x; rm' }]) await no(r.find(bad), 'lane-resume-malformed');
+    for (const bad of [{ repo_dir: 'shop' }, { repo_dir: null }]) await no(r.find(bad), 'lane-resume-project-folder');
+    await no(stopped([null]).find(), 'lane-resume-malformed');
     await no(laneResumeFolder(null, r.deps), 'lane-resume-malformed');
     await assert.rejects(laneResumeFolder({}, {}), /needs offer/);
   });
