@@ -165,6 +165,7 @@ async function main() {
           return id;
         },
         refreshAgents: async () => {},
+        branchStatusView: require('./branch-status-view.js'),
         appendLog: (l) => logs.push(l), alert: (m) => alerts.push(m), closeModal() {},
         // The 60-second wait for main's answer runs at 80 ms here (the stand-in answers in 1 ms); every other timer is real.
         setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? 80 : ms), clearTimeout, Promise,

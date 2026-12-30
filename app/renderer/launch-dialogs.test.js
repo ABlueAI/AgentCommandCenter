@@ -543,6 +543,25 @@ for (const [name, settle, expected, expectedKills] of [
   });
 }
 
+test('a pane refused over its folder says why on screen, and any other refusal only in Logs', async () => {
+  for (const [opts, error, want] of [
+    ["{ worktree: '/work/a & b' }", 'cwd-forbidden-char', 1],
+    ["{ worktree: '/work/a & b', cli: 'claude', onStarted: () => {} }", 'cwd-forbidden-char', 1],
+    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}' }`, 'cwd-forbidden-char', 0],
+    ["{ role: 'video-scout', cli: 'gemini', videoScout: true, onStarted: () => {} }", 'cwd-forbidden-char', 0],
+    ["{ worktree: '/work/a' }", 'spawn-failed', 0],
+  ]) {
+    const starts = [];
+    const app = ptyRenderer(starts, { ptyStartLane: () => Promise.resolve({ ok: false, error }) });
+    await app.run(`openInAppTerminal(${opts})`);
+    if (starts.length) starts[0].d.resolve({ ok: false, error });
+    await tick();
+    await tick();
+    assert.equal(app.alerts.length, want, `${opts} refused with ${error}`);
+    if (want) assert.match(String(app.alerts[0]), /can't work in this folder: the path has a character Mako refuses[^]*\/work\/a & b/);
+  }
+});
+
 // #503 and #517: the High launch notice, through the real openInAppTerminal and pane-header.js. It
 // reaches the Logs tab once main acknowledges the start, and only for a Claude pane that can edit or
 // run commands: never for a read-only role, another level, or a start main refused.

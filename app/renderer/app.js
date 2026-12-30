@@ -1157,6 +1157,12 @@ async function openInAppTerminal(opts = {}) {
     appendLog(`[pty] start FAILED for ${id}: ${reason}`
       + (layoutInstance ? ' — removing the pane and its layout panel\n' : '\n'));
     if (layoutInstance) closeThisPane();
+    // The pane is gone again, so a folder Mako refuses says why on screen, not only in Logs
+    // (Video Scout has its own message, and nobody clicked for a Composer lane). After this turn, so a dialog left open holds back
+    // neither the caller nor the pane.
+    if (/^cwd-/.test(reason) && !laneRequestId && opts.videoScout !== true) {
+      Promise.resolve().then(() => alert(branchStatusView.folderRefusal(reason, worktree)));
+    }
   };
   Promise.resolve(startResult).then(
     async (res) => {
@@ -4613,9 +4619,10 @@ function closeModal() {
 
 // Guard: did new-agent actually create the worktree? If not, surface the real reason
 // instead of launching a terminal into a directory that doesn't exist.
-function worktreeOk(res, task) {
+function worktreeOk(res, task, repo) {
   if (res && res.ok) return true;
-  const why = (res && res.error) || 'unknown error';
+  const code = (res && res.error) || 'unknown error';
+  const why = branchStatusView.folderRefusal(code, repo) || code;
   appendLog(`[agent] could not create worktree for "${task}": ${why}\n`);
   alert(`Could not create the worktree for "${task}":\n\n${why}`);
   return false;
@@ -5088,13 +5095,13 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
     if (!res) {
       appendLog(`[agent] could not create worktree for "${shown}": ${why}\n`);
       alert('Could not create the worktree. See Logs for details, then try again.');
-    } else if (worktreeOk(res, shown)) {
+    } else if (worktreeOk(res, shown, repo)) {
       appendLog(`[agent] could not refresh the worktree list; the terminal was not started: ${why}\n`);
       alert('The worktree was created, but Mako could not refresh the Agents list to open it. See Logs for details.');
     }
     return false;
   }
-  if (!worktreeOk(res, shown)) return false;
+  if (!worktreeOk(res, shown, repo)) return false;
   if (role === 'plain') {
     appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
     return opened({ worktree: res.worktree, cli: chosenCli });

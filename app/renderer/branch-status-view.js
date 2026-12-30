@@ -47,6 +47,20 @@ function sliceWhole(text, max) {
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
+// What to say on screen when main refuses to work in a folder, in the same words as the status line's
+// tooltip. `reason` is main's code: a pane's start prefixes it with "cwd-", new-agent doesn't. null
+// for a refusal that isn't about the folder, so the caller keeps its own words.
+function folderRefusal(reason, folder) {
+  const code = String(reason || '');
+  const about = code.replace(/^cwd-/, '');
+  const known = Object.prototype.hasOwnProperty.call(ERROR_WORDS, about) ? ERROR_WORDS[about] : null;
+  if (about === code && code !== 'forbidden-char') return null;
+  const words = known ? known.replace(/^the worktree /, 'the ') : `it was refused (${about})`;
+  const where = typeof folder === 'string' && folder ? `\n\n${folder}` : '';
+  const fix = about === 'forbidden-char' ? '\n\nGive the folder a name without that character, then press ⟳ beside the repository list.' : '';
+  return `Mako can't work in this folder: ${words}.${where}${fix}`;
+}
+
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function isCount(n) { return Number.isInteger(n) && n >= 0; }
 
@@ -156,7 +170,7 @@ function createBranchStatusPoller(deps) {
   return { refresh, isRunning: () => running };
 }
 
-const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, sliceWhole, STATE, ERROR_WORDS };
+const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, folderRefusal, sliceWhole, STATE, ERROR_WORDS };
 global.branchStatusView = api;
 if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);
