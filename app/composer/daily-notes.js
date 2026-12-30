@@ -318,7 +318,7 @@ function briefText({ date, ranAt, scheduled, gh, usage, clock, firstTry, tries }
   return out.join('\n');
 }
 
-function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries }) {
+function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries, sample }) {
   const job = JOBS.summary;
   // Late only when the first try was late (Mako was closed or asleep), never because GitHub retries
   // pushed the write later.
@@ -351,7 +351,7 @@ function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries }
     if (oss.unchecked > 0) out.push(`- ${oss.unchecked} more merged PR${oss.unchecked === 1 ? '' : 's'} not checked (limit ${MAX_FILE_CHECKS})`);
   }
   out.push('', '## Claim sample');
-  out.push(`- not scored: the weekly sample's score (checklist step 107) is wired by issue #666.`);
+  out.push(`- ${sample || 'Claim sample: not drawn (not connected)'}`);
   out.push('', 'PR titles are quoted as written on GitHub.');
   out.push(NOT_CROSS_CHECKED, '');
   return out.join('\n');
@@ -593,7 +593,11 @@ function createDailyNotes(deps) {
       const since = scheduledAt(clock, JOBS.brief, occ.at, 0);
       const gh = await readGitHub(fetchImpl, since, occ.at);
       const oss = gh.ok ? await readOssLandings(fetchImpl, gh.merged) : null;
-      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock, firstTry, tries: countKnown ? attempt : NaN });
+      // S91: the weekly claim sample's line, drawn when a week has ended (claim-sample.js).
+      const sample = gh.ok && typeof d.claimSample === 'function' ? d.claimSample(occ.at) : null;
+      // claim-sample.js logs a draw that failed, with its whole reason; a damaged sample file is said here.
+      if (sample && sample.includes(': unreadable')) log(`[daily-notes] REFUSED: ${sample}`);
+      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock, firstTry, tries: countKnown ? attempt : NaN, sample });
       if (!gh.ok) return failed(gh, text);
       if (oss && oss.ok !== true) log(`[daily-notes] REFUSED: the merged PRs' files could not be read for the ${occ.date} summary (${oss.error}${oss.message ? `: ${oss.message}` : ''})`);
     }
