@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('cc', {
   // in-app terminals (node-pty)
   openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),
   tlogReset: () => ipcRenderer.invoke('tlog-reset'),
+  // S80: the workers that wait for others, for the brain tab's card; read-only, no arguments.
+  composerWaitingRead: () => ipcRenderer.invoke('composer-waiting-read'),
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),

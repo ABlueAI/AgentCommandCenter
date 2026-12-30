@@ -358,7 +358,8 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   //
   // RE-PINNED for S10 one-click authority (2026-10-24). 25 -> 26. The one addition is
   // `authority-choice.js`, a pure helper that publishes `window.ccAuthorityChoice` and touches no DOM.
-  const scriptTags = (indexSrc.match(/<script[^>]*src=/g) || []).length;
+  // S80's brain-waiting-lanes.js is left out of this count: its own test pins that it loads once.
+  const scriptTags = (indexSrc.match(/<script[^>]*src=(?!"brain-waiting-lanes\.js")/g) || []).length;
   // S11 adds the usage panel view: 26 -> 27 (after S10's authority choice).
   // S09 adds the Resume or Start fresh view: 27 -> 28. `session-resume-view.js` publishes
   // `window.ccSessionResumeView` and builds into #resumeHost only when app.js asks it to.

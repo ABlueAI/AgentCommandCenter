@@ -198,6 +198,34 @@ or session to another lane. The adapters run the tier, fenced-role and pause che
 approval itself ("start" or the phrase) is the caller's word, which S77 and S79 check. The card
 shows whenever a task was running or the log has a problem.
 
+## A lane that waits for others (S80, V14 item 5)
+
+`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done.
+`composer/lane-after-wiring.js` connects it: the Composer (`composer-app.js`) feeds it the core's events and
+runs it right after each tick of the lane watch that ran.
+
+- It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
+  claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
+  and the lane is neither held nor stopped, looked at again right before the start. A mismatch, found
+  here or by the core's own `claim_check` event, is lifted only by a check that matches or by new work in that lane
+  (after which the core's last result stands, since it sends no event for the same one twice). A failed lane, or one with no readable receipt, gives
+  `not_started` with the reason; a retry that ends done frees it.
+- The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
+  waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause
+  all stops it. A refusal that can pass by itself (the 3-agent count, the build mode, shared files, and the
+  injection guard, which Blue's next words lift) is asked for again when a pane opens or closes and
+  after 5 minutes; any other, a failed launch or a fault included, only after Blue's own "start", "max" or
+  phrase, since a pane may be running that Mako doesn't know of.
+- Such a lane starts by itself only while the Composer pane that planned it is open and connected: a closed
+  one could not give the worker its task. A restarted Composer has a new id and plans again.
+- Once a launch of such a lane has failed, whether Mako or the Composer asked for it, neither starts it
+  again until Blue's "start", "max" or phrase given after the failure. A phrase is seen at the next tick.
+- `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
+  `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
+  other lane's work yet (PR #1025).
+- The brain tab reads the same list, each entry with its plan's `task_id`, through `composer-waiting-read` (read-only, no
+  arguments, sender checked) and draws it on one card (`renderer/brain-waiting-lanes.js`). The card starts nothing.
+
 ## The six-call adapter
 
 Claude and Codex plug into the same six async calls (re-scout item 1): `start`, `send`, `status`,

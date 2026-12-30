@@ -25,6 +25,9 @@
 //                        status(); questions() lists the open ones and answer({ question_id, answer }) is Blue's
 //                        own click (fields checked here, then worker-server.js answer). Its failure to start is named in Logs and
 //                        in workers.status(); the Composer still starts (a worker's ask is then refused).
+//   composer.lanesAfter()  the lanes that wait for others (lane-after-wiring.js view()). They start by
+//                        themselves on the lane watch's timer, right after each of its ticks, while the
+//                        Composer pane that planned them is open; its own start_pane calls go through the same file
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
 //                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
@@ -52,6 +55,8 @@
 //                        so in Logs. The file keeps no timer of its own: main passes it in.
 
 const { createComposerCore } = require('./composer-core');
+const { createLaneAfterWiring } = require('./lane-after-wiring');
+const { dispatchHooks } = require('./safe-phrase');
 const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { createAskBroker } = require('./worker-server');
@@ -83,7 +88,7 @@ function createComposerApp(deps) {
   }
   const log = (line) => { try { d.log(line); } catch { /* status() still names it */ } };
 
-  let built = null; // { guard, composer, wiring, broker, workers } once the build has passed
+  let built = null; // { guard, composer, wiring, broker, workers, lanes } once the build has passed
   let state = 'not_started'; // not_started | refused | built
   let reason = null;
 
@@ -108,6 +113,12 @@ function createComposerApp(deps) {
       log(`[composer] the safe phrase could not be read (${why(e)}), so Tier 3 is refused`);
     }
     try {
+      let lanes = null; // made once the core exists; the core sends no event before that
+      const onEvent = (e) => {
+        try { d.onEvent(e); } finally {
+          try { if (lanes) lanes.onEvent(e); } catch (err) { log(`[composer] lane-after missed an event (${why(err)})`); }
+        }
+      };
       const guard = d.makeGuard();
       const coreDeps = {
         log: ev.log,
@@ -129,10 +140,13 @@ function createComposerApp(deps) {
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
       for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+      coreDeps.onEvent = onEvent;
       const composer = createComposerCore(coreDeps);
+      const phraseGate = safePhrase ? dispatchHooks(safePhrase).phraseGate : undefined;
+      lanes = createLaneAfterWiring({ composer, log: ev.log, onEvent: d.onEvent, appLog: log, phraseGate, listening: () => wiring.status().state === 'listening', now: d.now });
       const wiring = createComposerWiring({
         net: d.net,
-        serve: (caller) => createDispatchMcpServer(composer.core, caller),
+        serve: (caller) => createDispatchMcpServer({ handle: lanes.handle }, caller),
         log,
         platform: d.platform,
         socketDir: d.socketDir,
@@ -141,7 +155,7 @@ function createComposerApp(deps) {
       // The workers' broker logs a `state` record per question, never its text (worker-server.js).
       const broker = createAskBroker({ log: ev.log, onEvent: d.onEvent });
       const workers = createWorkerWiring({ net: d.net, broker, log, platform: d.platform, socketDir: d.socketDir, randomBytes: d.randomBytes, now: d.now });
-      built = { guard, composer, wiring, broker, workers };
+      built = { guard, composer, wiring, broker, workers, lanes };
       state = 'built';
       reason = null;
       return null;
@@ -159,6 +173,9 @@ function createComposerApp(deps) {
     if (ticking || !built) return ticking;
     ticking = Promise.resolve()
       .then(() => built.composer.core.tickWatch())
+      // Only after a watch tick that ran: it is what holds a lane whose report doesn't fit. Not waited
+      // for, since a start can take a minute; it runs one pass at a time and never rejects.
+      .then((signals) => { if (watchHandle !== null) built.lanes.tick(); return signals; })
       .catch((e) => { log(`[composer] the lane watch could not run (${why(e)})`); return null; })
       .finally(() => { ticking = null; });
     return ticking;
@@ -275,10 +292,16 @@ function createComposerApp(deps) {
 
   return {
     start,
-    openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
-    closePane: (id) => (built ? built.wiring.closePane(id) : false),
+    openPane: (id) => {
+      if (!built) return { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' };
+      const r = built.wiring.openPane(id);
+      if (r && r.ok) built.lanes.openPane(id);
+      return r;
+    },
+    closePane: (id) => { if (!built) return false; built.lanes.closePane(id); return built.wiring.closePane(id); },
+    lanesAfter: () => (built ? built.lanes.view() : []),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { stopWatch(); if (built) { try { await built.wiring.stop(); } finally { await built.workers.stop(); } } },
+    stop: async () => { stopWatch(); if (built) { built.lanes.stop(); try { await built.wiring.stop(); } finally { await built.workers.stop(); } } },
     workers: {
       openPane: (id) => (built ? built.workers.openPane(id) : { ok: false, reason: 'ask_not_listening', detail: reason || 'the Composer is not started' }),
       closePane: (id) => (built ? built.workers.closePane(id) : false),

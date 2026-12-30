@@ -3615,6 +3615,8 @@ handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).
 handleTrustedIpc('composer-questions-read', () => composerApp.workers.questions());
 handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answer(input));
+// S80: the workers that wait for others (composer/lane-after-wiring.js); read-only, for renderer/brain-waiting-lanes.js.
+handleTrustedIpc('composer-waiting-read', () => composerApp.lanesAfter());
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
