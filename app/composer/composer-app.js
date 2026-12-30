@@ -207,6 +207,28 @@ function createComposerApp(deps) {
     return retrying;
   }
 
+  // V3: Blue's edit of one lane that hasn't started (plan-edit.js). main.js's composer-plan-edit
+  // calls it; the form (renderer/plan-edit-form.js) is opened by nothing until the plan card (S80 part 2c (c)). Answers { ok: true, lane,
+  // fields, lane_check, approvals_dropped, edits } or { ok: false, code, reason }, never throws. Blue's text is never in Logs.
+  const EDIT_KEYS = ['caller_id', 'plan_id', 'lane_id', 'changes'];
+  async function editLane(input) {
+    const no = (code, why2) => {
+      log(`[composer] a plan edit was refused (${code})`);
+      return { ok: false, code, reason: why2 };
+    };
+    if (!built) return no('not_started', reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !EDIT_KEYS.includes(k))) return no('bad_edit', 'an edit takes caller_id, plan_id, lane_id and changes only');
+    if (!Id.safeParse(a.caller_id).success || !Id.safeParse(a.plan_id).success || !Id.safeParse(a.lane_id).success) return no('bad_edit', 'an edit names its Composer pane, plan and lane');
+    try {
+      return { ok: true, ...(await built.composer.core.editLane({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: a.lane_id, changes: a.changes })) };
+    } catch (e) {
+      // A Mako fault, not a refusal: Logs name its type, never its message, which can quote Blue's text.
+      if (typeof (e && e.code) !== 'string') log(`[composer] a plan edit failed (${(e && e.name) || 'Error'})`);
+      return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'edit_failed', why(e));
+    }
+  }
+
   // S80 part 2, step 4c: pane-status's state changes for lane panes reach the core, which delivers a
   // queued brief once a lane's turn has ended. main.js calls it from pane-status's publishView, so a
   // failure is logged here and never stops the view reaching the renderer.
@@ -222,7 +244,7 @@ function createComposerApp(deps) {
   // input is still checked field by field before the core sees it. Opus 5.5 at max needs a lane:
   // Blue approves it one lane at a time, never for a whole plan at once. A refusal is answered and
   // named in Logs by its code only (a plan's text can quote a worker), never thrown to the renderer.
-  const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind'];
+  const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind', 'edits'];
   function approve(input) {
     const no = (code, why2) => {
       log(`[composer] an approval was refused (${code})`);
@@ -230,15 +252,16 @@ function createComposerApp(deps) {
     };
     if (!built) return no('not_started', reason || 'the Composer is not started');
     const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
-    if (!a || Object.keys(a).some((k) => !APPROVE_KEYS.includes(k))) return no('bad_approval', 'an approval takes caller_id, plan_id, lane_id and kind only');
+    if (!a || Object.keys(a).some((k) => !APPROVE_KEYS.includes(k))) return no('bad_approval', 'an approval takes caller_id, plan_id, lane_id, kind and edits only');
     if (!Id.safeParse(a.caller_id).success) return no('bad_approval', 'the approval names no Composer pane');
     if (!Id.safeParse(a.plan_id).success) return no('bad_approval', 'the approval names no plan');
     const laneId = a.lane_id === undefined ? null : a.lane_id;
     if (laneId !== null && !Id.safeParse(laneId).success) return no('bad_approval', 'the approval\'s lane is not a lane id');
     if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
     if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
+    if (a.edits !== undefined && !(Number.isSafeInteger(a.edits) && a.edits >= 0)) return no('bad_approval', 'the approval names no version of the lane');
     try {
-      built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
+      built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind, edits: a.edits });
     } catch (e) {
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'approve_failed', why(e));
     }
@@ -291,7 +314,10 @@ function createComposerApp(deps) {
     tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
+    // Issue #1288: how many edits a lane has had. No core means no plan, so no edit either.
+    laneEdits: (planId, laneId) => (built ? built.composer.core.laneEdits(planId, laneId) : 0),
     onPaneState,
+    editLane,
     approve,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),

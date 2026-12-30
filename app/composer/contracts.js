@@ -98,6 +98,8 @@ const REFUSAL_CODES = {
   // write_failed problem kind (event-log.js), which is a failed log append.
   pty_write_failed: 'Mako could not type into the pane, which has not been seen to close; whether any of it reached the pane is not known.',
   unknown_plan: 'No plan or lane with that id.',
+  // Issue #1288: an approval given for a version of the lane that Blue's own edit has since replaced.
+  lane_changed: 'The lane was changed after this was shown, so nothing was approved; look at it again.',
   thread_not_sendable: 'The pane is waiting on Blue; nothing is typed into it.',
   submit_not_confirmed: 'The brief was pasted but its submit was not confirmed after the retries.',
   runtime_mode_escalation_denied: 'The newest input in this turn came from a worker, a receipt or a web page, so nothing above Tier 1 starts without Blue.',

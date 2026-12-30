@@ -288,6 +288,29 @@ async function main() {
   const pub = mainSrc.indexOf('publishView: (view) => {');
   assert(pub !== -1 && mainSrc.indexOf('lanePaneCalls.stateChange(view)', pub) < mainSrc.indexOf('return delivered;', pub), 'inside publishView, before it returns');
 
+  process.stdout.write('Blue\'s edit of a lane on the plan card (V3)\n');
+  {
+    const r0 = await createComposerApp(rig().deps).editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(r0.ok === false && r0.code === 'not_started', 'before the build an edit is refused');
+    const eRig = rig();
+    const ce = createComposerApp(eRig.deps);
+    assert((await ce.start()).ok === true, 'built for the edit case');
+    const none = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'SECRET-WORDS' } });
+    assert(none.ok === false && none.code === 'unknown_plan' && eRig.logs.includes('[composer] a plan edit was refused (unknown_plan)') && !eRig.logs.some((l) => l.includes('SECRET-WORDS')), 'the real core refuses a plan it never proposed; Logs name the code, never Blue\'s text');
+    const got = [];
+    ce.core().editLane = async (x) => { got.push(x); return { lane: { lane_id: 'l1' }, fields: ['does'], lane_check: { ok: true, conflicts: [] } }; };
+    for (const [input, what] of [[null, 'no input'], [[], 'an array'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: {}, kind: 'start' }, 'an extra field'], [{ caller_id: 'pty1', plan_id: 'plan-abc', changes: { does: 'x' } }, 'no lane'], [{ caller_id: 'pty1', plan_id: '../x', lane_id: 'l1', changes: { does: 'x' } }, 'a plan id that is not an id']]) {
+      const r = await ce.editLane(input);
+      assert(r.ok === false && r.code === 'bad_edit' && got.length === 0, `refused before the core: ${what}`);
+    }
+    const good = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(good.ok === true && good.fields[0] === 'does' && got.length === 1 && got[0].changes.does === 'x', 'a checked edit reaches the core and its answer comes back');
+    ce.core().editLane = () => { throw new Error('core broke'); };
+    const broke2 = await ce.editLane({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', changes: { does: 'x' } });
+    assert(broke2.ok === false && broke2.code === 'edit_failed' && broke2.reason === 'core broke' && eRig.logs.includes('[composer] a plan edit failed (Error)') && !eRig.logs.some((l) => l.includes('core broke')), 'a throw from the core is answered, never thrown; Logs name its type only');
+    await ce.stop();
+  }
+
   process.stdout.write('Blue\'s approval from the plan card (composer-approve)\n');
   const earlyA = rig();
   const ca0 = createComposerApp(earlyA.deps);
@@ -303,12 +326,15 @@ async function main() {
   assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'max' }).ok === true
     && calls.length === 1 && JSON.stringify(calls[0]) === JSON.stringify({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'max' }), 'a checked approval reaches the core\'s approve as given');
   assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', kind: 'start' }).ok === true && calls[1].lane_id === null, 'no lane means the whole plan (lane_id null)');
+  assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', edits: 2 }).ok === true && calls.pop().edits === 2, 'the version of the lane Blue saw reaches the core');
+  assert(ca0.laneEdits('plan-abc', 'l1') === 0 && ca.laneEdits('plan-abc', 'l1') === 0, 'a lane nobody edited is at version 0, before the build too');
   const bad = [
     [null, 'no input'], [[], 'an array'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'start', tier: 3 }, 'an extra field'],
     [{ plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'no Composer pane'], [{ caller_id: 'PTY 1', plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'a pane id that is not an id'],
     [{ caller_id: 'pty1', plan_id: '../x', lane_id: null, kind: 'start' }, 'a plan id that is not an id'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 7, kind: 'start' }, 'a lane that is not an id'],
     [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'resume' }, 'a kind other than start or max'],
     [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'max' }, 'Opus 5.5 at max for a whole plan'],
+    ...[-1, 1.5, '1', null].map((edits) => [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', edits }, `a version that is ${JSON.stringify(edits)}`]),
   ];
   for (const [input, what] of bad) {
     const r = ca.approve(input);
@@ -319,7 +345,9 @@ async function main() {
   assert(broke.ok === false && broke.code === 'approve_failed' && broke.reason === 'core broke', 'a throw from the core is answered, never thrown to the renderer');
   await ca.stop();
   assert(/\nhandleTrustedIpc\('composer-approve', \(input\) => composerApp\.approve\(input\)\);\n/.test(mainSrc), 'main.js: the approval is its own fixed, sender-checked IPC call');
-  assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the four fields');
+  assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind, edits: a && a\.edits,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the five fields');
+  assert(/\nhandleTrustedIpc\('composer-plan-edit', \(input\) => composerApp\.editLane\(input\)\);\n/.test(mainSrc), 'main.js: an edit is its own fixed, sender-checked IPC call');
+  assert(/composerPlanEdit: \(a\) => ipcRenderer\.invoke\('composer-plan-edit', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, changes: a && a\.changes,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the edit\'s four fields');
 
   process.stdout.write('The lane watch on main\'s timer (step 4)\n');
   {
