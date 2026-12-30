@@ -592,9 +592,21 @@
     };
   }
 
+  // S18 (docs/COMPOSER-V1.md V3, "Every node and card shows its model"): the words for one pane of
+  // main's pane-models answer ({ label, effort } or { unreadable: true }): "Opus 5.6 high", or '' when
+  // nothing is known yet (no reply so far, or a pane that runs no Claude Code).
+  function modelWords(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    if (entry.unreadable === true) return 'Model unknown (see Logs)';
+    const label = typeof entry.label === 'string' ? str(entry.label, 30).trim() : '';
+    if (!label) return '';
+    return /^(?:low|medium|high|xhigh|max)$/.test(entry.effort) ? `${label} ${entry.effort}` : label;
+  }
+
   // The one-line hover text (brief 4.2): "Review #174 · waiting 6 min · asks adapter or port".
   function hoverLine(task) {
     const parts = [task.title, `${task.word.toLowerCase()} · waiting ${task.waitingMin} min`];
+    if (task.model) parts.push(task.model);
     if (task.prompt && task.prompt.question) parts.push(`asks ${task.prompt.question}`);
     return str(parts.join(' · '), 200);
   }
@@ -1086,6 +1098,7 @@
       const words = st.marks.get(t.id) || [];
       if (words.length) b.appendChild(h(doc, 'span', 'mk-node-mark', words.join(' · '), { 'data-marks': String(words.length) }));
       b.addEventListener('click', () => { st.focusId = t.id; render(); });
+      if (t.model) b.appendChild(h(doc, 'span', 'mk-node-model', t.model, { 'data-model': t.model }));
       return b;
     }
 
@@ -1095,7 +1108,7 @@
       const card = h(doc, 'article', permission ? 'mk-card mk-card-permission' : 'mk-card', null, { 'data-task': t.id, 'data-kind': t.prompt.kind });
       const head = h(doc, 'div', 'mk-card-head');
       head.appendChild(h(doc, 'span', `mk-chip mk-chip-${permission ? 'permission' : 'question'}`, permission ? 'Permission' : 'Needs you'));
-      head.appendChild(h(doc, 'span', 'mk-meta', `${t.repo || 'No repo'} · waiting ${t.waitingMin} min`));
+      head.appendChild(h(doc, 'span', 'mk-meta', `${t.repo || 'No repo'} · waiting ${t.waitingMin} min${t.model ? ` · ${t.model}` : ''}`));
       card.appendChild(head);
       card.appendChild(h(doc, 'h3', 'mk-card-title', t.title));
       for (const line of t.prompt.detail || []) card.appendChild(h(doc, 'p', 'mk-mono mk-prompt-detail', line));
@@ -1853,7 +1866,7 @@
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
-    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    findTasks, counts, focusState, focusTask, hoverLine, modelWords, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
     READY_SHOWN,
   };

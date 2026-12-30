@@ -2098,6 +2098,32 @@ function brainResolveProject(t) {
   t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
+// S18 (docs/COMPOSER-V1.md V3): the model each Claude pane's last reply came from, read by main from
+// Claude Code's own record (app/pane-model.js). Asked for at each stage refresh, at most every 4
+// seconds; a changed answer redraws the stage. A refusal is one Logs line per failure run.
+const brainModels = new Map(); // paneId -> 'Opus 5.6 high'
+let brainModelsAt = 0;
+let brainModelsBusy = false;
+let brainModelsLogged = false;
+async function brainModelsRefresh() {
+  if (brainModelsBusy || Date.now() - brainModelsAt < 4000) return;
+  brainModelsBusy = true;
+  brainModelsAt = Date.now();
+  let changed = false;
+  try {
+    const r = await cc.paneModels();
+    if (!r || r.ok !== true || !r.panes) throw new Error('refused');
+    for (const id of terms.keys()) {
+      const words = window.ccBrainStage.modelWords(r.panes[id]);
+      if ((brainModels.get(id) || '') !== words) { brainModels.set(id, words); changed = true; }
+    }
+    for (const id of [...brainModels.keys()]) if (!terms.has(id)) brainModels.delete(id);
+    brainModelsLogged = false;
+  } catch {
+    if (!brainModelsLogged) { brainModelsLogged = true; appendLog('[brain] REFUSED: the agents\' models could not be read (models-failed)\n'); }
+  } finally { brainModelsBusy = false; }
+  if (changed) brainRefreshSoon();
+}
 // opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
 function brainInput(id, opts) {
   const t = terms.get(id);
@@ -2106,7 +2132,7 @@ function brainInput(id, opts) {
   const s = brainStatus.get(id);
   const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
-    id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
+    id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority, model: brainModels.get(id) || '',
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
@@ -2126,6 +2152,7 @@ function brainOutputParsed(id) {
   brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefreshSoon(); }, 100);
 }
 function brainInputs() {
+  void brainModelsRefresh();
   const out = [];
   for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
   return out;

@@ -199,6 +199,7 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
+const { createPaneModels, claudeProjectsDir } = require('./pane-model');
 // Worker C item 6 (2): when this Mako started; the brain tab's node marks use only its records.
 const MAKO_RUN_STARTED_AT = Date.now();
 const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
@@ -3297,6 +3298,16 @@ function sessionMemoryCall(fn) {
 }
 // paneId -> the main-minted session ID of the Claude pane running in it.
 const paneSessions = new Map();
+// ---- IPC: S18, the model each Claude pane runs on, for the brain tab (read-only) -----------------
+// Trusted sender only; the renderer sends nothing and gets a short model name per pane, never a session
+// id, a path or a word of the conversation. app/pane-model.js.
+const paneModels = createPaneModels({
+  projectsDir: claudeProjectsDir({ env: process.env, home: app.getPath('home') }),
+  panes: () => paneSessions.entries(),
+  assessSender: (e) => launcherGate.assess(e),
+  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+});
+ipcMain.handle('pane-models', (e) => paneModels.handleRead(e));
 // `expected`, when given, is the session owned by the exiting process.
 function stopPaneSession(id, reason, expected) {
   const sid = paneSessions.get(id);
