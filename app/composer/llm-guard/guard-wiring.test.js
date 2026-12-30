@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments: sharedStripComments } = require('../../test-helpers/strip-comments');
 
 const APP = path.join(__dirname, '..', '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', 'vendor', 'dist', 'source-material']);
@@ -43,113 +44,9 @@ const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the c
 // is read left to right, so a `/*` or `//` inside a string, a template literal or a regex literal (a
 // glob like 'logs/*', or `'Read(/**)'`, from which the old regex strip cut lines 47 to 83 of
 // app/authority-level.js) is code, not a comment, and can't hide an adapter call up to the next `*/`
-// (#1006, the same flaw as #626). A `/` starts a regex literal only where an operand is
-// expected (at the start, after an operator, an opening bracket, a comma, a semicolon or a keyword
-// such as `return`); there `/*` and `//` are still comments, since no regex starts with `*` or `/`.
-// After a postfix `++` or `--` (`n++ / 2`) a `/` is division, since no regex can be incremented, and
-// a keyword-shaped property name (`obj.of / 2`) is a name, not a keyword (Codex's finding on #1007).
-// A regex right after `)`, `]` or a name (`if (p) /[/*]/.test(p)`) can't be told from division this
-// way, so it is read as division; if a regex starting there would close on the same line with a `/*`
-// or `//` inside it, the line reads two ways and the strip refuses, naming the line.
-const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
-  'throw', 'case', 'do', 'else', 'yield', 'await']);
-function stripComments(src) {
-  let out = '';
-  let i = 0;
-  let quote = null; // the open string or template delimiter, or null
-  let prev = ''; // the last character of code that is not a space
-  let word = ''; // the word that ends at prev, if any
-  let wordAfterDot = false; // that word follows a `.`, so it is a property name, never a keyword
-  let prevPrev = ''; // the code character right before prev, with no space or comment between
-  let gap = false; // a space or a comment since prev, so the next name starts a new word
-  const lineAt = (at) => src.slice(0, at).split('\n').length;
-  const templates = []; // for each open ${ of a template: the brace depth outside it
-  let depth = 0; // braces open inside the innermost ${
-  const postfix = () => (prev === '+' || prev === '-') && prevPrev === prev;
-  const operandExpected = () => prev === '' || (/[(,=:[!&|?{};+\-*%<>~^]/.test(prev) && !postfix())
-    || (REGEX_AFTER_WORD.has(word) && !wordAfterDot);
-  const code = (text) => {
-    out += text;
-    const last = text[text.length - 1];
-    if (/[\w$]/.test(last)) {
-      const continues = !gap && /[\w$]/.test(prev);
-      if (!continues) wordAfterDot = prev === '.';
-      word = continues ? word + text : (/^[\w$]+$/.test(text) ? text : '');
-    } else word = '';
-    prevPrev = text.length > 1 ? text[text.length - 2] : (gap ? '' : prev);
-    prev = last;
-    gap = false;
-  };
-  while (i < src.length) {
-    const c = src[i];
-    const next = src[i + 1];
-    if (quote) {
-      if (c === '\\') {
-        const take = next === '\r' && src[i + 2] === '\n' ? 3 : 2; // a line continuation in a CRLF file
-        out += src.slice(i, i + take); i += take; continue;
-      }
-      if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${lineAt(i)})`);
-      if (quote === '`' && c === '$' && next === '{') {
-        // A template's ${...} is code again until its own closing brace.
-        out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; prevPrev = ''; word = '';
-        continue;
-      }
-      out += c; i++;
-      if (c === quote) { quote = null; prev = c; prevPrev = ''; word = ''; }
-      continue;
-    }
-    if (c === '{' && templates.length) depth++;
-    if (c === '}' && templates.length) {
-      if (depth === 0) { depth = templates.pop(); quote = '`'; out += c; i++; continue; }
-      depth--;
-    }
-    if (c === '\\') { code(c + (next || '')); i += 2; continue; }
-    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; i++; continue; }
-    if (c === '/' && next === '/') { while (i < src.length && src[i] !== '\n') i++; gap = true; continue; }
-    if (c === '/' && next === '*') {
-      const end = src.indexOf('*/', i + 2);
-      if (end < 0) throw new Error(`stripComments: a block comment is not closed (line ${lineAt(i)})`);
-      i = end + 2; out += ' '; gap = true; continue;
-    }
-    if (c === '/' && operandExpected()) {
-      // A regex literal: copy it whole, up to its closing `/` outside a class, on the same line.
-      let j = i + 1;
-      let inClass = false;
-      while (j < src.length && src[j] !== '\n') {
-        if (src[j] === '\\') { j += 2; continue; }
-        if (src[j] === '[') inClass = true;
-        else if (src[j] === ']') inClass = false;
-        else if (src[j] === '/' && !inClass) break;
-        j++;
-      }
-      if (src[j] !== '/') throw new Error(`stripComments: a regex literal is not closed on its line (line ${lineAt(i)})`);
-      code(src.slice(i, j + 1));
-      i = j + 1;
-      continue;
-    }
-    if (c === '/') {
-      // Read as division. If a regex starting here would close on this line with a comment opener
-      // inside, the two readings differ on what is a comment: refuse rather than guess.
-      let j = i + 1;
-      let inClass = false;
-      while (j < src.length && src[j] !== '\n') {
-        if (src[j] === '\\') { j += 2; continue; }
-        if (src[j] === '[') inClass = true;
-        else if (src[j] === ']') inClass = false;
-        else if (src[j] === '/' && !inClass) break;
-        j++;
-      }
-      const body = src[j] === '/' ? src.slice(i + 1, j) : '';
-      if (body.includes('/*') || body.includes('//')) {
-        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); escape the "/" inside the regex (\\/)`);
-      }
-    }
-    if (/\s/.test(c)) { out += c; i++; gap = true; continue; }
-    code(c); i++;
-  }
-  if (quote !== null || templates.length) throw new Error(`stripComments: a string or template literal is not closed by the end of the file (line ${lineAt(src.length)})`);
-  return out;
-}
+// (#1006, the same flaw as #626). The strip is the shared one (app/test-helpers/strip-comments.js,
+// #1011); here a block comment becomes one space, as it did before the move.
+const stripComments = (src) => sharedStripComments(src, { block: 'space' });
 const count = (re, src) => (src.match(re) || []).length;
 
 function unguardedBuilders(files, read) {

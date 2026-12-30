@@ -178,7 +178,7 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
   assert(/ccPaneHeader\.paneProject\(\{ worktree: t\.worktree, repoPath: state\.repo/.test(body), 'it asks paneProject with the pane\'s own folder');
   assert(/listed: !!state\.repo && worktreesListedFor === state\.repo/.test(body), 'and whether the list was read for the selected repo');
   assert(/p\.known \? '' : BRAIN_REPO_UNKNOWN/.test(body), 'an unread list says "Repo unknown", not "No repo"');
-  const bi = src.indexOf('function brainInput(id)');
+  const bi = src.indexOf('function brainInput(id');
   assert(bi !== -1 && /brainResolveProject\(t\);/.test(src.slice(bi, bi + 200)), 'every brain read asks again until found');
   assert(/state\.worktrees = all\.slice\(1\);\n\s*state\.primaryBranch = [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s*worktreesListedFor = all\.length > 0 \? repo : '';/.test(src),
     'only a successful list read marks the list as read, and an empty answer (main\'s answer when Git fails) does not');
