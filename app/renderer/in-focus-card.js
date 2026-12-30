@@ -46,6 +46,42 @@
   const PERMISSION_LINE = 'Mako never answers this for you. Your click is the answer.';
   const NOT_WIRED = 'Not wired yet: the brain tab (S18) and the control room (S19) connect this button.';
 
+  // S81: Ask why, Ask Mako and What next? write a ready-made message into the brain tab's message
+  // box; Blue reads it, changes it if he likes, and sends it himself. A sent message is recorded as
+  // Blue's own words, so it names the task only by what Mako itself knows (title, holder, repo,
+  // branch, state, time) and never copies anything an agent printed (the question on its screen, the
+  // `latest` line): an agent must not get its words into Blue's mouth (S97).
+  const ASKS = Object.freeze(['askWhy', 'askMako', 'whatNext']);
+  // One line of plain text: no control or invisible characters, no double quote that would end the
+  // quoted title early.
+  function plain(value, max) {
+    return text(String(value === undefined || value === null ? '' : value).replace(/[\p{C}\p{Z}\s]+/gu, ' ').replace(/["\u201c\u201d]/g, "'").trim(), max);
+  }
+  function askText(id, task) {
+    if (!ASKS.includes(id)) throw new Error(`in-focus-card: unknown ask "${text(id, 40)}"`);
+    const t = task || {};
+    const facts = [['', t.heldBy], ['repo ', /^(Repo unknown|No repo)\b/.test(String(t.repo || '')) ? '' : t.repo], ['branch ', t.branch]]
+      .map(([label, v]) => [label, plain(v, 120)]).filter(([, v]) => v).map(([label, v]) => label + v);
+    const about = `"${plain(t.title, 120) || 'Untitled task'}"${facts.length ? ` (${facts.join(', ')})` : ''}`;
+    const elapsed = plain(t.elapsed, 20);
+    const time = elapsed && elapsed !== '0 min' ? ` for ${elapsed}` : '';
+    // `shows` is the node's own word when it isn't the plain one (Failed, Exited, Stalled, Queued,
+    // Status unknown): then the message says that word, never "working" or "finished" (#872).
+    const shows = plain(t.shows, 60);
+    if (id === 'whatNext') return `${shows ? `About ${about}: it shows "${shows}"` : `${about} has finished`}. What should happen next?`;
+    if (id === 'askWhy') return `About ${about}: ${shows ? `it shows "${shows}"` : `it has been waiting on me${time}`}. Why does it need me, and what would you choose?`;
+    return `About ${about}: ${shows ? `it shows "${shows}"` : `it has been working${time}`}. How is it going, and does it need anything from me?`;
+  }
+  /** The message box after an ask: words Blue typed stay, with the ask below them; an earlier ask he
+   *  left unchanged is replaced, so three clicks don't leave three questions. */
+  function placeAsk(current, lastAsk, ask) {
+    const now = String(current || '');
+    if (!now.trim() || now === lastAsk) return ask;
+    if (now === ask || now.endsWith(`\n\n${ask}`)) return now;
+    if (lastAsk && now.endsWith(`\n\n${lastAsk}`)) return now.slice(0, -lastAsk.length) + ask;
+    return `${now.trimEnd()}\n\n${ask}`;
+  }
+
   function text(value, max) {
     if (value === undefined || value === null) return '';
     const s = String(value);
@@ -66,6 +102,8 @@
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
    * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
    * click event is passed on so a caller can check it was Blue's own click (S81).
+   * handlers.offReason: { [actionId]: text } says why an action without a handler is off right now;
+   * without it the button says "Not wired yet".
    * An unknown state is refused (throws), never drawn as another state.
    */
   function buildInFocusCard(doc, task, handlers) {
@@ -106,7 +144,7 @@
       b.setAttribute('data-action', id);
       const fn = hs[id];
       if (typeof fn === 'function') b.addEventListener('click', (e) => fn(t, answerId, e));
-      else { b.disabled = true; b.setAttribute('title', NOT_WIRED); }
+      else { b.disabled = true; b.setAttribute('title', (hs.offReason && text(hs.offReason[id], 200)) || NOT_WIRED); }
       return b;
     };
     if (t.state === 'question') {
@@ -127,5 +165,5 @@
     return card;
   }
 
-  return { STATES, CHIP, QUEUED_CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, buildInFocusCard };
+  return { STATES, CHIP, QUEUED_CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, ASKS, askText, placeAsk, buildInFocusCard };
 });

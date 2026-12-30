@@ -987,7 +987,37 @@
       send.setAttribute('title', composerRunning ? 'Send your words to the Composer pane' : SEND_OFF_TITLE);
       if (shownRunning === composerRunning) return;
       shownRunning = composerRunning;
+      if (st.focusId) renderRight(); // S81: the card's ask buttons follow the Composer pane's state
       sendNote.textContent = composerRunning ? 'Your words go to the Composer pane, marked as yours. Never type the safe phrase here.' : SEND_OFF_NOTE;
+    }
+    // S81: Ask why, Ask Mako and What next? put a ready-made message in the box and the cursor after
+    // it. Nothing is sent: Send stays Blue's own click, and main checks the words then.
+    const ASK_OFF = 'Works while the Composer pane is running: it writes a ready question into the message box for you to send.';
+    const ASK_PLAIN_WORDS = [STATE_INFO.needs.word, STATE_INFO.working.word, STATE_INFO.ended.word];
+    let lastAsk = '';
+    function ask(action, id, e) {
+      if (!isBlueClick(e)) {
+        notice('Nothing written: not-blue. Only your own click puts a question in the message box.');
+        log('[brain] REFUSED: an ask button that was not Blue\'s own click (not-blue)\n');
+        return;
+      }
+      const task = taskById(id);
+      if (!task) { notice(`Nothing written: task-gone. ${REFUSAL_TEXT['task-gone']}`); render(); return; }
+      if (sending) { sendNote.textContent = 'Your last message is still on its way. Click again once it is sent.'; return; }
+      const words = d.inFocus.askText(action, { ...focusTask(task, now()), shows: ASK_PLAIN_WORDS.includes(task.word) ? '' : task.word });
+      input.value = d.inFocus.placeAsk(input.value, lastAsk, words);
+      lastAsk = words;
+      sendNote.textContent = action === 'askWhy'
+        ? 'Not sent yet. The question on that agent\'s screen is not copied: add it if it matters, then press Send.'
+        : 'Not sent yet. Change it if you like, then press Send.';
+      input.focus();
+      if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
+    }
+    function askHandlers(id) {
+      const names = d.inFocus.ASKS || [];
+      if (typeof d.sendToComposer !== 'function') return {};
+      if (!composerRunning) return { offReason: Object.fromEntries(names.map((n) => [n, ASK_OFF])) };
+      return Object.fromEntries(names.map((n) => [n, (_t, _a, e) => ask(n, id, e)]));
     }
     box.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1253,6 +1283,7 @@
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
+            ...askHandlers(task.id),
             terminal: () => openPane(task.id),
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
             peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },

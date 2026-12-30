@@ -1653,6 +1653,39 @@ function await_(...fns) { steps.push(...fns); }
     sN.setComposerState('running');
     assert(byId(hostN, 'makoMessageSend').disabled === true, 'without sendToComposer, Send stays disabled even if told the pane runs');
   }
+  process.stdout.write('\nS81: the ask buttons write into the message box and send nothing\n');
+  {
+    const hostA = new Node('div'); const sentA = []; const keysA = []; const logsA = [];
+    const sA = B.createBrainStage({ doc, host: hostA, log: (l) => logsA.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: (id, k) => { keysA.push(k); return Promise.resolve({ ok: true }); }, onOpenPane: () => {},
+      sendToComposer: (text) => { sentA.push(text); return Promise.resolve({ ok: true }); } });
+    const boxA = byId(hostA, 'makoMessageInput'); const noteA = byId(hostA, 'makoMessageNote');
+    const btn = (id) => byAttr(hostA, 'data-action', id)[0];
+    const pane = (id, state) => ({ id, title: `Task ${id}`, status: state, statusSince: NOW - 300000, lastOutputAt: NOW, lines: ['PRINTED BY THE AGENT'] });
+    sA.update([pane('p1', 'working'), pane('p2', 'attention'), pane('p3', 'turn ended')]);
+    sA.focusTask('p1');
+    assert(btn('askMako').disabled === true && /Composer pane is running/.test(btn('askMako').getAttribute('title')), 'Composer off: Ask Mako is off and says why');
+    sA.setComposerState('running');
+    assert(btn('askMako').disabled === false, 'the open card\'s button turns on when the Composer starts, with no other redraw');
+    btn('askMako').click();
+    eq(boxA.value, '', 'a click from code writes nothing');
+    assert(logsA.some((l) => /ask button .*not-blue/.test(l)), 'and is logged');
+    btn('askMako').userClick();
+    assert(/^About "Task p1".*working for 5 min/.test(boxA.value) && boxA.focused === true, 'Blue\'s click writes the question and puts the cursor in the box');
+    assert(/Not sent yet/.test(noteA.textContent), 'the note says it is not sent');
+    sA.focusTask('p2');
+    btn('askWhy').userClick();
+    assert(/^About "Task p2"/.test(boxA.value) && !/p1/.test(boxA.value), 'Ask why on another agent replaces the unchanged question');
+    assert(/is not copied/.test(noteA.textContent), 'and the note says the question itself is not copied');
+    sA.focusTask('p3');
+    btn('whatNext').userClick();
+    assert(/^"Task p3".*What should happen next/.test(boxA.value), 'What next? on a finished agent');
+    sA.update([pane('p1', 'working'), pane('p2', 'attention'), { ...pane('p3', 'turn ended'), receiptOutcome: 'failed' }]);
+    btn('whatNext').userClick();
+    assert(/it shows "Failed"/.test(boxA.value) && !/PRINTED/.test(boxA.value), 'an agent whose report says failed is called failed, not finished, and nothing it printed is copied');
+    eq([sentA, keysA], [[], []], 'nothing was sent to the Composer or to any pane');
+    sA.setComposerState('stopped');
+    assert(btn('whatNext').disabled === true && /"Task p3"/.test(boxA.value), 'the Composer stops: the button is off again, the words stay in the box');
+  }
   process.stdout.write('\nS80 part 2c (b), Codex P2 on #971: the Composer state is read again while Blue is in the box\n');
   {
     const timers = new Map(); let nextId = 1; const reads = [];

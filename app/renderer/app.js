@@ -2706,6 +2706,8 @@ function startBrainStage() {
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  // S81: the In-focus card's ask buttons follow the Composer pane too, not only the message box.
+  setInterval(() => { if (brainStageOnScreen()) readComposerState(); }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
