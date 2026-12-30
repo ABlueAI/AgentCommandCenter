@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · Claude subscription
+ ▝▝   ▝▝   C:\Users\example\projects\demo-app
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with exactly: Done, the tests pass.
+
+● Done, the tests pass.
+
+✻ Baked for 0s · done 8:16 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reatta…
+────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode       esc twice to clear input         ctrl+shift+_ to undo
+  / for commands         shift+tab to cycle modes         ctrl+z to suspend
+  @ for file paths       ctrl+x =/- to change effort      ctrl+v to paste images
+  /btw for side          ctrl+o to see full transcript    alt+p to switch model
+  question               ctrl+t to toggle tasks           ctrl+s to stash prompt
+  shift+← to select      backslash (\) then enter to add  ctrl+g to edit in
+  text                   a line                           $EDITOR
+  ctrl+] to open the                                      /keybindings to
+  link at the cursor                                      customize
