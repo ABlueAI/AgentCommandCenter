@@ -4,13 +4,17 @@
 // and the pane that runs it. Nothing calls this yet: composer-core.js still answers a Codex lane with
 // `not_built`. The wiring gives the Codex adapter (adapters.js) both halves:
 //
-//   const review = createCodexReviewStart({ root, plansOf, foldersOf, readState, open, fs?, platform? })
+//   const review = createCodexReviewStart({ root, planOf, foldersOf, readState, open, fs?, platform? })
 //   review.worktreeState({ repo, task_id, lane_id, dir? })   the adapter's `worktreeState`
 //   review.launch(req)                                 the adapter's `launch`
 //
 //   root                       Mako's review folder, the one createReviewFiles({ root }) writes to
-//   plansOf(task_id)           the task's plans, each { repo, lanes: [lane, ...] }
+//   planOf(task_id, lane_id)   the plan the lane is being started from, { repo, lanes: [lane, ...] }, or
+//                              null. Only that one: a task keeps its earlier plans, and a refused one
+//                              must not block the corrected plan, nor another plan name the worker
 //   foldersOf(task_id, lane_id)   the worktree folder of each pane Mako started for that lane
+//                              (both must still answer after Mako restarts, from its records: a
+//                              restarted review looks its worker up again, and is refused without them)
 //   readState(dir)             claim-check.js readWorktreeState for that folder
 //   open({ cwd, command, title, task_id, lane_id, model, effort, tier })
 //                              starts the visible pane; answers { ok: true, pane_id, command, cwd } with
@@ -61,7 +65,7 @@ const refuse = (reason) => { throw new ReviewStartError(reason); };
 
 function createCodexReviewStart(deps) {
   const d = deps || {};
-  for (const n of ['plansOf', 'foldersOf', 'readState', 'open']) if (typeof d[n] !== 'function') throw new TypeError(`the Codex review start needs ${n}`);
+  for (const n of ['planOf', 'foldersOf', 'readState', 'open']) if (typeof d[n] !== 'function') throw new TypeError(`the Codex review start needs ${n}`);
   if (typeof d.root !== 'string' || !path.isAbsolute(d.root)) throw new TypeError('the Codex review start needs root, an absolute path');
   const fsi = d.fs || fs;
   const platform = d.platform || process.platform;
@@ -69,30 +73,23 @@ function createCodexReviewStart(deps) {
   const lastRead = new Map(); // task and lane -> the folder worktreeState last read
   const key = (x) => `${x.task_id}\u0000${x.lane_id}`;
 
-  // The worker the review waits for. A task may have several plans; every one that holds the lane must
-  // name the same worker.
+  // The worker the review waits for.
   function workerOf(x) {
-    const plans = d.plansOf(x.task_id);
-    if (!Array.isArray(plans)) refuse('the task\'s plans could not be read');
-    const workers = new Set();
-    for (const plan of plans) {
-      if (!isObject(plan) || !Array.isArray(plan.lanes)) refuse('a plan of the task could not be read');
-      const lane = plan.lanes.find((l) => isObject(l) && l.lane_id === x.lane_id);
-      if (!lane) continue;
-      if (plan.repo !== x.repo) refuse('the plan is for another repository');
-      if (lane.provider !== 'codex') refuse(`lane ${x.lane_id} is not a Codex review lane`);
-      const after = [...new Set(lane.after || [])];
-      if (after.length !== 1) {
-        refuse(after.length ? `the review waits for ${after.length} workers, and a review reads one worker's branch: propose one review for each`
-          : 'the review names no worker to review: it must wait for exactly one ("after")');
-      }
-      const worker = plan.lanes.find((l) => isObject(l) && l.lane_id === after[0]);
-      if (!worker || worker.provider !== 'claude') refuse(`lane ${after[0]}, which the review waits for, is not a worker with a branch of its own`);
-      workers.add(after[0]);
+    const plan = d.planOf(x.task_id, x.lane_id);
+    if (plan === null || plan === undefined) refuse(`no plan of this task has lane ${x.lane_id}`);
+    if (!isObject(plan) || !Array.isArray(plan.lanes)) refuse('the task\'s plan could not be read');
+    const lane = plan.lanes.find((l) => isObject(l) && l.lane_id === x.lane_id);
+    if (!lane) refuse(`no plan of this task has lane ${x.lane_id}`);
+    if (plan.repo !== x.repo) refuse('the plan is for another repository');
+    if (lane.provider !== 'codex') refuse(`lane ${x.lane_id} is not a Codex review lane`);
+    const after = [...new Set(lane.after || [])];
+    if (after.length !== 1) {
+      refuse(after.length ? `the review waits for ${after.length} workers, and a review reads one worker's branch: propose one review for each`
+        : 'the review names no worker to review: it must wait for exactly one ("after")');
     }
-    if (workers.size === 0) refuse(`no plan of this task has lane ${x.lane_id}`);
-    if (workers.size > 1) refuse(`the task's plans name different workers for review ${x.lane_id}`);
-    return [...workers][0];
+    const worker = plan.lanes.find((l) => isObject(l) && l.lane_id === after[0]);
+    if (!worker || worker.provider !== 'claude') refuse(`lane ${after[0]}, which the review waits for, is not a worker with a branch of its own`);
+    return after[0];
   }
 
   // The real path of a worker's folder, once it is seen to be a worktree of its own.

@@ -99,7 +99,7 @@ function chain(o) {
   let clock = Date.parse('2026-12-30T08:00:00Z');
   const start = createCodexReviewStart({
     root, readState,
-    plansOf: (task) => (task === 'task-a' ? plans : []),
+    planOf: (task, lane) => (task === 'task-a' && lane === 'review' ? plans[plans.length - 1] || null : null),
     foldersOf: (task, lane) => (task === 'task-a' && lane === 'a' ? folders : []),
     open: async (x) => {
       opened.push(x);
@@ -162,13 +162,13 @@ async function throughTheCore() {
 
 // One review lane, called directly.
 function direct(o) {
-  const opts = { plans: [{ repo: REPO, lanes: [LANE(), REVIEW()] }], folders: { a: [treeA], b: [treeB] }, ...o };
+  const opts = { plan: { repo: REPO, lanes: [LANE(), REVIEW()] }, folders: { a: [treeA], b: [treeB] }, ...o };
   const root = path.join(tmp, `case-${++count}`, 'review');
   const opened = [];
   const read = [];
   const s = createCodexReviewStart({
     root,
-    plansOf: opts.plansOf || ((task) => (task === 'task-a' ? opts.plans : [])),
+    planOf: opts.planOf || ((task, lane) => (task === 'task-a' && lane === 'review' ? opts.plan : null)),
     foldersOf: opts.foldersOf || ((task, lane) => (task === 'task-a' ? opts.folders[lane] : [])),
     readState: async (dir) => { read.push(dir); return opts.state || { state: 'ok' }; },
     open: async (x) => { opened.push(x); return opts.answer ? opts.answer(x) : { ok: true, pane_id: 'pane-1', command: x.command, cwd: x.cwd }; },
@@ -183,16 +183,15 @@ function direct(o) {
 
 async function folders() {
   process.stdout.write('\nWhich folder a review reads\n');
-  const plan = (...lanes) => ({ plans: [{ repo: REPO, lanes }] });
+  const plan = (...lanes) => ({ plan: { repo: REPO, lanes } });
   const cases = [
     ['a review that names no worker', plan(LANE(), REVIEW({ after: undefined })), /names no worker to review/],
     ['a review of two workers', plan(LANE(), LANE({ lane_id: 'b' }), REVIEW({ after: ['a', 'b'] })), /one worker's branch: propose one review for each/],
     ['a review of another review', plan(LANE(), REVIEW({ lane_id: 'r1' }), REVIEW({ after: ['r1'] })), /lane r1, which the review waits for, is not a worker/],
     ['a lane that is no review', plan(LANE({ lane_id: 'review' })), /not a Codex review lane/],
     ['a lane in no plan', plan(LANE()), /no plan of this task has lane review/],
-    ['a plan for another repository', { plans: [{ repo: 'other', lanes: [LANE(), REVIEW()] }] }, /another repository/],
-    ['two plans that name different workers', { plans: [{ repo: REPO, lanes: [LANE(), REVIEW()] }, { repo: REPO, lanes: [LANE({ lane_id: 'b' }), REVIEW({ after: ['b'] })] }] }, /name different workers/],
-    ['plans that can\'t be read', { plansOf: () => null }, /plans could not be read/],
+    ['a plan for another repository', { plan: { repo: 'other', lanes: [LANE(), REVIEW()] } }, /another repository/],
+    ['a task with no plan', { plan: null }, /no plan of this task has lane review/],
     ['a worker with no folder', { folders: { a: [] } }, /worker a has no folder on record/],
     ['a worker with two folders', { folders: { a: [treeA, treeB] } }, /worker a has 2 folders/],
     ['folders that can\'t be read', { folders: {} }, /folder of worker a could not be read/],
@@ -203,9 +202,9 @@ async function folders() {
     ['a folder like a submodule', { folders: { a: [sub] } }, /not a worktree of its own/],
     ['a folder with Codex settings of its own', { folders: { a: [treeSettings] } }, /Codex settings of its own/],
     ['a folder name with a control character', { folders: { a: [`${treeA}\n`] } }, /not a full path/],
-    ['a plan that can\'t be read', { plans: [{ repo: REPO }] }, /a plan of the task could not be read/],
+    ['a plan that can\'t be read', { plan: { repo: REPO } }, /task's plan could not be read/],
     ['a worker missing from the plan', plan(REVIEW()), /lane a, which the review waits for, is not a worker/],
-    ['a plan lookup that throws', { plansOf: () => { throw new Error('plans broke'); } }, /plans broke/],
+    ['a plan lookup that throws', { planOf: () => { throw new Error('plans broke'); } }, /plans broke/],
     ['a folder lookup that throws', { foldersOf: () => { throw new Error('folders broke'); } }, /folders broke/],
   ];
   for (const [label, o, re] of cases) {
@@ -214,8 +213,13 @@ async function folders() {
     const l = await x.s.launch(x.req);
     assert(st.state === 'unreadable' && re.test(st.reason) && l.ok === false && re.test(l.reason) && x.read.length === 0 && x.opened.length === 0, `${label} is refused by name and starts nothing (got ${st.reason})`);
   }
-  const twice = direct({ plans: [{ repo: REPO, lanes: [LANE(), REVIEW()] }, { repo: REPO, lanes: [LANE(), REVIEW()] }], folders: { a: [treeA, treeA + path.sep] } });
-  assert((await twice.before()).state === 'ok' && twice.read[0] === treeA, 'two plans that agree, and one folder named twice, are one folder');
+  const twice = direct({ folders: { a: [treeA, treeA + path.sep] } });
+  assert((await twice.before()).state === 'ok' && twice.read[0] === treeA, 'one folder named twice is one folder');
+  const fixed = direct(plan(LANE(), LANE({ lane_id: 'b' }), REVIEW({ after: ['a', 'b'] })));
+  assert((await fixed.before()).state === 'unreadable', 'a review of two workers is refused');
+  fixed.opts.plan = { repo: REPO, lanes: [LANE(), REVIEW()] };
+  await fixed.before();
+  assert((await fixed.s.launch(fixed.req)).ok, 'and starts from the corrected plan, under the same names');
 }
 
 async function starts() {
@@ -303,7 +307,7 @@ async function starts() {
 
   for (const [label, deps] of [['no root', {}], ['a relative root', { root: 'x' }]]) {
     let threw = false;
-    try { createCodexReviewStart({ plansOf() {}, foldersOf() {}, readState() {}, open() {}, ...deps }); } catch (e) { threw = e instanceof TypeError; }
+    try { createCodexReviewStart({ planOf() {}, foldersOf() {}, readState() {}, open() {}, ...deps }); } catch (e) { threw = e instanceof TypeError; }
     assert(threw, `${label} is refused when it is made`);
   }
 }
