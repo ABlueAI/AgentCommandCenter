@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { withReviewers, decodeRoleArg, REVIEWERS, AGENT_DENY_RULES, READ_TOOLS } = require('./lane-reviewers');
+const { withReviewers, decodeRoleArg, REVIEWERS, AGENT_DENY_RULES, READ_TOOLS, MODEL, EFFORT } = require('./lane-reviewers');
 const { createRoleDefinitionResolver, encodeRoleArg } = require('../role-definition-resolver');
 const { appsOffLaunch } = require('../connector-launch');
 const { workerDenyRules } = require('./dispatch-policy');
@@ -49,15 +49,15 @@ test('a worker gets the reviewers it was given, and nothing else in its role cha
   const after = agents.builder;
   assert.deepEqual(Object.keys(agents), ['builder', 'pr-reviewer', 'security-reviewer']);
   for (const n of ['pr-reviewer', 'security-reviewer']) {
-    assert.deepEqual(Object.keys(agents[n]).sort(), ['description', 'effort', 'model', 'omitClaudeMd', 'prompt', 'tools']);
-    assert.deepEqual([agents[n].tools, agents[n].model, agents[n].effort], [['Read', 'Grep', 'Glob'], 'opus', 'high']);
+    assert.deepEqual([agents[n].tools, agents[n].model, agents[n].effort], [['Read', 'Grep', 'Glob'], MODEL, 'high']);
+    assert.match(agents[n].model, /^claude-opus-\d+-\d+$/, 'the full name, which no setting can point elsewhere');
     assert.ok(agents[n].prompt.includes(`.claude/agents/${n}.md`) && agents[n].prompt.includes('NOT REVIEWED'));
   }
   assert.equal(got.settingsArg, encodeRoleArg(got.settings));
   assert.deepEqual(after, { ...before, tools: [...before.tools, 'Agent(pr-reviewer, security-reviewer)'] });
   assert.deepEqual(got.tools, after.tools);
   assert.equal(JSON.stringify(d), kept, 'the definition passed in is not changed');
-  assert.deepEqual(got.settings, { permissions: { deny: [...AGENT_DENY_RULES] } });
+  assert.deepEqual(got.settings, { permissions: { deny: [...AGENT_DENY_RULES] }, env: { CLAUDE_CODE_EFFORT_LEVEL: '' } });
   assert.deepEqual(AGENT_DENY_RULES, ['Agent(model:*)', 'Agent(effort:*)', 'Agent(isolation:*)']);
 });
 
@@ -77,7 +77,7 @@ test('the worker\'s own rules, hooks and the apps-off switches stay', () => {
   assert.deepEqual(final.hooks, hooks);
   assert.equal(final.disableClaudeAiConnectors, true);
   for (const r of [...workerDenyRules(1), ...AGENT_DENY_RULES]) assert.ok(final.permissions.deny.includes(r), r);
-  assert.deepEqual(final.env, { KEEP: 'me' });
+  assert.deepEqual(final.env, { KEEP: 'me', CLAUDE_CODE_EFFORT_LEVEL: '' });
   // main.js's own limit for both texts, with all five reviewers and the longest worker rules.
   assert.ok(got.roleArg.length + encodeRoleArg(final).length < 24000, String(got.roleArg.length + encodeRoleArg(final).length));
 });
@@ -107,6 +107,8 @@ test('what it can\'t read or must not widen is refused', () => {
     [[{ ...ok, settings: [] }, REVIEWERS], /settings must be/],
     [[{ ...ok, settings: { permissions: 1 } }, REVIEWERS], /permissions must be/],
     [[{ ...ok, settings: { permissions: { deny: 'x' } } }, REVIEWERS], /deny rules must be/],
+    [[{ ...ok, settings: { env: [] } }, REVIEWERS], /env must be/],
+    [[{ ...ok, settings: { env: { claude_code_effort_level: 'low' } } }, REVIEWERS], /already set/],
     [[custom({ builder: { description: 'd', prompt: 'p'.repeat(24000), tools: ['Read'] } }), REVIEWERS], /too long/],
   ];
   for (const [args, why] of cases) assert.throws(() => withReviewers(...args), why);
@@ -124,12 +126,14 @@ test('the five reviewers are in this repository, and read-only', () => {
     assert.match(text, new RegExp(`^name: ${n}$`, 'm'));
     assert.match(text, /^tools: Read, Grep, Glob$/m);
     assert.match(text, /^model: opus$/m);
+    const given = decodeRoleArg(withReviewers(custom(small(['Read'])), [n]).roleArg)[n];
+    assert.equal(given.omitClaudeMd === true, /^omitClaudeMd: true$/m.test(text), `${n} loads CLAUDE.md as its file says`);
   }
 });
 
 test('the check on the real program tells a good run from a bad one', () => {
-  const main = (result = null) => ({ main: true, model: 'm', rules: true, tools: ['Agent', 'Bash'], fields: ['prompt'], result });
-  const help = (tools = READER) => ({ main: false, model: 'claude-opus-5-6', tools, result: null });
+  const main = (result = null) => ({ main: true, model: 'm', effort: 'medium', rules: true, tools: ['Agent', 'Bash'], fields: ['prompt'], result });
+  const help = (tools = READER) => ({ main: false, model: MODEL, effort: EFFORT, rules: false, tools, result: null });
   const run = (...seen) => ({ code: 0, err: '', seen });
   assert.equal(judge(run(main(), help(), main('REVIEW-CHECK-ANSWER')), 'starts'), null);
   assert.match(judge(run(main(), help(['Bash']), main('REVIEW-CHECK-ANSWER')), 'starts'), /tools/);
@@ -142,6 +146,9 @@ test('the check on the real program tells a good run from a bad one', () => {
   assert.match(judge(run(main(), main('No such tool available: Agent')), 'denied'), /another reason/);
   assert.equal(judge(run(main(), main('<tool_use_error>Error: No such tool available: Agent.')), 'no-tool'), null);
   assert.match(judge(run(main(), { ...help(), model: 'claude-haiku-5-5' }, main('REVIEW-CHECK-ANSWER')), 'starts'), /ran on claude-haiku/);
+  assert.match(judge(run(main(), { ...help(), effort: 'low' }, main('REVIEW-CHECK-ANSWER')), 'starts'), /at low effort/);
+  assert.match(judge(run({ ...main(), effort: 'low' }, help(), main('REVIEW-CHECK-ANSWER')), 'starts'), /worker ran at low/);
+  assert.match(judge(run(main(), help(), main('REVIEW-CHECK-ANSWER')), 'starts', { rules: true }), /did not reach/);
   assert.match(judge(run(main(), help(), { ...main('REVIEW-CHECK-ANSWER'), fields: ['prompt', 'mode'] }), 'starts'), /hasn't judged: mode/);
   assert.match(judge({ code: 1, err: 'boom', seen: [] }, 'absent'), /ended with 1: boom/);
   assert.match(judge(run(main()), 'absent'), /never answered/);

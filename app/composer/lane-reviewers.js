@@ -20,21 +20,27 @@
 //   1. `Agent(name, ...)` in the role's tools: only these kinds can start. Claude Code's own helpers
 //      and any agent the project brings are "not found". (Deny rules alone let a project's agent by.)
 //   2. the reviewers are defined here, on the launch line, which wins over the project's files. So a
-//      file changed at any time can't give one another tool, hook or model, nor can a project's settings; and with read tools only, a
+//      file changed at any time can't give one another tool or model, nor can a project's settings; and with read tools only, a
 //      reviewer starts no helper of its own (V3 "one level"). The file gives only the words to review by,
 //      which the reviewer reads: all five are too long for a launch line.
 //   3. deny rules: a call that picks its own model, effort or isolation is refused. Without them a
 //      reviewer started on Haiku, which the model rule forbids.
+//   4. EFFORT_ENV, blank, in the worker's own --settings: set on the PC or in the project, it would put
+//      the reviewers and the worker at its level and make the `effort` deny rule miss. Blank, the worker
+//      keeps the effort of its launch and the reviewers theirs.
 
 const { encodeRoleArg } = require('../role-definition-resolver');
+// The Opus the model rule names, in full: a setting on the PC or in the project can make the short name
+// "opus" mean Haiku.
+const { MODEL } = require('./composer-pane');
 
 const ROLE = 'builder';
 const REVIEWERS = Object.freeze(['pr-reviewer', 'pr-test-analyzer', 'security-reviewer', 'silent-failure-hunter', 'typescript-reviewer']);
 const OWN_CHOICES = Object.freeze(['model', 'effort', 'isolation']);
 const AGENT_DENY_RULES = Object.freeze(OWN_CHOICES.map((p) => `Agent(${p}:*)`));
 const READ_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
-const MODEL = 'opus';
 const EFFORT = 'high';
+const EFFORT_ENV = 'CLAUDE_CODE_EFFORT_LEVEL';
 const MAX_LAUNCH_TEXT = 24000; // main.js appsOffDefinition's limit for the two texts together
 
 const namesHelpers = (t) => /^(Agent|Task)\b/.test(t);
@@ -59,7 +65,9 @@ function reviewer(name) {
     tools: [...READ_TOOLS],
     model: MODEL,
     effort: EFFORT,
-    omitClaudeMd: true,
+    // As in the files themselves: pr-reviewer checks a PR against CLAUDE.md and AGENTS.md, so it loads
+    // them; the other four carry what they need of them (plan row R3).
+    ...(name === 'pr-reviewer' ? {} : { omitClaudeMd: true }),
   };
 }
 
@@ -89,10 +97,15 @@ function withReviewers(definition, names) {
   if (deny.some(namesHelpers)) fail('the launch settings already deny the tool that starts reviewers');
   settings.permissions.deny = [...new Set([...deny, ...AGENT_DENY_RULES])];
 
+  if (settings.env === undefined) settings.env = {};
+  if (!isPlainObject(settings.env)) fail('the launch settings\' env must be a plain object');
+  if (Object.keys(settings.env).some((k) => k.toUpperCase() === EFFORT_ENV)) fail(`the launch settings already set ${EFFORT_ENV}`);
+  settings.env[EFFORT_ENV] = '';
+
   const roleArg = encodeRoleArg(agents);
   const settingsArg = encodeRoleArg(settings);
   if (roleArg.length + settingsArg.length > MAX_LAUNCH_TEXT) fail('the role and its settings are too long for a launch');
   return { ...definition, roleArg, settings, settingsArg, tools: role.tools.slice() };
 }
 
-module.exports = { withReviewers, decodeRoleArg, ROLE, REVIEWERS, OWN_CHOICES, AGENT_DENY_RULES, READ_TOOLS };
+module.exports = { withReviewers, decodeRoleArg, ROLE, REVIEWERS, OWN_CHOICES, AGENT_DENY_RULES, READ_TOOLS, MODEL, EFFORT };
