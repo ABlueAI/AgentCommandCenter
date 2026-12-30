@@ -232,4 +232,4 @@ function run(o) {
   return Object.assign(compare(questions, before, after), { notes, answered: { before: answered(before), after: answered(after) } });
 }
 
-module.exports = { QUESTION_COUNT, loadQuestions, plainCandidates, brainCandidates, answerAll, sourceChecker, loadAnswers, compare, run };
+module.exports = { QUESTION_COUNT, loadQuestions, brainPrefix, plainCandidates, brainCandidates, answerAll, sourceChecker, loadAnswers, compare, run };

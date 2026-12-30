@@ -85,8 +85,13 @@ created: "2026-12-20"
 title: "Loose page"
 type: "brain-note"
 unfiled: "no-date"
+original: "Daily/Loose page.md"
 ---
 ```
+
+`original:` is the path, inside the vault, of the note this one stands for, so the vault check
+(below) can see it wasn't dropped. The pass writes it on every unfiled note; on a filed note it
+counts for nothing (a filed note's facts name their sources).
 
 `unfiled` is one of: `no-date` (the note can't be dated), `no-source` (its facts can't be traced),
 `unreadable` (the original could not be read as text), `no-topic` (it fits no topic) or `other`.
@@ -169,10 +174,47 @@ anyone with the folder can draw the same sample again (`--seed <seed>`) and open
 drawn fact is complete, 1 when one isn't or there are no facts, 2 when it can't read the folder or
 an argument is wrong.
 
+## No note dropped: the vault check
+
+`node scripts/brain-check.js <brain folder> --vault <vault folder>` also compares the vault with
+the brain, because the checker alone sees only what the pass wrote: a note it left out entirely
+would not show. Every vault note dated from `--since` on (default: 3 months before `--today`, which
+defaults to today, UTC) must be accounted for: a fact in some brain note cites it as its source
+(`[[name]]`, `[[folder/name]]` with or without an alias or heading, or its path; a fact may list
+several sources split by commas), or an Unfiled note names it in `original:`. Names and paths are
+matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
+when no other note, of the vault or the brain, shares its name; a path (with its folder, or `name.md` for a note at the
+vault's top) always does, so one note can't hide another's absence. Only a `brain-note` counts: a page Blue kept in the
+brain folder himself accounts for nothing. When the brain folder is inside the vault, the pass's own notes
+there are left out of the vault's notes, but such a page of his is a vault note like any other, and is
+listed until the brain cites it. A vault folder that is the brain folder, or is inside it, is refused (exit 2), and so is one that holds no note. A note that can't be read as text is still checked by its
+name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
+`created`; a note with neither stays in the window (counted as undated), never left out for lack
+of a date. An older note that nothing cites, but whose file changed since the window's first day, is listed as
+`older, changed since <date> (not a failure): <path>`: a sync or a fresh copy changes a file's time too, so it doesn't fail the run. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
+window, accounted, missing, undated, unreadable, older ones left out and how many of those changed since), never a note's text, and the run
+exits 1. `--counts` and `--json` work as above.
+
+Some things in a vault are never read: a linked folder (or a link that can't be followed) and a `.markdown` file.
+Each is listed as `not looked into: <path> (<why>)` and the run exits 1, since a note there could be dropped without
+a word: move the notes into the vault as `.md` files, or use `--only` to leave that folder out. A file or folder
+whose name starts with a dot, which Obsidian doesn't show either, is listed when it holds a note (never
+`.obsidian`, `.trash` or `.git`), and doesn't fail the run.
+
+`<vault folder>` is always the vault's top, because sources and `original:` are paths from there. Add
+`--only <folder>` (its path from the vault's top; again for each further folder) for the folders the pass sorted: only
+their notes are checked and printed, and the rest are only counted. Without it the check prints the path of every
+note it finds missing in the whole vault, Mako's own files under `Mako/` too. Which of Blue's notes the pass covers is
+his to say (D-142). His own pages in the brain folder are always checked. A folder that holds no note is refused (exit 2).
+
+In a list of sources, write a path that has a comma in it as a `[[link]]`; alone, it is read whole. A comma inside a web address
+(`https://...`) doesn't split it, so its pieces never stand for a note.
+
 ## What S89 still needs after this
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
-  this format, with the checker's counts in its PR.
+  this format, with the checker's counts in its PR, and the vault check's (`scripts/brain-check.js <brain folder>
+  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0`, with notes in the window and nothing `not looked into`, and exit 0 once every note is filed.
 - A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js --counts`, its one line with
   the seed, in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).
