@@ -137,9 +137,10 @@
     }
 
     // Focus the next waiting pane after the last one jumped to, oldest first, wrapping around.
+    // only(paneId), optional: which waiting panes count; the others are passed over.
     // Returns the pane id, or null when nothing waits.
-    function jumpNext() {
-      const ids = waiting();
+    function jumpNext(only) {
+      const ids = typeof only === 'function' ? waiting().filter((id) => only(id)) : waiting();
       if (!ids.length) { log('[needs-you] nothing is waiting on you\n'); return null; }
       const i = lastJumped ? ids.indexOf(lastJumped) : -1;
       const next = ids[(i + 1) % ids.length];

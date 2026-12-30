@@ -103,6 +103,13 @@ eq(strip.jumpNext(), 'pty1', 'a removed pane drops out of the cycle');
 assert(strip.remove('pty-none') === false, 'removing a pane that is not waiting changes nothing');
 strip.remove('pty1'); strip.remove('pty3');
 eq(strip.jumpNext(), null, 'nothing waiting: the jump does nothing');
+{
+  const went = [];
+  const s2 = N.createNeedsYouStrip({ doc, host: new Node('div'), now: () => 1, onFocus: (id) => { went.push(id); return true; } });
+  for (const id of ['pty1', 'pty2', 'pty3']) s2.update({ paneId: id, state: 'attention' });
+  eq([s2.jumpNext((id) => id !== 'pty1'), s2.jumpNext((id) => id !== 'pty1'), s2.jumpNext((id) => id !== 'pty1')], ['pty2', 'pty3', 'pty2'], 'a pane the caller leaves out is passed over');
+  eq([s2.jumpNext(() => false), went, s2.waiting().length], [null, ['pty2', 'pty3', 'pty2'], 3], 'all left out: null, nothing focused, and all still show as waiting');
+}
 assert(logs.some((l) => l.includes('nothing is waiting')), 'and says so in the log');
 strip.update({ paneId: 'pty-gone', state: 'attention' });
 strip.jumpNext();

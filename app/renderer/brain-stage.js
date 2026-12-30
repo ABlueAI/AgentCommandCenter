@@ -1873,6 +1873,7 @@
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
       recordActivity(built, t);
       for (const b of built) st.history.set(b.id, b);
+      endNobody(built);
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
@@ -1906,6 +1907,8 @@
     function findKey(hits) {
       return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
     }
+    // The key of the folded group a task is in, as stageItems groups it.
+    function groupOf(x) { return st.mode === 'repo' ? (x.repo || 'No repo') : (x.kind || 'shell'); }
     function showFindHits(hits, moveFocus) {
       st.findHits = hits.map((x) => x.id);
       st.findKey = findKey(hits);
@@ -1924,7 +1927,7 @@
         if (moveFocus) {
           st.focusId = live.id;
           // Open the folded group that holds it.
-          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
+          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = groupOf(live);
         }
         findStatus.textContent = `${hits.length} found; showing ${live.title}`;
       } else if (hits.length) {
@@ -1947,6 +1950,49 @@
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
       if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
       return hits.map((x) => x.id);
+    }
+
+    /**
+     * V7 (docs/COMPOSER-V1.md): "the jump key goes to the oldest red node". Shows the first red node
+     * in the stage's own order (orderTasks: the oldest status first), with its In-focus card, and puts
+     * the keyboard on it; from a red node that is already in focus it goes on to the next, and round
+     * again. Red is a pane that asks, has failed or has stalled. Nothing is sent to a pane.
+     * Returns the pane id, or null when there is no red node here or the view is frozen (its nodes
+     * may be out of date, so the app goes to the pane instead).
+     */
+    function jumpToRed() {
+      if (st.paused) return null;
+      const red = orderTasks(st.tasks).filter((x) => x.state === 'needs');
+      if (!red.length) return null;
+      const next = red[(red.findIndex((x) => x.id === st.focusId) + 1) % red.length];
+      st.focusId = next.id;
+      if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = groupOf(next);
+      render();
+      const node = Array.from(field.querySelectorAll('.mk-node')).find((n) => n.getAttribute('data-task') === next.id);
+      if (node) node.focus();
+      else notice('The agent is in focus, but its node could not take the keyboard (node-missing).');
+      return next.id;
+    }
+    // Does the stage know that this agent asks nothing: "Turn ended" or "Queued"? False when its
+    // status is unknown, which the stage draws in the same place as "Queued".
+    function asksNothing(id) {
+      const x = st.tasks.find((t) => t.id === id);
+      return !!x && x.status !== 'unknown' && (x.state === 'ended' || x.state === 'idle');
+    }
+    // What F8 says when it finds nobody. sure: false when the stage may be out of date. Both are
+    // statements about now, so update() takes them down once they no longer hold.
+    const NOBODY_WAITS = 'Nothing is waiting on you.';
+    function sayNobodyWaits(sure) {
+      notice(sure ? NOBODY_WAITS : `No pane is asking you anything, but ${st.paused ? 'this view is paused: press Resume' : 'the stage could not update: see Logs'} to check for stalled or failed agents.`);
+      st.nobody = st.notice;
+    }
+    function endNobody(tasks) {
+      if (!st.nobody) return;
+      // On a frozen view the line speaks of panes that ask, so a failed or stalled one leaves it up.
+      if (tasks.some((x) => x.state === 'needs' && (!st.paused || (x.status !== 'failed' && !x.stalled))) || (st.nobody !== NOBODY_WAITS && !st.paused)) {
+        if (findStatus.textContent === st.nobody) findStatus.textContent = '';
+        st.nobody = '';
+      }
     }
 
     findBox.addEventListener('input', () => find(findBox.value));
@@ -1995,6 +2041,7 @@
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
+      jumpToRed, asksNothing, sayNobodyWaits,
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
       // result; an error is shown in the needs-you colour, with its reason.
       setShark: (info) => {
