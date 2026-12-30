@@ -22,7 +22,7 @@ jobs:
   leftovers:
     name: Real Claude Code leftovers (Windows)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -41,7 +41,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Close a pane and Mako, with a real Claude Code's dev servers running
         working-directory: app
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: node e2e/real-claude-leftovers.js --artifacts e2e-artifacts
       # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
       - name: Keep the pictures

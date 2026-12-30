@@ -57,7 +57,7 @@ async function main() {
     assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(s.url), 'it listens on this machine only');
     assert((await ask(url, {})).status === 401 && (await ask(url, { login: 'another' })).status === 401, 'a request without this run\'s login is refused');
     assert((await ask(url, { login: s.login, body: 'not json' })).status === 400 && s.problems.length === 3, 'so is a body that is not JSON, and each refusal is on its record');
-    assert((await ask(`${s.url}/v1/other`, { login: s.login })).status === 404, 'any other address is not found');
+    assert((await ask(`${s.url}/v1/other`, { login: s.login })).status === 404 && s.other.join() === 'POST /v1/other', 'any other address is not found, and kept to be printed');
     const got = await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', tools: [{ name: 'Bash' }], messages: [user(P.background)] }) });
     const events = got.text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     assert(events[0].type === 'message_start' && events[events.length - 1].type === 'message_stop' && JSON.parse(events[2].delta.partial_json).command === e2e.INPUTS.Bash.background.command, 'a prompt gets its command, as a whole stream');
@@ -68,6 +68,7 @@ async function main() {
   const base = {
     Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', anthropic_base_url: 'https://real', CLAUDE_CODE_OAUTH_TOKEN: 'real', CLAUDECODE: '1',
     HTTPS_PROXY: 'http://proxy', no_proxy: 'x', KEEP: 'kept', GH_TOKEN: 'real', AWS_PROFILE: 'real', OPENAI_API_KEY: 'real', my_password: 'real',
+    MY_APIKEY: 'real', GH_PAT: 'real', DB_PASSWD: 'real', DATABASE_URL: 'real', SSH_AUTH_SOCK: 'real',
   };
   const env = e2e.claudeEnv(base, { url: 'http://127.0.0.1:1', login: 'made-up-x' }, 'C:\\pinned');
   assert(!Object.values(env).some((v) => /real/.test(v)) && !Object.keys(env).some((k) => /proxy/i.test(k)), 'no Claude login or address, no proxy, and nothing named as a key is passed on, whatever its spelling');
@@ -82,23 +83,27 @@ async function main() {
   try {
     assert(await until(() => e2e.serverOf(dir, 'background')), 'one that has started says where it is');
     const me = e2e.serverOf(dir, 'background');
-    assert(me.pid === child.pid && me.startedBy === process.pid && await e2e.running(me), 'and is seen running');
-    assert(!await e2e.running({ ...me, pid: me.pid + 1 }), 'another program on its port is not taken for it');
+    assert(me.pid === child.pid && me.startedBy === process.pid && await e2e.look(me) === 'itself', 'and is seen running');
+    assert(await e2e.look({ ...me, pid: me.pid + 1 }) === 'gone', 'another program on its port is not taken for it');
     child.kill();
-    assert(await until(async () => !await e2e.running(me)), 'once ended, it is seen gone');
+    assert(await until(async () => await e2e.look(me) === 'gone'), 'once ended, it is seen gone');
   } finally { child.kill(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
-  // A program that takes the connection and never answers: not a reason to call it gone.
-  const mute = http.createServer(() => {});
-  await new Promise((r) => mute.listen(0, '127.0.0.1', r));
-  assert(await e2e.running({ kind: 'background', pid: 1, port: mute.address().port }), 'one that no longer answers counts as running, never as gone');
-  mute.closeAllConnections(); mute.close();
+  // A program that never answers, or breaks off: not a reason to call it gone, nor to end it.
+  for (const [what, answerer] of [['never answers', () => {}], ['breaks the connection off', (req) => req.socket.resetAndDestroy()]]) {
+    const odd = http.createServer(answerer);
+    await new Promise((r) => odd.listen(0, '127.0.0.1', r));
+    assert(await e2e.look({ kind: 'background', pid: 1, port: odd.address().port }) === 'unclear', `one that ${what} is neither gone nor surely itself`);
+    odd.closeAllConnections(); odd.close();
+  }
 
   process.stdout.write('\nthe verdict\n');
   const good = { pane: { background: false, cutloose: true }, quit: { background: false, cutloose: true }, planted: { background: true, cutloose: true } };
   assert(e2e.judge(good).length === 0, 'the background server gone twice, and living on in the planted run, is right');
   assert(e2e.judge({ ...good, pane: { background: true } }).length === 1 && e2e.judge({ ...good, quit: { background: true } }).length === 1, 'living on after either end is wrong');
   assert(e2e.judge({ ...good, planted: { background: false } }).length === 1, 'and so is a planted run that sees nothing');
-  assert(e2e.judge({}).length === 3 && e2e.judge({ pane: undefined, quit: undefined, planted: undefined }).length === 3, 'a run that never got that far is never right');
+  const early = e2e.judge({ ...good, pane: undefined, quit: {} });
+  assert(early.length === 2 && early.every((w) => /nothing was measured/.test(w)) && e2e.judge({}).length === 3, 'a run that stopped earlier is never right, and never said to have left a server');
+  assert(e2e.judge({ ...good, pane: { background: false, cutloose: false } }).length === 0, 'the cut-loose server is not judged either way (issue #1244)');
 
   process.stdout.write('\nthe pin\n');
   const read = (f) => JSON.parse(fs.readFileSync(path.join(e2e.INSTALL, f), 'utf8'));

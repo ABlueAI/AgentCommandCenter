@@ -3,8 +3,8 @@
 // First, once: npm ci --ignore-scripts in app/e2e/real-claude (the pinned Claude Code).
 //
 // S74 (b): what a REAL Claude Code leaves running when Blue closes its pane, or Mako. A dev server that
-// lives on keeps its port and holds the agent's folder, unseen. quit-leaves-nothing.js (#1243) checks this
-// with a stand-in agent; here Claude Code itself starts two servers (stubs/leftover-server.js):
+// lives on keeps its port and holds the agent's folder, unseen. PR #1243 checks this with a
+// stand-in agent; here Claude Code itself starts two servers (stubs/leftover-server.js):
 //   background  with its shell tool's own "run in the background";
 //   cutloose    with an ordinary command that puts the server in the background and ends at once ("&" in
 //               Bash, Start-Process in PowerShell). Nothing links it to the pane any more: issue #1244.
@@ -101,6 +101,7 @@ async function startService() {
   const answers = [];  // the name of each answer given, in order
   const tools = new Set(); // the shell tool each command went through
   const problems = []; // requests refused, and the stand-in's own errors
+  const other = [];    // other addresses asked for, printed with each run: a newer version may ask more
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('error', () => res.destroy()); // Claude Code letting go mid-request, as it does when its pane closes
@@ -111,7 +112,7 @@ async function startService() {
       if (req.headers.authorization !== `Bearer ${login}`) { problems.push('refused: not this run\'s login'); fail(401, 'authentication_error', 'not this run'); return; }
       const url = String(req.url).split('?')[0];
       if (req.method === 'POST' && url === '/v1/messages/count_tokens') { json(200, { input_tokens: 10 }); return; }
-      if (req.method !== 'POST' || url !== '/v1/messages') { fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
+      if (req.method !== 'POST' || url !== '/v1/messages') { other.push(`${req.method} ${url}`); fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { problems.push('refused: not JSON'); fail(400, 'invalid_request_error', 'not JSON'); return; }
       const answer = answerFor(body);
@@ -126,7 +127,7 @@ async function startService() {
   server.removeAllListeners('error');
   server.on('error', (e) => problems.push(`the stand-in's own error: ${oneLine(e)}`));
   return {
-    login, answers, tools, problems, url: `http://127.0.0.1:${server.address().port}`,
+    login, answers, tools, problems, other, url: `http://127.0.0.1:${server.address().port}`,
     stop: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }),
   };
 }
@@ -139,7 +140,7 @@ async function startService() {
 function claudeEnv(base, service, programDir) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$|^AWS_|TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$/i.test(k)) env[k] = v;
+    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$|^AWS_|TOKEN|SECRET|PASSW|CREDENTIAL|KEY$|_PAT$|^SSH_|_URL$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -180,17 +181,20 @@ function serverOf(folder, kind) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 }
 
-/** Whether this very server still runs. No answer at all in time counts as running: never "gone" by a guess. */
-function running(server) {
+/**
+ * This very server, now: 'itself' (it answers with its own process ID), 'gone' (its port is closed, or
+ * another program has it), or 'unclear' (no answer in time, or a broken one), which never counts as gone.
+ */
+function look(server) {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port: server.port, timeout: 3000, agent: false }, (res) => {
       let text = '';
       res.on('data', (d) => { text += d; });
-      res.on('error', () => resolve(false));
-      res.on('end', () => resolve(text === JSON.stringify({ kind: server.kind, pid: server.pid })));
+      res.on('error', () => resolve('unclear'));
+      res.on('end', () => resolve(text === JSON.stringify({ kind: server.kind, pid: server.pid }) ? 'itself' : 'gone'));
     });
-    req.on('timeout', () => { resolve(true); req.destroy(); });
-    req.on('error', () => resolve(false)); // the port is closed: a program that has ended holds none
+    req.on('timeout', () => { resolve('unclear'); req.destroy(); });
+    req.on('error', (e) => resolve(e.code === 'ECONNREFUSED' ? 'gone' : 'unclear'));
   });
 }
 
@@ -215,8 +219,9 @@ function scenario(S, how) {
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, before);
         await service.stop();
-        // What lived on is ended here, also after a failed step: only a server that still answers as itself.
-        for (const s of servers) if (await running(s)) try { process.kill(s.pid); } catch (e) { ctx.check(`the ${s.kind} server was ended after the run`, e.code === 'ESRCH', e.code); }
+        // What lived on is ended here, also after a failed step: only a server that answers as itself. One that
+        // doesn't ends by its own time limit.
+        for (const s of servers) if (await look(s) === 'itself') try { process.kill(s.pid); } catch (e) { ctx.check(`the ${s.kind} server was ended after the run`, e.code === 'ESRCH', e.code); }
       }
     },
   };
@@ -247,13 +252,17 @@ async function drive(ctx, service, program, how, S, servers) {
     const real = h.path;
     h.path = (name) => { if (name === 'taskkill') throw Object.assign(new Error('taskkill-not-found'), { code: 'taskkill-not-found' }); return real(name); };
   });
-  const screen = () => m.page.evaluate(() => { const r = document.querySelector('.xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ').slice(-250) : 'no terminal'; });
+  const screen = () => m.page.evaluate(() => { const r = document.querySelector('.xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ').slice(-250) : 'no terminal'; })
+    .catch((e) => `the screen can't be read: ${oneLine(e)}`);
   const shows = (re) => m.waitFor((src) => { const r = document.querySelector('.xterm-rows'); return !!r && new RegExp(src).test(r.textContent.replace(/\s+/g, ' ')); }, re.source, `${re} in the pane`, STEP_MS)
     .then(() => true, (e) => { process.stdout.write(`    (not seen: ${oneLine(e)})\n`); return false; });
   const step = async (label, ok) => {
     const seen = ok ? undefined : `answers: ${service.answers.join(', ') || 'none'} | ${service.problems.join(', ') || 'no problems'} | ${await screen()}`;
     if (ctx.check(label, ok, seen)) return;
-    if (ctx.opts.artifactsDir) { fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true }); await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-failed.png`), timeout: 10000 }); }
+    if (ctx.opts.artifactsDir) try {
+      fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+      await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-failed.png`), timeout: 10000 });
+    } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
     throw new Error(`stopped at: ${label}`);
   };
 
@@ -276,36 +285,45 @@ async function drive(ctx, service, program, how, S, servers) {
   }
   await sleep(3000); // the shell that let go of its server has ended by now
   const alive = [];
-  for (const s of servers) alive.push(await running(s));
-  await step('both servers answer just before the end', alive.length === 2 && alive.every(Boolean));
+  for (const s of servers) alive.push(await look(s));
+  await step('both servers answer just before the end', alive.join() === 'itself,itself');
   process.stdout.write(`    started through: ${[...service.tools].join(', ')}\n`);
 
   if (how === 'quit') await m.close();
   else {
     await m.page.locator('.term-pane .x').first().click();
-    await step('the pane closes', await m.waitFor(() => !document.querySelector('.term-pane'), null, 'no pane', STEP_MS).then(() => true, () => false));
+    await step('the pane closes', await m.waitFor(() => !document.querySelector('.term-pane'), null, 'no pane', STEP_MS).then(() => true, (e) => { process.stdout.write(`    (${oneLine(e)})\n`); return false; }));
   }
   const at = Date.now();
-  await until(async () => !await running(servers[0]), GONE_MS);
+  await until(async () => await look(servers[0]) === 'gone', GONE_MS);
   // The other one gets as long as the first needed, and 5 seconds more.
-  await until(async () => !await running(servers[1]), 5000);
+  await until(async () => await look(servers[1]) === 'gone', 5000);
   S.left = {};
-  for (const s of servers) S.left[s.kind] = await running(s);
+  for (const s of servers) S.left[s.kind] = await look(s) !== 'gone';
   process.stdout.write(`    ${Math.round((Date.now() - at) / 1000)} s after the end, still running: ${servers.filter((s) => S.left[s.kind]).map((s) => `${s.kind} (${s.pid}, started by ${s.startedBy})`).join(', ') || 'none'}\n`);
-  if (how !== 'quit') {
-    ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-    await m.close();
-  }
+  if (how !== 'quit') await m.close();
+  ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
   for (const l of m.mainOut.split(/\r?\n/).filter((x) => x.includes('[process-tree]'))) process.stdout.write(`    ${l.slice(0, 200)}\n`);
-  ctx.check('the stand-in refused nothing', service.problems.length === 0, service.problems.join(', '));
+  process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
+  ctx.check('the stand-in refused no login and no body', service.problems.length === 0, service.problems.join(', '));
 }
 
-/** What is wrong with what each run left, on Windows. left: { pane, quit, planted }, each { background, cutloose }. Pure. */
+/**
+ * What is wrong with what each run left, on Windows. left: { pane, quit, planted }, each { background, cutloose }.
+ * cutloose is not judged: issue #1244's fix makes it `false` for pane and quit here. Pure.
+ */
 function judge(left) {
+  const want = {
+    pane: [false, 'after the pane\'s ✕ the background server still runs'],
+    quit: [false, 'after Mako\'s Exit the background server still runs'],
+    planted: [true, 'planted: with no taskkill the background server should live on, and the check didn\'t see it'],
+  };
   const bad = [];
-  if (!left.pane || left.pane.background !== false) bad.push('after the pane\'s ✕ the background server still runs');
-  if (!left.quit || left.quit.background !== false) bad.push('after Mako\'s Exit the background server still runs');
-  if (!left.planted || left.planted.background !== true) bad.push('planted: with no taskkill the background server should live on, and the check should see it');
+  for (const [how, [right, words]] of Object.entries(want)) {
+    const got = left[how] && left[how].background;
+    if (typeof got !== 'boolean') bad.push(`${how}: nothing was measured, the run stopped earlier`);
+    else if (got !== right) bad.push(words);
+  }
   return bad;
 }
 
@@ -341,4 +359,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { answerFor, streamEvents, startService, claudeEnv, firstRunAnswers, running, serverOf, judge, PROMPTS, DONE, INPUTS, KINDS, INSTALL };
+module.exports = { answerFor, streamEvents, startService, claudeEnv, firstRunAnswers, look, serverOf, judge, PROMPTS, DONE, INPUTS, KINDS, INSTALL };
