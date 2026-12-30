@@ -316,6 +316,10 @@ section('#1246: a Composer worker\'s session is never in the ordinary Resume off
   try { s.asOwner('mallory', () => { ran = true; }); } catch { bad = true; }
   assert(bad && !ran, 'an unknown owner is refused before anything starts');
 
+  let late = false;
+  try { s.asOwner('composer', () => Promise.resolve()); } catch { late = true; }
+  assert(late, 'a start that answers a promise is an error, never recorded as Blue\'s later');
+
   s.closeOpen(STOP_REASON.MAKO_CLOSED);                        // run 1 ends with a worker and Blue's pane open
   assert(ids(s.resumeOffer()) === blue, 'the ordinary offer holds Blue\'s pane only');
   assert(ids(s.resumeOffer('composer')) === lane1, 'the worker\'s session is offered only when the Composer\'s are asked for');
@@ -327,6 +331,8 @@ section('#1246: a Composer worker\'s session is never in the ordinary Resume off
     'a later run with only a worker doesn\'t end Blue\'s offer, and his offer answers nothing for a worker');
   assert(ids(s.resumeOffer('composer')) === lane2 && rec(lane1).offered === true && rec(blue).offered === undefined,
     'the newest run\'s worker replaces the older worker, never Blue\'s pane');
+  assert(s.markOffered(lane2).reason === REASON.NOT_RESUMABLE && rec(lane2).offered === undefined
+    && s.markOffered(lane2, 'composer').ok && rec(lane2).offered === true, 'only the Composer\'s side can answer for a worker');
 }
 
 section('S46: files written before S46 stay valid; bad S46 fields make the file invalid');

@@ -883,12 +883,14 @@ process.exitCode = 1;
     const SID_BARE = '5e55a0b1-0000-4000-8000-00000000000b';
     const SID_GONE = '5e55a0b1-0000-4000-8000-00000000000c';
     const SID_HARD = '5e55a0b1-0000-4000-8000-00000000000d';
+    const SID_LANE = '5e55a0b1-0000-4000-8000-00000000000e'; // #1246: a Composer worker's session
     const stopped = { startedAt: '2026-10-27T09:00:00.000Z', stoppedAt: '2026-10-27T10:00:00.000Z', stopReason: 'mako-closed', cli: 'claude' };
     const mem = readMem();
     mem.records.push(Object.assign({ sessionId: SID, paneId: 'old1', role: 'builder', worktree: REPO }, stopped));
     mem.records.push(Object.assign({ sessionId: SID_BARE, paneId: 'old2', role: null, worktree: REPO }, stopped));
     mem.records.push(Object.assign({ sessionId: SID_GONE, paneId: 'old3', role: null, worktree: path.join(FIX, 'gone') }, stopped));
     mem.records.push(Object.assign({ sessionId: SID_HARD, paneId: 'old4', role: 'builder', worktree: OTHER_REPO, model: 'opus', effort: 'xhigh' }, stopped));
+    mem.records.push(Object.assign({ sessionId: SID_LANE, paneId: 'old5', role: 'builder', worktree: REPO, owner: 'composer' }, stopped));
     fs.writeFileSync(memPath, JSON.stringify(mem));
 
     const offerIpc = record.handled.get('session-resume-offer');
@@ -924,6 +926,14 @@ process.exitCode = 1;
           : /^Resume refused \[resume-[a-z-]+\]$/.test(l)),
       'resume with ' + label + ': refused visibly, ZERO PTYs');
     }
+
+    // #1246: right role, right folder, and still refused, because it is the Composer's.
+    const laneBefore = record.ptySpawns;
+    const lane = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, resumeSessionId: SID_LANE });
+    assert(lane && lane.ok === false && lane.error === 'resume-session-not-offered' && record.ptySpawns === laneBefore,
+      'a Composer worker\'s session is not in the offer, and a Resume naming it starts nothing');
+    assert((await dismissIpc(goodEvent, SID_LANE)).error === 'session-memory-not-resumable'
+      && readMem().records.find((x) => x.sessionId === SID_LANE).offered === undefined, 'nor can the Resume list dismiss it');
 
     const before = record.ptySpawns;
     const res = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, resumeSessionId: SID });

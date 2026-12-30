@@ -222,13 +222,17 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
 
   // Issue #1246: the owner of every record made while `fn` runs. main.js starts a Composer worker's
   // pane inside asOwner('composer', ...), so the shared pty-start code records it as the Composer's
-  // without being told. `fn` must be synchronous: what it does after an await is Blue's again.
+  // without being told. `fn` must be synchronous: what it does after an await would be Blue's again, so
+  // a promise is an error, never a worker quietly recorded as Blue's.
   let startingOwner = DEFAULT_OWNER;
   function asOwner(owner, fn) {
     if (!OWNERS.includes(owner)) throw new TypeError(`session-memory: ${REASON.BAD_OWNER}`);
     const before = startingOwner;
     startingOwner = owner;
-    try { return fn(); } finally { startingOwner = before; }
+    let result;
+    try { result = fn(); } finally { startingOwner = before; }
+    if (result && typeof result.then === 'function') throw new TypeError('session-memory: asOwner needs a synchronous start');
+    return result;
   }
 
   function recordStart({ sessionId, paneId, role, cli, worktree, owner = startingOwner, model, effort } = {}) {
@@ -295,8 +299,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
   // identifies one Mako run. Older unanswered records are marked offered here, so a past run never
   // comes back after a newer one.
   // Issue #1246: one owner's records only, Blue's unless another is asked for. A Composer worker is
-  // opened again only by the Composer's own Restart, with the checks a worker needs, never from
-  // Blue's Resume list; and each owner's batch leaves the other's alone.
+  // opened again only by the Composer's own Restart, never from Blue's Resume list; and each owner's batch leaves the other's alone.
   function resumeOffer(owner = DEFAULT_OWNER) {
     if (!OWNERS.includes(owner)) return refuse(REASON.BAD_OWNER);
     let batch = [];
@@ -316,10 +319,12 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
   }
 
   // Blue chose Start fresh (or dismissed the offer) for this record: never offer it again.
-  function markOffered(sessionId) {
+  // Issue #1246: only `owner`'s record, as resumeOffer; another owner's is refused.
+  function markOffered(sessionId, owner = DEFAULT_OWNER) {
     if (!isSessionId(sessionId)) return refuse(REASON.BAD_SESSION_ID);
     return update((records) => {
       const r = records.find((x) => x.sessionId === sessionId);
+      if (r && (r.owner || DEFAULT_OWNER) !== owner) return refuse(REASON.NOT_RESUMABLE);
       if (!r || r.offered === true || r.stoppedAt === null) return { ok: true, changed: false, records };
       r.offered = true;
       return { ok: true, changed: true, records };
