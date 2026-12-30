@@ -68,7 +68,7 @@ function createLaneWatch(deps) {
   function lane(paneId) {
     if (!lanes.has(paneId)) {
       lanes.set(paneId, {
-        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, turnDone: false, excused: false,
+        firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, turnDone: false, turns: 0, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
@@ -126,6 +126,7 @@ function createLaneWatch(deps) {
     if (l.firstBriefAt === null) l.firstBriefAt = at.getTime();
     l.turnStart = at.toISOString();
     l.turnOpen = true;
+    l.turns += 1;
     l.turnHandled = false;
     l.turnDone = false;
     l.excused = false;
@@ -154,6 +155,8 @@ function createLaneWatch(deps) {
     if (l.recent.length > RECENT_MAX) l.recent.shift();
     return e;
   }
+  // Which of the pane's briefed turns this is, for onReceipt.
+  const turnOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turns : 0);
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
@@ -230,10 +233,13 @@ function createLaneWatch(deps) {
 
   // The checked receipt for this pane's current turn (receipt-store.js read via the adapter).
   // Returns the signals it causes. Counted once per turn, and only once the turn has ended.
-  function onReceipt(paneId, r) {
+  // `turn` (optional) is turnOf() from just before the read: an answer for an earlier turn counts
+  // for none, and the next read counts this one.
+  function onReceipt(paneId, r, turn) {
     const l = lane(paneId);
     const out = [];
     if (!r || typeof r.state !== 'string') return [{ type: 'warning', pane_id: paneId, warnings: ['a receipt read gave no state'] }];
+    if (turn !== undefined && turn !== l.turns) return out;
     const done = r.state === 'ok' && r.receipt && r.receipt.outcome === 'done';
     if (done) l.goodReceipt = true;
     if (!l.turnOpen || l.turnHandled) return out; // a re-read of a turn already counted
@@ -310,7 +316,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, maybeTyped, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, restsDone, maybeTyped, mark, onBriefSent, turnStart, turnOf, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

@@ -373,12 +373,13 @@ function createDispatchCore(deps) {
     if (stopped.has(id)) return 'it was stopped for writing outside its files';
     if (sending.get(id) || d.sendPath.isQueued(id)) return 'a brief is on its way to it';
     if (watch.unsettled(id)) return 'its report is not in yet; try again in a few seconds';
-    if (!watch.restsDone(id)) return 'it left no done report since its last brief or work';
+    if (!watch.restsDone(id)) return 'Mako has counted no done report since its last brief or work';
     if (/^red\|/.test(claimMarks.get(id) || '')) return 'its report does not match git or CI';
     return null;
   }
   // Runs one delivery into a pane. While it runs the lane hands no file over; when the brief may have
-  // been typed without Mako seeing it taken, neither until a later report says done.
+  // been typed without Mako seeing it taken, neither until a later brief of Mako's
+  // ends with a done report.
   async function typing(id, deliver) {
     sending.set(id, (sending.get(id) || 0) + 1);
     try {
@@ -626,12 +627,13 @@ function createDispatchCore(deps) {
       // A Codex pane's state is read first: once it has ended its exit file is whole, so the receipt
       // read after it sees the end, and the lane watch never counts a 'none' on an ended turn.
       if (p.provider === 'codex') await syncCodex(p);
+      const turn = watch.turnOf(p.pane_id);
       const r = await adapterFor(p.provider).receipt(p.pane_id);
       // S77: what a worker reported now shapes the Composer's turn, even as facts: until Blue speaks
       // again, nothing above Tier 1 starts or is re-briefed without his approval. S97: its words never
       // enter the context, so S92's untrusted tag is not set and Tier 1 goes on by itself.
       noteTaint(caller, 'receipt');
-      afterReceipt(p, r); // S97: checks the facts first, and holds the lane (dropping a queued brief) if they don't fit
+      afterReceipt(p, r, turn); // S97: checks the facts first, and holds the lane (dropping a queued brief) if they don't fit
       const answer = composerReceipt(caller, p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       // S94: hidden characters in a worker's receipt reach Blue as a warning, never dropped. S97: the
@@ -848,17 +850,19 @@ function createDispatchCore(deps) {
   // A read that throws is Mako's own read error, never charged to the worker.
   async function settle(p) {
     if (!watch.unsettled(p.pane_id)) return;
+    const turn = watch.turnOf(p.pane_id);
     let r;
     try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
       r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
     }
-    afterReceipt(p, r);
+    afterReceipt(p, r, turn);
   }
 
   // A receipt read, whichever path read it: warnings and lane-watch signals reach Blue, and a Codex
   // review lane's findings card goes to the brain tab (Blue's screen, never the Composer's turn).
+  // `turn` is the turn the read began in: the answer of a slow read is never counted for a later one.
   // Returns the signals.
-  function afterReceipt(p, r) {
+  function afterReceipt(p, r, turn) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
     // brief could go in (the queued brief is dropped visibly).
@@ -871,7 +875,7 @@ function createDispatchCore(deps) {
       }
       if (read) rememberRetry(p, r, read.facts);
     }
-    const sigs = watch.onReceipt(p.pane_id, asWatched(r));
+    const sigs = watch.onReceipt(p.pane_id, asWatched(r), turn);
     for (const sig of sigs) signal(sig);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
     // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
@@ -930,11 +934,12 @@ function createDispatchCore(deps) {
       if (seen.final && !uncounted) continue;
       // Otherwise read again on a change, after a read error, or while the card still says running.
       if (!changed && !seen.retry && seen.card !== 'running' && !uncounted) continue;
+      const turn = watch.turnOf(paneId);
       let r;
       try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
         r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
       }
-      out.push(...afterReceipt(p, r));
+      out.push(...afterReceipt(p, r, turn));
     }
     return out;
   }
@@ -1114,11 +1119,12 @@ function createDispatchCore(deps) {
         if (sig.type !== 'receipt_due') { signal(sig); out.push(sig); continue; }
         const p = panes.get(sig.pane_id);
         if (!p) continue;
+        const turn = watch.turnOf(p.pane_id);
         let r;
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
           r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
         }
-        out.push(...afterReceipt(p, r));
+        out.push(...afterReceipt(p, r, turn));
       }
       out.push(...await pollCodex());
       // Any brief still held for a turn that is now counted goes in (a safety net for every path).

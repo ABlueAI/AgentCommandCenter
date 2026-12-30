@@ -61,7 +61,8 @@ function rig(opts) {
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
-  if (o.receipt) { const real = adapter.receipt; adapter.receipt = async (id) => o.receipt(await real(id)); }
+  const real = adapter.receipt;
+  adapter.receipt = async (id) => (o.receipt ? o.receipt(await real(id)) : real(id));
   const events = [];
   const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => { if (o.onSend) o.onSend(); }, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   function writesRaw(id, d) { writes.push([id, d]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; }
@@ -262,6 +263,20 @@ async function main() {
     uo.submitWorks = false;
     assert(refused(await brief(v, 'pane-1'), 'submit_not_confirmed'), 'a second brief to the first lane is not confirmed');
     assert(refused(await start(v, v.id, 'b'), 'lane_conflict') && v.launches.length === 1, 'and that lane keeps its files');
+
+    // A slow read of the first turn's done report ends after the second turn began, which then fails.
+    const so = {};
+    const z = await ran(so);
+    await z.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    let release; const gateOpen = new Promise((res) => { release = res; });
+    so.receipt = async (x) => { await gateOpen; return x; };
+    const slow = z.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    await new Promise((res) => setTimeout(res, 20));
+    assert((await brief(z, 'pane-1')).ok.delivery === 'delivered', 'a second brief goes in while the first turn\'s report is still being read');
+    release(); await slow;
+    so.receipt = null; so.lastMessage = () => said('failed');
+    await end(z, 'pane-1');
+    assert(refused(await start(z, z.id, 'b'), 'lane_conflict') && z.core.laneView('pane-1').failures === 1, 'the late answer is not counted for the second turn: its failure is, and the lane keeps its files');
 
     // A brief queued for the first lane while it works.
     const qo = { running: true };
