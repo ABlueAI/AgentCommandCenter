@@ -354,6 +354,13 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 - `dispatch-shim.js`: Claude Code's stdio MCP server for the pane. It reads `MAKO_DISPATCH_PIPE` and
   `MAKO_DISPATCH_TOKEN` (and removes the token from its environment), relays stdio to the pipe, and
   exits non-zero with the reason if either is missing or the pipe closes on it.
+- `plan-edit.js`: Blue's edit of one lane before it starts (V3), through the core's app-only
+  `editLane`. Blue may change `does`, `files`, `check`, `context`, `model`, `effort` and `tier`; the
+  edited lane passes `propose_plan`'s checks again, and an edit that adds a file conflict is refused.
+  It keeps the plan's id and its S92 label, and drops every approval given for that lane ("start",
+  max, the safe phrase). Every brief to the lane then carries the texts and files Blue changed; the
+  Composer isn't told of the edit. The core sends `plan_edited`. Nothing calls it until the plan card
+  has its form.
 
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its

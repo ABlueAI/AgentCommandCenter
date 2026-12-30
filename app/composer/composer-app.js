@@ -207,6 +207,26 @@ function createComposerApp(deps) {
     return retrying;
   }
 
+  // V3: Blue's edit of one lane that hasn't started (plan-edit.js). Nothing calls it yet: its fixed IPC
+  // call and the card's form come with the plan card (S80 part 2c (c)). Answers { ok: true, lane,
+  // fields, lane_check } or { ok: false, code, reason }, never throws. Blue's text is never in Logs.
+  const EDIT_KEYS = ['caller_id', 'plan_id', 'lane_id', 'changes'];
+  async function editLane(input) {
+    const no = (code, why2) => {
+      log(`[composer] a plan edit was refused (${code})`);
+      return { ok: false, code, reason: why2 };
+    };
+    if (!built) return no('not_started', reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !EDIT_KEYS.includes(k))) return no('bad_edit', 'an edit takes caller_id, plan_id, lane_id and changes only');
+    if (!Id.safeParse(a.caller_id).success || !Id.safeParse(a.plan_id).success || !Id.safeParse(a.lane_id).success) return no('bad_edit', 'an edit names its Composer pane, plan and lane');
+    try {
+      return { ok: true, ...(await built.composer.core.editLane({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: a.lane_id, changes: a.changes })) };
+    } catch (e) {
+      return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'edit_failed', why(e));
+    }
+  }
+
   // S80 part 2, step 4c: pane-status's state changes for lane panes reach the core, which delivers a
   // queued brief once a lane's turn has ended. main.js calls it from pane-status's publishView, so a
   // failure is logged here and never stops the view reaching the renderer.
@@ -292,6 +312,7 @@ function createComposerApp(deps) {
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,
+    editLane,
     approve,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),

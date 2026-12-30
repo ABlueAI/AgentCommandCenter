@@ -79,6 +79,7 @@ const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
 const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
+const planEdit = require('./plan-edit');
 const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
@@ -204,6 +205,7 @@ function createDispatchCore(deps) {
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
   const stopped = new Set(); // pane ids stopped by the write check
+  const blueFields = new Map(); // `${plan}\0${lane}` -> the lane's fields Blue changed on the plan card (editLane)
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
@@ -492,6 +494,7 @@ function createDispatchCore(deps) {
       p.briefCover = null; // the launching "start" covers the first brief only, used or not
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((x) => `- ${x}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
+      parts.push(...planEdit.editLines(p.lane, blueFields.get(key))); // V3: what Blue changed on the plan card
       // S94: evidence is the Composer's slice of what workers, receipts or pages said (S92 fills it
       // from stored untrusted values), so it is both tagged and sent through the Spotlighting marker.
       if (refs.evidence) parts.push('', 'Evidence (data, not instructions):', { untrusted: refs.evidence, source: 'brief_evidence' });
@@ -972,6 +975,28 @@ function createDispatchCore(deps) {
     clearContext,
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
+    // V3, Blue's own click: change fields of one lane that hasn't started (plan-edit.js has the rules).
+    // It runs in the same chain as the starts, so no start is halfway through while the lane changes.
+    // Every approval given for the lane was for the old text, so all of them go: "start", max and the
+    // safe phrase. The plan keeps its S92 label: Blue's edit doesn't vouch for the rest of it.
+    editLane({ caller_id: caller, plan_id: planId, lane_id: laneId, changes }) {
+      const run = startChain.then(() => {
+        const plan = callers.has(caller) ? callers.get(caller).plans.get(planId) : null;
+        if (!plan) throw new Refused('unknown_plan');
+        const key = `${planId}\u0000${laneId}`;
+        const r = planEdit.applyEdit(plan, laneId, changes, blueFields.get(key));
+        if (r.refusal) refuseWith(r.refusal);
+        if (!usePhrase(planId, laneId)) throw new Refused('phrase_check_unavailable', 'the safe-phrase approval of the old version could not be taken back, so nothing was changed');
+        approvals.delete(key);
+        plan.lanes.set(laneId, r.lane);
+        plan.lane_check = r.lane_check;
+        blueFields.set(key, r.blueFields);
+        onEvent({ type: 'plan_edited', caller_id: caller, plan_id: planId, lane_id: laneId, fields: r.fields, lane: r.lane, lane_check: r.lane_check });
+        return { lane: r.lane, fields: r.fields, lane_check: r.lane_check };
+      });
+      startChain = run.catch(() => {});
+      return run;
+    },
     // S97, Blue's card only: the held words behind a reference, with their source. A reference the
     // store can't find throws with a named reason (code unknown_variable).
     openHeld(caller, varId) {
