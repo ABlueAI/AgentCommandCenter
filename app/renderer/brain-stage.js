@@ -1281,7 +1281,7 @@
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
-        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; if (st.mode === 'kind') st.flowView = null; render(); });
+        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; if (st.mode === 'kind') { st.flowView = null; st.focusId = null; } render(); });
         return b;
       }
       const t = item.task;
@@ -1563,9 +1563,10 @@
 
     /**
      * S18 (brief 4.1, item 7): the right panel's Category state. While a "group by kind" group is
-     * fanned out on the stage (and no task is in focus), the panel lists that kind's tasks, most
-     * urgent first, each with its state dot and word; a click on one opens its In-focus card (the
-     * one action), and "Back to Right now" folds the group again. Returns true when it drew.
+     * fanned out on the stage (and no task is in focus: the group's click closes an open card), the
+     * panel lists that kind's tasks, most urgent first, each with its state dot and word; a click on
+     * one opens its In-focus card (the one action), and "Back to Right now" folds the group again.
+     * Returns true when it drew.
      */
     function categoryTasks() {
       if (st.mode !== 'kind' || st.expanded === null || st.tasks.length <= MAX_NODES) return null;

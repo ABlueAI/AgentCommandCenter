@@ -1425,6 +1425,22 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   assert(byId(host, 'makoFlowList') !== null && byId(host, 'makoCategory') === null, 'and a box clicked then shows the box');
   rightEl().all((n) => n.attrs['data-action'] === 'flowBack')[0].click();
   assert(byId(host, 'makoRightNow') !== null && byId(host, 'makoCategory') === null, 'whose Back to Right now shows Right now, not the kind');
+  // A task's card is open: a click on another kind's group shows that kind's list, not the old card.
+  if (!groupOf('builder') || !groupOf('reviewer')) throw new Error('both kinds should be folded here');
+  groupOf('reviewer').click();
+  byId(host, 'makoCategory').children[0].click();
+  eq(rightEl().children[0].getAttribute('data-state'), 'question', 'a card is open');
+  groupOf('builder').click();
+  eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').getAttribute('data-kind'), 'builder', 'a kind group clicked while a card is open shows that kind');
+  eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').children.length, 9, 'with all of its tasks');
+  // Grouped by repo there is no list to show, so the open card stays.
+  byId(host, 'makoCategory').children[0].click();
+  sel.value = 'repo'; sel.fire('change');
+  const card2 = rightEl().children[0].textContent;
+  groupOf('AgentCommandCenter').click();
+  eq(rightEl().children[0].textContent, card2, 'a repo group clicked while a card is open keeps the card');
+  rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  sel.value = 'kind'; sel.fire('change');
   // Fewer than 9 tasks: no groups, so no Category state even in "by kind".
   for (let i = 0; i < 9; i++) delete live[`b${i}`];
   stage.update(Object.values(live));
