@@ -180,7 +180,10 @@ async function drive(ctx, service, env) {
   const words = () => m.page.evaluate(() => { const r = document.querySelector('.term-pane .xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ') : 'no terminal'; });
   const screen = async () => (await words()).slice(-280); // a failed check prints 300 characters
   const shows = (text) => m.waitFor((t) => { const r = document.querySelector('.term-pane .xterm-rows'); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`, STEP_MS).then(() => true, () => false);
-  const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end && !test();) await sleep(200); return test(); };
+  // The pane's whole text, the lines scrolled out of view included.
+  const history = () => m.page.evaluate(() => { const b = [...terms.values()][0].term.buffer.active; return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)); }); // eslint-disable-line no-undef
+  const answered = (lines, way) => { const text = lines.join('\n'); const at = text.lastIndexOf(lastLine(way)); return at >= 0 && text.lastIndexOf(ANSWER) > at; };
+  const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end;) if (await test()) return true; else await sleep(200); return test(); };
   const copy = (text) => m.app.evaluate(({ clipboard }, t) => clipboard.writeText(t), text);
 
   // ---- 1. Mako's own Gemini pane ----
@@ -190,7 +193,7 @@ async function drive(ctx, service, env) {
   if (!ctx.check('1: Gemini waits for a prompt in its pane and asks nothing', up, await screen())) return; // never paste into a question
   await sleep(1500); // the input box is drawn a moment before it reads keys
 
-  // ---- 2. the same text, two ways ----
+  // ---- 2. three pastes, the last with many lines ----
   const pane = m.page.locator('.term-pane .xterm-screen').last();
   const ways = [
     ['Ctrl+V', 0, async () => { await pane.click(); await m.page.keyboard.press('Control+V'); }],
@@ -212,9 +215,12 @@ async function drive(ctx, service, env) {
     const sent = service.turns.slice(i).map((t) => t.text);
     ctx.check(`2: ${way}: Enter sends it once, letter for letter`, sent.length === 1 && sent[0] === text, JSON.stringify(sent));
     if (sent.length !== 1) return; // the next paste's count starts from this one
+    const shown = await until(async () => answered(await history(), way), STEP_MS);
+    ctx.check(`2: ${way}: its answer is in the pane, below the text`, shown, await screen());
+    process.stdout.write(`    (${way}: the answer is ${(await words()).includes(ANSWER) ? 'on' : 'NOT on'} the part of the pane in view)\n`);
+    if (!shown) process.stdout.write(`    the whole pane:\n${(await history()).map((l) => `      | ${l.trimEnd()}\n`).join('')}`);
   }
   ctx.check('2: Gemini works in the agent\'s own folder', service.turns[0].whole.toLowerCase().includes(path.basename(work).toLowerCase()), path.basename(work));
-  ctx.check('2: its answer shows in the pane', await shows(ANSWER), await screen());
   ctx.check('2: and the stand-in refused nothing', service.problems.length === 0, service.problems.join(' | '));
 
   // ---- 3. the planted break: what Mako did before ----
