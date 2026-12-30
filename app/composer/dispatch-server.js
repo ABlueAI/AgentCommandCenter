@@ -193,7 +193,7 @@ function createDispatchCore(deps) {
   }
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
-  const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
+  const onEvent = (e) => { if (e.type === 'approved') logApproval(e.caller_id, e.plan_id, e.lanes, e.kind); try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
 
@@ -229,6 +229,13 @@ function createDispatchCore(deps) {
     const p = panes.get(paneId);
     if (!p || p.caller_id !== caller) throw new Refused('unknown_pane');
     return p;
+  }
+  // Each approval of Blue's goes into the event log once, however many lanes it covers. History only: the
+  // approval itself lives in memory, and a log that can't take the record is said, never a reason to refuse.
+  function logApproval(caller, planId, lanes, what) {
+    const plan = callerState(caller).plans.get(planId);
+    const why = plan ? record({ kind: 'approval', task_id: plan.task_id, lane_ids: lanes, what }) : 'its plan is not known';
+    if (why) onEvent({ type: 'warning', warnings: [`your approval counts, but it was not written to the log: ${why}`] });
   }
   function record(event) {
     const res = d.log.append(event);
@@ -990,6 +997,13 @@ function createDispatchCore(deps) {
       return true;
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
+    // Blue typed the safe phrase for a lane (safe-phrase.js holds that approval): only the log is told.
+    phraseApproved({ plan_id: planId, task_id: taskId, lane_id: laneId }) {
+      const caller = planId && [...callers.keys()].find((c) => callers.get(c).plans.has(planId));
+      if (caller) { logApproval(caller, planId, [laneId], 'phrase'); return; }
+      const why = taskId ? record({ kind: 'approval', task_id: taskId, lane_ids: [laneId], what: 'phrase' }) : 'its plan is not known';
+      if (why) onEvent({ type: 'warning', warnings: [`your safe phrase counts, but it was not written to the log: ${why}`] });
+    },
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
     // (Opus 5.5 at max for that lane).
     approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {

@@ -163,6 +163,13 @@ function createComposerApp(deps) {
       .finally(() => { ticking = null; });
     return ticking;
   }
+  // The safe phrase was accepted for one lane (safe-phrase.js onApproved): the core writes it down.
+  function phraseApproved(scope) {
+    const lost = (reasonText) => log(`[composer] a safe-phrase approval was not written to the log: ${reasonText}`);
+    if (!built) { lost('the Composer is not started'); return; }
+    try { built.composer.core.phraseApproved(scope); } catch (e) { lost(why(e)); }
+  }
+
   function startWatch() {
     if (watchHandle !== null) return;
     if (!d.watchTimer) { log('[composer] the lane watch has no timer, so a missing receipt or a long run is never named'); return; }
@@ -289,6 +296,7 @@ function createComposerApp(deps) {
     },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
+    phraseApproved,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,

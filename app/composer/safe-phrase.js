@@ -41,6 +41,7 @@
 //   now()        ms clock
 //   log(line)    the app's log; gets fixed text and codes only
 //   warn(line)   optional: the change warning, shown to Blue (defaults to log)
+//   onApproved(scope)  optional: the phrase was accepted for this lane, to write it down (never the phrase)
 //   scryptParams optional, tests only: cheaper scrypt settings
 
 const crypto = require('crypto');
@@ -363,6 +364,7 @@ function createSafePhrase(deps) {
       if (lock.failures) { lock = { failures: 0, until: 0 }; persistLock(); }
       approvals.set(key, d.now() + APPROVAL_TTL_MS);
       d.log(`[safe-phrase] approved: ${scope.kind} of lane ${scope.lane_id}`);
+      if (typeof d.onApproved === 'function') { try { d.onApproved(scope); } catch (e) { d.log(`[safe-phrase] the approval was not passed on [${codeOf(e)}]`); } }
       return { ok: true, expiresAt: approvals.get(key) };
     });
   }

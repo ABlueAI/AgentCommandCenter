@@ -1594,6 +1594,7 @@ function safePhraseLine(line) {
 function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
 function createAppSafePhrase() {
   return safePhraseMod.createSafePhrase({
+    onApproved: (scope) => composerApp.phraseApproved(scope),
     store: {
       read: () => {
         try { return fs.readFileSync(safePhraseFile(), 'utf8'); }
