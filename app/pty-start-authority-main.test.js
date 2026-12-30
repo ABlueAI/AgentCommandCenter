@@ -273,6 +273,10 @@ Module._load = function (request, parent) {
       }),
     };
   }
+  // #1244: it listens to each pane too (pane-jobs.test.js); here record's handlers are pty-start's own.
+  if (request === './pane-jobs') {
+    return { createPaneJobs: () => ({ track: () => { record.panesTracked = (record.panesTracked || 0) + 1; }, endAll: () => null }) };
+  }
   if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
     const helpers = createHelperPrograms({ childProcess: cpWrapped });
     return {
@@ -315,6 +319,7 @@ process.exitCode = 1;
   const shell = await startShell();
   assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
+  assert(record.panesTracked === record.ptySpawns, '#1244: a pane that starts is handed to pane-jobs');
 
   section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');
   {

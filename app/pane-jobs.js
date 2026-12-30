@@ -122,9 +122,11 @@ function createPaneJobs(deps) {
     if (!start()) return;
     const mine = helper;
     const id = ++nextId;
+    let seen = false;
     let over = false;
-    const first = pty.onData(() => {
-      first.dispose();
+    pty.onData(() => {
+      if (seen) return;
+      seen = true;
       if (over || helper !== mine) return;
       if (!isPid(pty.pid)) { log('[pane-jobs] a pane has no process ID, so its programs can\'t be followed', 'error'); return; }
       panes.set(id, { state: 'asked' });

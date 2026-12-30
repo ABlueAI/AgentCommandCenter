@@ -76,7 +76,6 @@ public static class MakoPaneJobs {
     public bool Readable, Windowed, Console; // Console: Windows' own conhost, which goes with its programs
   }
 
-  static bool letBreakAway = true;
   static readonly Dictionary<int, IntPtr> jobs = new Dictionary<int, IntPtr>();
 
   static Exception Failed(string what) { return new Exception(what + " (Windows error " + Marshal.GetLastWin32Error() + ")"); }
@@ -141,7 +140,7 @@ public static class MakoPaneJobs {
     try {
       // Without this, a program that asks to leave its job (some installers and browsers do) can't start.
       var limits = new ExtendedLimits();
-      limits.Basic.LimitFlags = letBreakAway ? LIMIT_BREAKAWAY_OK : 0;
+      limits.Basic.LimitFlags = LIMIT_BREAKAWAY_OK;
       if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(ExtendedLimits)))) throw Failed("the job could not be set up");
       long since = Assign(job, pid);
       if (since < 0) throw Failed("the pane's shell could not be put in its job");
@@ -275,9 +274,7 @@ public static class MakoPaneJobs {
     } finally { CloseHandle(job); }
   }
 
-  public static void Run() { Run(true); }
-  public static void Run(bool breakAway) {
-    letBreakAway = breakAway;
+  public static void Run() {
     var output = new StreamWriter(System.Console.OpenStandardOutput(), new UTF8Encoding(false));
     output.AutoFlush = true;
     var input = new StreamReader(System.Console.OpenStandardInput(), new UTF8Encoding(false));

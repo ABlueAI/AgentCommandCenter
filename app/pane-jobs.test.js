@@ -179,14 +179,14 @@ async function unit() {
 // ---- 2. the real helper (Windows) ----
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-async function real(name, make) {
+async function real() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-pane-jobs-'));
   const pidOf = (kind) => { const f = path.join(dir, `${kind}.pid`); return fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0; };
   const logs = [];
   let helper;
   const jobs = createPaneJobs({
     platform: 'win32', exe: () => helpers.path('powershell'), log: (l, kind) => logs.push(`${kind || 'info'}: ${l}`),
-    spawn: (exe, args, o) => { helper = helpers.spawn(exe, make ? make(args) : args, o); helper.said = ''; helper.stdout.on('data', (d) => { helper.said += d; }); return helper; },
+    spawn: (exe, args, o) => { helper = helpers.spawn(exe, args, o); helper.said = ''; helper.stdout.on('data', (d) => { helper.said += d; }); return helper; },
   });
   // JScript for wscript.exe: a server of its own, then it stays.
   const q = (s) => JSON.stringify(s);
@@ -200,7 +200,7 @@ async function real(name, make) {
     p.print();
     const t0 = Date.now();
     await until(() => /tracked|refused/.test(helper.said) || errors({ logs }).length, 'the helper\'s answer', 60000);
-    process.stdout.write(`    ${name}: the helper answered after ${Date.now() - t0} ms\n`);
+    process.stdout.write(`    the helper answered after ${Date.now() - t0} ms\n`);
     assert.deepEqual(logs, []);
     for (const [starter, kind] of [['starter-server', 'server'], ['starter-windowed', 'under-windowed'], ['starter-late-server', 'late-server']]) {
       shell.stdin.write(`${starter}\n`);
@@ -212,7 +212,7 @@ async function real(name, make) {
     await until(() => /ended\t|refused/.test(helper.said), 'the helper\'s answer to the end');
     await sleep(500);
     const left = kinds.filter((k) => alive(pidOf(k)));
-    process.stdout.write(`    ${name}: left running: ${left.join(', ') || 'none'}; ${logs.join(' | ')}\n`);
+    process.stdout.write(`    left running: ${left.join(', ') || 'none'}; ${logs.join(' | ')}\n`);
     return { left, logs };
   } finally {
     if (shell.exitCode === null) shell.kill();
@@ -228,14 +228,11 @@ async function main() {
   if (process.platform !== 'win32') process.stdout.write('  (the real helper runs on Windows only)\n');
   else {
     await test('Windows: the server let go of is ended; a program with windows, its server, and one younger than it stay and are named', async () => {
-      const r = await real('as shipped');
+      const r = await real();
       assert.deepEqual(r.left, ['under-windowed', 'late-server']);
       assert.ok(r.logs.some((l) => /^info: .*ended with their pane.*: node\.exe$/.test(l)), r.logs.join('\n'));
       assert.ok(r.logs.some((l) => /^info: .*left running.*: node\.exe x2, wscript\.exe$/.test(l)), r.logs.join('\n'));
     });
-    // Measured once for this PR, then removed: does the job's breakaway setting change what stays in it?
-    const other = (args) => { const s = Buffer.from(args[args.length - 1], 'base64').toString('utf16le').replace('::Run()', '::Run($false)'); return [...args.slice(0, -1), Buffer.from(s, 'utf16le').toString('base64')]; };
-    await test('Windows, measured: the same with a job that lets nothing break away', async () => { await real('no breakaway', other); });
   }
   process.stdout.write(`\npane-jobs: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
