@@ -152,6 +152,82 @@ process.stdout.write('topics: a bad note is named, never dropped\n');
   for (const f of ['broken.md', 'mismatch.md', 'badstate.md', 'Not A Slug.md']) fs.unlinkSync(path.join(dir, f));
 }
 
+process.stdout.write('topics: a hand-typed value Mako can not use is named, never erased (issue #974)\n');
+{
+  const V6 = path.join(TMP, 'Vault6');
+  fs.mkdirSync(V6);
+  const s6 = store({ getVaultDir: () => V6 });
+  assert(s6.create('Hand typed', { repo: 'AgentCommandCenter' }).ok, 'a topic to edit by hand');
+  const file = path.join(V6, 'Mako', 'Topics', 'hand-typed.md');
+  const good = fs.readFileSync(file, 'utf8');
+  for (const [field, line, bad, words] of [
+    ['repo', 'repo: AgentCommandCenter', 'repo: clients/acme', 'the repo "clients/acme" is not a project folder\'s name'],
+    ['holder', 'holder: mako', 'holder: Blue & Mako', 'the holder "Blue & Mako" is longer than 40 characters or has characters Mako does not use'],
+    ['opened', 'opened: 2026-12-09', 'opened: Dec 9', 'the opened date "Dec 9" is not written like 2026-12-31'],
+    ['closed', 'closed: ', 'closed: soon', 'the closed date "soon" is not written like 2026-12-31'],
+    ['sessions', 'sessions: ', `sessions: ${Array(21).fill(S1).join(', ')}`, 'more than 20 sessions'],
+    ['name', 'name: "Hand typed"', `name: "Hand typed ${'n'.repeat(70)}"`, 'the name is longer than 80 characters'],
+    ['next', 'next: ""', `next: ${'n'.repeat(301)}`, 'the next step is longer than 300 characters'],
+  ]) {
+    const edited = good.replace(`\n${line}\n`, `\n${bad}\n`);
+    assert(edited !== good, `${field}: the note was edited`);
+    fs.writeFileSync(file, edited);
+    const l = s6.list();
+    eq([l.topics.length, l.problems], [0, [{ file: 'Mako/Topics/hand-typed.md', detail: words }]], `${field}: the note is named with what is wrong`);
+    for (const r of [s6.update('Hand typed', { next: 'x' }), s6.close('Hand typed'), s6.create('Hand typed')]) {
+      assert(!r.ok && String(r.detail).includes(words), `${field}: a change is refused with the same words`);
+    }
+    assert(/## Could not be read\n\n- Mako\/Topics\/hand-typed\.md\n/.test(fs.readFileSync(path.join(V6, 'Mako', 'Topics.md'), 'utf8')), `${field}: the index names the note too`);
+    eq(fs.readFileSync(file, 'utf8'), edited, `${field}: and what was typed is still in the note`);
+  }
+  fs.writeFileSync(file, good.replace('next: ""', `next: ${'n'.repeat(300)}`));
+  eq(s6.list().topics.map((t) => t.next.length), [300], 'a next step of exactly 300 characters is taken whole');
+  // Obsidian writes a list property over several lines; Mako reads one line, so it says so.
+  const listed = good.replace('\nsessions: \n', `\nsessions:\n  - ${S1}\n`);
+  fs.writeFileSync(file, listed);
+  eq(s6.list().problems, [{ file: 'Mako/Topics/hand-typed.md', detail: '"sessions" is written over more than one line' }], 'a field of Mako\'s spread over lines is named');
+  assert(!s6.close('Hand typed').ok && fs.readFileSync(file, 'utf8') === listed, 'and left as it is');
+  // Properties Blue adds in Obsidian stay through every kind of save, in both line endings.
+  const mine = 'tags:\n  - client\n\n- idea\n"my key": yes\n# a comment\naliases: [Hand, "Typed: two"]';
+  for (const nl of ['\n', '\r\n']) {
+    fs.writeFileSync(file, good.replace('\nstate: working\n', `\n${mine}\nstate: working\n`).replace(/\n/g, nl));
+    for (const [what, act] of [['a change', () => s6.update('Hand typed', { next: 'x' })], ['closing', () => s6.close('Hand typed')], ['opening again', () => s6.create('Hand typed')]]) {
+      const done = act();
+      const text = fs.readFileSync(file, 'utf8');
+      assert(done.ok && text.includes(`\n${mine}\n---\n`) && text.split('- client').length === 2, `${what} keeps the properties Blue added, once (${JSON.stringify(nl)})`);
+    }
+    eq([s6.list().topics.length, s6.list().problems], [1, []], 'and the note still reads');
+  }
+  // A closing "---" with a space after it still ends the properties, also with a "---" line below.
+  for (const below of ['', '\nmy own text\n\n---\n\nmore of it\n']) {
+    fs.writeFileSync(file, `${good.replace('\nsessions: \n---\n', `\nsessions: \n${mine}\n--- \n`)}${below}`);
+    for (const next of ['a', 'b']) assert(s6.update('Hand typed', { next }).ok, 'a loosely closed note takes a change');
+    const text = fs.readFileSync(file, 'utf8');
+    assert(text.includes(`\n${mine}\n---\n`) && text.split('- client').length === 2, 'its added properties are kept, once');
+    assert(text.endsWith(below) && text.split('# Hand typed').length === 2 && text.split('my own text').length === (below ? 2 : 1), 'and its text is there once');
+  }
+  fs.writeFileSync(file, good.replace('\nrepo: AgentCommandCenter\n', '\nrepo:\n').replace('\nholder: mako\n', '\nholder:\n'));
+  eq([s6.list().topics.length, s6.list().problems], [1, []], 'empty values are fine');
+  // A topic filled to its limit by Mako itself still reads, and can be closed.
+  s6.create('Full');
+  const ids = Array.from({ length: 21 }, (_, i) => S1.replace(/1$/, '').slice(0, -1) + String(i + 10));
+  eq(ids.map((id) => s6.update('Full', { addSession: id }).ok), ids.map((_, i) => i < 20), '20 sessions join a topic, the 21st is refused');
+  eq([s6.list().topics.find((t) => t.slug === 'full').sessions, s6.close('Full').ok], [ids.slice(0, 20), true], 'all 20 read back, and it closes');
+  fs.unlinkSync(path.join(V6, 'Mako', 'Topics', 'full.md'));
+  fs.writeFileSync(file, good);
+  for (const repo of ['.', '..']) eq(s6.update('Hand typed', { repo }).reason, T.REASON.FIELD, `"${repo}" is never a project's name`);
+  // The Composer's own rule for a project's name (contracts.js), so the two can't drift apart again.
+  const { RepoName } = require('./contracts').schemas;
+  for (const name of ['AgentCommandCenter', 'my.repo_1-x', 'My Project', '.', '..', 'a/b', 'x'.repeat(100), 'x'.repeat(101)]) {
+    const takes = RepoName.safeParse(name).success;
+    const label = JSON.stringify(name).slice(0, 24);
+    fs.writeFileSync(file, good.replace('\nrepo: AgentCommandCenter\n', `\nrepo: ${name}\n`));
+    eq(s6.list().topics.map((t) => t.repo), takes ? [name] : [], `${label}: a note is read as the Composer's rule says`);
+    fs.writeFileSync(file, good);
+    eq(s6.update('Hand typed', { repo: name }).ok, takes, `${label}: and a change follows it too`);
+  }
+}
+
 process.stdout.write('topics: writes are atomic and refuse a linked folder\n');
 {
   const failFs = Object.assign(Object.create(fs), { renameSync: () => { const e = new Error('locked'); e.code = 'EPERM'; throw e; } });
