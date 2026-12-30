@@ -44,7 +44,9 @@ const AGENT_DENY_RULES = Object.freeze(OWN_CHOICES.map((p) => `Agent(${p}:*)`));
 const READ_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
 const EFFORT = 'high';
 const EFFORT_ENV = 'CLAUDE_CODE_EFFORT_LEVEL';
-const MODEL_SETTINGS = Object.freeze({ modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus', MODEL] });
+// Only the short names in availableModels: with a full Opus name beside it, "opus" allows that one only,
+// and a worker started on `opus` quietly moved from Opus 5.6 to 5.5 (2.1.358).
+const MODEL_SETTINGS = Object.freeze({ modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus'] });
 const MAX_LAUNCH_TEXT = 24000; // main.js appsOffDefinition's limit for the two texts together
 
 const namesHelpers = (t) => /^(Agent|Task)\b/.test(t);

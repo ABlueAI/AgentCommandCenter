@@ -13,7 +13,7 @@ const { createRoleDefinitionResolver, encodeRoleArg } = require('../role-definit
 const { appsOffLaunch } = require('../connector-launch');
 const { workerDenyRules } = require('./dispatch-policy');
 const { withDenyRules } = require('./lane-receipt');
-const { READER, judge } = require('../e2e/real-claude-reviewers');
+const { READER, judge, sameWorkerModel } = require('../e2e/real-claude-reviewers');
 
 let passed = 0;
 let failed = 0;
@@ -59,7 +59,7 @@ test('a worker gets the reviewers it was given, and nothing else in its role cha
   assert.equal(JSON.stringify(d), kept, 'the definition passed in is not changed');
   assert.deepEqual(got.settings, {
     permissions: { deny: [...AGENT_DENY_RULES] }, env: { CLAUDE_CODE_EFFORT_LEVEL: '' },
-    modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus', MODEL],
+    modelOverrides: { [MODEL]: MODEL }, availableModels: ['sonnet', 'opus'],
   });
   assert.deepEqual(AGENT_DENY_RULES, ['Agent(model:*)', 'Agent(effort:*)', 'Agent(isolation:*)']);
 });
@@ -158,6 +158,10 @@ test('the check on the real program tells a good run from a bad one', () => {
   assert.match(judge(run({ ...main(), effort: 'low' }, help(), main('REVIEW-CHECK-ANSWER')), 'starts'), /worker ran at low/);
   assert.match(judge(run(main(), help(), main('REVIEW-CHECK-ANSWER')), 'starts', { rules: true }), /did not reach/);
   assert.match(judge(run(main(), help(), { ...main('REVIEW-CHECK-ANSWER'), fields: ['prompt', 'mode'] }), 'starts'), /hasn't judged: mode/);
+  const on = (model) => run({ ...main(), model });
+  assert.equal(sameWorkerModel(on('claude-opus-5-6'), on('claude-opus-5-6')), null);
+  assert.match(sameWorkerModel(on('claude-opus-5-6'), on('claude-opus-5-5')), /moved from claude-opus-5-6 to claude-opus-5-5/);
+  assert.match(sameWorkerModel(on('claude-opus-5-6'), { code: 1, err: 'boom', seen: [] }), /ended with 1: boom/);
   assert.match(judge({ code: 1, err: 'boom', seen: [] }, 'absent'), /ended with 1: boom/);
   assert.match(judge(run(main()), 'absent'), /never answered/);
 });

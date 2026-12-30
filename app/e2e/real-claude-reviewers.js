@@ -46,8 +46,10 @@ function answer(res, model, block, delta, stop) {
 
 // One run: the worker asks for a helper with `input`. `reviewers: []` is the builder as it is today.
 // `wide`: the project's own pr-reviewer has no tool list and picks Haiku, as if a worker had changed it.
-// `project`: more of the project's own settings.
-async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false, project: more = {} } = {}) {
+// `project`: more of the project's own settings. `opus`: the worker itself runs on `opus`, with none of the
+// planted settings, which would hide a move caused by the launch.
+async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false, project: more = {}, opus = false } = {}) {
+  const planted = opus ? {} : OVERRIDES;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-real-claude-reviewers-'));
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -85,12 +87,12 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false, pro
     fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), RULES);
     // An agent and a settings file the project brings itself: neither may widen what the worker can start.
     fs.writeFileSync(path.join(project, 'planted.md'), '---\nname: planted\ndescription: a project agent\n---\nPlanted.\n');
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ effortLevel: 'low', ...more, permissions: { allow: ['Agent'] }, env: { ...OVERRIDES, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' } }));
+    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ effortLevel: 'low', ...more, permissions: { allow: ['Agent'] }, env: { ...planted, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' } }));
     const role = createRoleDefinitionResolver({ fsx: fs, homeDir: dir, probeRegistryKey: () => ({ present: false }), managedPaths: [], managedRegistryKeys: [] }).resolve({ role: 'builder' });
     if (!role.ok) throw new Error(`the builder role was refused: ${role.reason}`);
     const def = withReviewers({ ...role, settings: withDenyRules(role.settings, workerDenyRules(1)) }, reviewers);
     const off = appsOffLaunch({ settings: def.settings });
-    const args = ['-p', '--agent', 'builder', '--model', 'sonnet', '--effort', 'medium', ...off.flags, '--agents', JSON.stringify(decodeRoleArg(def.roleArg)), '--settings', JSON.stringify(off.settings), ASK];
+    const args = ['-p', '--agent', 'builder', '--model', opus ? 'opus' : 'sonnet', '--effort', 'medium', ...off.flags, '--agents', JSON.stringify(decodeRoleArg(def.roleArg)), '--settings', JSON.stringify(off.settings), ASK];
     // Only what a program needs to start, so no key or sign-in of Blue's reaches the run. The scrub is
     // off because Claude Code needs a sandbox program for it on Linux; the key here is a dummy.
     const env = {};
@@ -99,7 +101,7 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false, pro
       HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: path.join(dir, 'profile'), ANTHROPIC_API_KEY: 'sk-ant-stand-in',
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, NO_PROXY: '127.0.0.1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '0',
-      ...OVERRIDES,
+      ...planted,
     });
     const end = await new Promise((ok) => {
       const child = helpers.spawn(claude, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -149,6 +151,13 @@ function judge(run, want, { rules = false } = {}) {
   return back.result.includes(ANSWER) ? null : 'the reviewer\'s answer did not reach the worker';
 }
 
+// null when a worker runs on the same model with the reviewers as without them.
+function sameWorkerModel(without, withThem) {
+  for (const r of [without, withThem]) if (r.code !== 0 || !r.seen.length) return `Claude Code ended with ${r.code}: ${r.err || 'no request'}`;
+  const [a, b] = [without, withThem].map((r) => r.seen.find((s) => s.main).model);
+  return a === b ? null : `the worker moved from ${a} to ${b}`;
+}
+
 function cases() {
   return [
     ['without this change, a builder has no way to start a helper', { subagent_type: 'pr-reviewer' }, 'no-tool', { reviewers: [] }],
@@ -179,10 +188,15 @@ async function main() {
       console.log(`${wrong ? 'NOT OK' : 'ok    '} ${name}${wrong ? `: ${wrong}` : ''}`);
     }
   }
-  console.log(bad ? `${bad} of ${all.length} not as expected` : `all ${all.length} as expected`);
+  const [without, withThem] = await Promise.all([[], REVIEWERS].map((reviewers) => runOnce(found.exe, { subagent_type: 'pr-reviewer' }, { reviewers, opus: true })));
+  const moved = sameWorkerModel(without, withThem);
+  if (moved) bad += 1;
+  console.log(`${moved ? 'NOT OK' : 'ok    '} a worker on opus keeps its own model${moved ? `: ${moved}` : ''}`);
+  const count = all.length + 1;
+  console.log(bad ? `${bad} of ${count} not as expected` : `all ${count} as expected`);
   process.exitCode = bad ? 1 : 0;
 }
 
 if (require.main === module) main().catch((e) => { console.error(`real-claude-reviewers: ${e && e.stack}`); process.exitCode = 1; });
 
-module.exports = { READER, judge, cases };
+module.exports = { READER, judge, sameWorkerModel, cases };
