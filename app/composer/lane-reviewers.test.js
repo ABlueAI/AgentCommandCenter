@@ -8,13 +8,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
-const { withReviewers, decodeRoleArg, REVIEWERS, AGENT_DENY_RULES, DEPTH_ENV } = require('./lane-reviewers');
+const { withReviewers, decodeRoleArg, REVIEWERS, AGENT_DENY_RULES, READ_TOOLS } = require('./lane-reviewers');
 const { createRoleDefinitionResolver, encodeRoleArg } = require('../role-definition-resolver');
 const { appsOffLaunch } = require('../connector-launch');
 const { workerDenyRules } = require('./dispatch-policy');
 const { withDenyRules } = require('./lane-receipt');
 const { READER, judge } = require('../e2e/real-claude-reviewers');
+
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }
+}
 
 const ROOT = path.join(__dirname, '..', '..');
 function builder() {
@@ -40,28 +45,39 @@ test('a worker gets the reviewers it was given, and nothing else in its role cha
   const kept = JSON.stringify(d);
   const before = decodeRoleArg(d.roleArg).builder;
   const got = withReviewers(d, new Set(['security-reviewer', 'pr-reviewer']));
-  const after = decodeRoleArg(got.roleArg).builder;
+  const agents = decodeRoleArg(got.roleArg);
+  const after = agents.builder;
+  assert.deepEqual(Object.keys(agents), ['builder', 'pr-reviewer', 'security-reviewer']);
+  for (const n of ['pr-reviewer', 'security-reviewer']) {
+    assert.deepEqual(Object.keys(agents[n]).sort(), ['description', 'effort', 'model', 'omitClaudeMd', 'prompt', 'tools']);
+    assert.deepEqual([agents[n].tools, agents[n].model, agents[n].effort], [['Read', 'Grep', 'Glob'], 'opus', 'high']);
+    assert.ok(agents[n].prompt.includes(`.claude/agents/${n}.md`) && agents[n].prompt.includes('NOT REVIEWED'));
+  }
+  assert.equal(got.settingsArg, encodeRoleArg(got.settings));
   assert.deepEqual(after, { ...before, tools: [...before.tools, 'Agent(pr-reviewer, security-reviewer)'] });
   assert.deepEqual(got.tools, after.tools);
   assert.equal(JSON.stringify(d), kept, 'the definition passed in is not changed');
-  assert.deepEqual(got.settings, { permissions: { deny: [...AGENT_DENY_RULES] }, env: { [DEPTH_ENV]: '1' } });
+  assert.deepEqual(got.settings, { permissions: { deny: [...AGENT_DENY_RULES] } });
   assert.deepEqual(AGENT_DENY_RULES, ['Agent(model:*)', 'Agent(effort:*)', 'Agent(isolation:*)']);
 });
 
 test('with no reviewer it can trust, the worker starts as it does today', () => {
   const d = builder();
   assert.equal(withReviewers(d, new Set()), d);
+  assert.equal(withReviewers(d, []), d);
 });
 
-test('the worker\'s own rules, hooks and the apps-off switches stay, in either order', () => {
+test('the worker\'s own rules, hooks and the apps-off switches stay', () => {
   const hooks = { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] };
   const settings = withDenyRules({ hooks, env: { KEEP: 'me' } }, workerDenyRules(1));
+  const before = JSON.stringify(settings);
   const got = withReviewers({ ...builder(), settings }, REVIEWERS);
+  assert.equal(JSON.stringify(settings), before, 'the settings passed in are not changed');
   const final = appsOffLaunch({ settings: got.settings }).settings;
   assert.deepEqual(final.hooks, hooks);
   assert.equal(final.disableClaudeAiConnectors, true);
   for (const r of [...workerDenyRules(1), ...AGENT_DENY_RULES]) assert.ok(final.permissions.deny.includes(r), r);
-  assert.deepEqual(final.env, { KEEP: 'me', [DEPTH_ENV]: '1' });
+  assert.deepEqual(final.env, { KEEP: 'me' });
   // main.js's own limit for both texts, with all five reviewers and the longest worker rules.
   assert.ok(got.roleArg.length + encodeRoleArg(final).length < 24000, String(got.roleArg.length + encodeRoleArg(final).length));
 });
@@ -84,11 +100,13 @@ test('what it can\'t read or must not widen is refused', () => {
     [[custom({ builder: { prompt: 'p' } }), REVIEWERS], /no tool list/],
     [[custom(small(['Read', 'Agent'])), REVIEWERS], /already names a tool/],
     [[custom(small(['Task(x)'])), REVIEWERS], /already names a tool/],
+    [[custom(small(['Read', 'Agent'])), []], /already names a tool/],
+    [[{ ok: true, roleArg: '{oops' }, []], /can't be read/],
+    [[custom({ builder: { ...small(['Read']).builder, disallowedTools: ['Agent'] } }), REVIEWERS], /role already denies/],
+    [[{ ...ok, settings: { permissions: { deny: ['Task'] } } }, REVIEWERS], /settings already deny/],
     [[{ ...ok, settings: [] }, REVIEWERS], /settings must be/],
     [[{ ...ok, settings: { permissions: 1 } }, REVIEWERS], /permissions must be/],
     [[{ ...ok, settings: { permissions: { deny: 'x' } } }, REVIEWERS], /deny rules must be/],
-    [[{ ...ok, settings: { env: [] } }, REVIEWERS], /env must be/],
-    [[{ ...ok, settings: { env: { claude_code_max_subagent_spawn_depth: '9' } } }, REVIEWERS], /already set/],
     [[custom({ builder: { description: 'd', prompt: 'p'.repeat(24000), tools: ['Read'] } }), REVIEWERS], /too long/],
   ];
   for (const [args, why] of cases) assert.throws(() => withReviewers(...args), why);
@@ -99,15 +117,18 @@ test('the --agents text comes back exactly, quotes and backslashes included', ()
 });
 
 test('the five reviewers are in this repository, and read-only', () => {
+  assert.deepEqual(REVIEWERS, ['pr-reviewer', 'pr-test-analyzer', 'security-reviewer', 'silent-failure-hunter', 'typescript-reviewer']);
+  assert.deepEqual(READ_TOOLS, ['Read', 'Grep', 'Glob']);
   for (const n of REVIEWERS) {
     const text = fs.readFileSync(path.join(ROOT, '.claude', 'agents', `${n}.md`), 'utf8').replace(/\r\n/g, '\n');
     assert.match(text, new RegExp(`^name: ${n}$`, 'm'));
     assert.match(text, /^tools: Read, Grep, Glob$/m);
+    assert.match(text, /^model: opus$/m);
   }
 });
 
 test('the check on the real program tells a good run from a bad one', () => {
-  const main = (result = null) => ({ main: true, model: 'm', tools: ['Agent', 'Bash'], result });
+  const main = (result = null) => ({ main: true, model: 'm', rules: true, tools: ['Agent', 'Bash'], fields: ['prompt'], result });
   const help = (tools = READER) => ({ main: false, model: 'claude-opus-5-6', tools, result: null });
   const run = (...seen) => ({ code: 0, err: '', seen });
   assert.equal(judge(run(main(), help(), main('REVIEW-CHECK-ANSWER')), 'starts'), null);
@@ -120,9 +141,11 @@ test('the check on the real program tells a good run from a bad one', () => {
   assert.equal(judge(run(main(), main('Permission to use Agent with model:* has been denied.')), 'denied'), null);
   assert.match(judge(run(main(), main('No such tool available: Agent')), 'denied'), /another reason/);
   assert.equal(judge(run(main(), main('<tool_use_error>Error: No such tool available: Agent.')), 'no-tool'), null);
-  assert.equal(judge(run(main(), help(['Bash', 'Read']), main('REVIEW-CHECK-ANSWER')), 'one-level'), null);
-  assert.match(judge(run(main(), help(['Agent', 'Bash']), main('REVIEW-CHECK-ANSWER')), 'one-level'), /helpers of its own/);
-  assert.match(judge(run(main(), help(), main('REVIEW-CHECK-ANSWER')), 'one-level'), /shows nothing/);
+  assert.match(judge(run(main(), { ...help(), model: 'claude-haiku-5-5' }, main('REVIEW-CHECK-ANSWER')), 'starts'), /ran on claude-haiku/);
+  assert.match(judge(run(main(), help(), { ...main('REVIEW-CHECK-ANSWER'), fields: ['prompt', 'mode'] }), 'starts'), /hasn't judged: mode/);
   assert.match(judge({ code: 1, err: 'boom', seen: [] }, 'absent'), /ended with 1: boom/);
   assert.match(judge(run(main()), 'absent'), /never answered/);
 });
+
+console.log(`lane-reviewers: ${passed} passed, ${failed} failed`);
+if (failed) process.exitCode = 1;

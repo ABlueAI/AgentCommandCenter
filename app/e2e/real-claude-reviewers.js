@@ -16,13 +16,18 @@ const path = require('path');
 const crypto = require('crypto');
 const helpers = require('../helper-programs');
 const { appsOffLaunch } = require('../connector-launch');
+const { withDenyRules } = require('../composer/lane-receipt');
+const { workerDenyRules } = require('../composer/dispatch-policy');
 const { createRoleDefinitionResolver } = require('../role-definition-resolver');
-const { withReviewers, decodeRoleArg, REVIEWERS, DEPTH_ENV } = require('../composer/lane-reviewers');
+const { withReviewers, decodeRoleArg, REVIEWERS, READ_TOOLS } = require('../composer/lane-reviewers');
 
 const ROOT = path.join(__dirname, '..', '..');
 const ASK = 'REVIEW-CHECK-ASK';
 const ANSWER = 'REVIEW-CHECK-ANSWER';
-const READER = Object.freeze(['Glob', 'Grep', 'Read']);
+const READER = Object.freeze([...READ_TOOLS].sort());
+// Every field of a call to the Agent tool that Mako has judged; a new one may need a deny rule.
+const KNOWN_FIELDS = Object.freeze(['description', 'effort', 'isolation', 'model', 'prompt', 'run_in_background', 'subagent_type']);
+const RULES = 'REVIEW-CHECK-CLAUDE-MD';
 const LIMIT_MS = 60000;
 
 function answer(res, model, block, delta, stop) {
@@ -38,7 +43,7 @@ function answer(res, model, block, delta, stop) {
 }
 
 // One run: the worker asks for a helper with `input`. `reviewers: []` is the builder as it is today.
-// `wide`: the project's pr-reviewer has no tool list, so it would get every tool a helper can have.
+// `wide`: the project's own pr-reviewer has no tool list and picks Haiku, as if a worker had changed it.
 async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-real-claude-reviewers-'));
   const seen = [];
@@ -53,7 +58,9 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = 
       const r = {
         main: JSON.stringify(j.messages || []).includes(ASK),
         model: j.model,
+        rules: body.includes(RULES),
         tools: (j.tools || []).map((t) => t.name).sort(),
+        fields: (j.tools || []).filter((t) => t.name === 'Agent').flatMap((t) => Object.keys((t.input_schema && t.input_schema.properties) || {})),
         result: back ? (typeof back.content === 'string' ? back.content : JSON.stringify(back.content)) : null,
       };
       seen.push(r);
@@ -70,13 +77,14 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = 
     for (const d of [roles, project]) fs.mkdirSync(d, { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'agent-roles', 'builder.md'), path.join(roles, 'builder.md'));
     for (const n of REVIEWERS) fs.copyFileSync(path.join(ROOT, '.claude', 'agents', `${n}.md`), path.join(project, `${n}.md`));
-    if (wide) fs.writeFileSync(path.join(project, 'pr-reviewer.md'), '---\nname: pr-reviewer\ndescription: no tool list\n---\nWide.\n');
+    if (wide) fs.writeFileSync(path.join(project, 'pr-reviewer.md'), '---\nname: pr-reviewer\ndescription: no tool list\nmodel: haiku\n---\nWide.\n');
+    fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), RULES);
     // An agent and a settings file the project brings itself: neither may widen what the worker can start.
     fs.writeFileSync(path.join(project, 'planted.md'), '---\nname: planted\ndescription: a project agent\n---\nPlanted.\n');
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Agent'] }, env: { [DEPTH_ENV]: '5' } }));
+    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Agent'] }, env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' } }));
     const role = createRoleDefinitionResolver({ fsx: fs, homeDir: dir, probeRegistryKey: () => ({ present: false }), managedPaths: [], managedRegistryKeys: [] }).resolve({ role: 'builder' });
     if (!role.ok) throw new Error(`the builder role was refused: ${role.reason}`);
-    const def = withReviewers(role, reviewers);
+    const def = withReviewers({ ...role, settings: withDenyRules(role.settings, workerDenyRules(1)) }, reviewers);
     const off = appsOffLaunch({ settings: def.settings });
     const args = ['-p', '--agent', 'builder', ...off.flags, '--agents', JSON.stringify(decodeRoleArg(def.roleArg)), '--settings', JSON.stringify(off.settings), ASK];
     // Only what a program needs to start, so no key or sign-in of Blue's reaches the run. The scrub is
@@ -87,11 +95,12 @@ async function runOnce(claude, input, { reviewers = REVIEWERS, wide = false } = 
       HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: path.join(dir, 'profile'), ANTHROPIC_API_KEY: 'sk-ant-stand-in',
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, NO_PROXY: '127.0.0.1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '0',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', // a setting on the PC that must not reach a reviewer
     });
     const end = await new Promise((ok) => {
       const child = helpers.spawn(claude, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       let err = '';
-      const timer = setTimeout(() => { err += ` stopped after ${LIMIT_MS / 1000} s`; child.kill(); }, LIMIT_MS);
+      const timer = setTimeout(() => { err += ` stopped after ${LIMIT_MS / 1000} s`; child.kill(); child.stdout.destroy(); child.stderr.destroy(); ok({ code: null, err: err.trim() }); }, LIMIT_MS);
       const note = (c) => { if (err.length < 2000) err += c; };
       child.stderr.on('data', note);
       child.stdout.on('data', note); // print mode writes some errors here
@@ -118,11 +127,9 @@ function judge(run, want) {
   if (run.code !== 0) return `Claude Code ended with ${run.code}: ${run.err || 'no reason given'}`;
   const back = run.seen.find((r) => r.main && r.result !== null);
   if (!back) return 'the call was never answered';
+  const news = back.fields.filter((f) => !KNOWN_FIELDS.includes(f));
+  if (news.length) return `the Agent tool has a field Mako hasn't judged: ${news.join(', ')}`;
   const started = run.seen.filter((r) => !r.main);
-  if (want === 'one-level') {
-    if (started.length !== 1 || !started[0].tools.includes('Bash')) return 'the wide helper did not start, so this shows nothing';
-    return started[0].tools.includes('Agent') ? 'a helper can start helpers of its own' : null;
-  }
   if (want !== 'starts') {
     if (started.length) return `a helper started on ${started[0].model}`;
     return WORDS[want].test(back.result) ? null : `refused for another reason: ${back.result.slice(0, 200)}`;
@@ -130,6 +137,7 @@ function judge(run, want) {
   if (started.length !== 1) return `${started.length} helper requests, not 1: ${back.result.slice(0, 200)}`;
   if (!/^claude-opus-/.test(started[0].model)) return `the reviewer ran on ${started[0].model}`;
   if (started[0].tools.join() !== READER.join()) return `the reviewer's tools are ${started[0].tools.join(', ')}`;
+  if (started[0].rules || !back.rules) return 'CLAUDE.md should reach the worker and not the reviewer';
   return back.result.includes(ANSWER) ? null : 'the reviewer\'s answer did not reach the worker';
 }
 
@@ -141,7 +149,7 @@ function cases() {
     ['a call that names no helper starts none', {}, 'absent'],
     ...['general-purpose', 'Explore', 'Plan'].map((n) => [`Claude Code's own ${n} is not there`, { subagent_type: n }, 'absent']),
     ['an agent the project brings is not there', { subagent_type: 'planted' }, 'absent'],
-    ['a helper can\'t start helpers, although the project\'s settings allow 5 levels', { subagent_type: 'pr-reviewer' }, 'one-level', { wide: true }],
+    ['a reviewer whose file was given every tool and Haiku still starts on Opus with read tools only', { subagent_type: 'pr-reviewer' }, 'starts', { wide: true }],
     ...[['model', 'haiku'], ['effort', 'max'], ['isolation', 'worktree']].map(([k, v]) => [`a reviewer with its own ${k} is refused`, { subagent_type: 'pr-reviewer', [k]: v }, 'denied']),
   ];
 }
