@@ -16,11 +16,14 @@ function describe(count) {
 
 /**
  * deps: { platform, getWindow() -> BrowserWindow|null, nativeImage, log(line) }
- * Returns { observe(view), waiting() -> count, dispose() }.
+ * Returns { observe(view), observeQuestion(questionId, paneId | null), waiting() -> count, dispose() }.
  */
 function createNeedsYouTaskbar({ platform, getWindow, nativeImage, log }) {
   const report = typeof log === 'function' ? log : () => {};
   const waiting = new Set();
+  // question id -> the pane of a Composer worker waiting for Blue's answer; a worker in trouble is here too,
+  // under its own key (composer/worker-question-alert.js trouble())
+  const asking = new Map();
   let icon = null;
   let shown = 0;
   let failedReported = false;
@@ -31,9 +34,12 @@ function createNeedsYouTaskbar({ platform, getWindow, nativeImage, log }) {
     return icon;
   }
 
+  // A pane that needs Blue and asks him too is one pane.
+  const total = () => new Set([...waiting, ...asking.values()]).size;
+
   function apply() {
     if (platform !== 'win32' || disposed) return;
-    const count = waiting.size;
+    const count = total();
     if (count === shown) return;
     try {
       const win = typeof getWindow === 'function' ? getWindow() : null;
@@ -58,13 +64,22 @@ function createNeedsYouTaskbar({ platform, getWindow, nativeImage, log }) {
     apply();
   }
 
+  // paneId: the pane that asks; null once nobody waits for that answer (composer/worker-question-alert.js).
+  function observeQuestion(questionId, paneId) {
+    if (disposed) return;
+    if (paneId === null) asking.delete(questionId);
+    else asking.set(questionId, paneId);
+    apply();
+  }
+
   function dispose() {
     waiting.clear();
+    asking.clear();
     apply();
     disposed = true;
   }
 
-  return { observe, waiting: () => waiting.size, dispose };
+  return { observe, observeQuestion, waiting: total, dispose };
 }
 
 module.exports = { createNeedsYouTaskbar, describe, DOT_PNG_BASE64 };

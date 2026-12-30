@@ -15,6 +15,25 @@ The existing privacy-preserving status protocol does not carry the notification'
 so Mako does not distinguish permission prompts from other Claude notifications. A turn ending
 does not prove a task, subagent or process is finished. Failed/exited/unknown panes do not toast.
 
+A third toast, "Mako — a worker has a question", needs no hook or status setup (S80,
+`app/composer/worker-question-alert.js`; nothing asks until the Composer is on). It shows when a
+Composer worker asks you something and goes when you answer, the worker stops waiting (10 minutes) or
+its pane closes. The red dot counts that worker too. The "Needs you" strip and F8 don't show it yet.
+
+Five more work the same way for a Composer worker in trouble (`app/composer/worker-trouble.js`), once
+each and with fixed words:
+
+| Toast | It goes when |
+|---|---|
+| Mako — a worker was stopped (it tried to write outside its files) | its pane closes |
+| Mako — a worker failed twice (no third try) | its pane closes |
+| Mako — a worker is held for you (Mako can't check its report) | you release it, or its pane closes |
+| Mako — a worker looks stuck (steps failed in a row) | a step works, its turn ends or its pane closes |
+| Mako — a worker is taking long (no finished report) | its turn ends or its pane closes |
+
+A worker in more than one of these shows the first in the table. Mako looks every 5 seconds whether one
+is over.
+
 Expect two toasts for one turn sometimes (not yet verified on a real pane): Claude Code also sends
 `Notification` when its input has been idle for about a minute, so a "turn ended" toast can be
 followed about a minute later by a "needs attention" toast for the same pane. Mako keeps both,

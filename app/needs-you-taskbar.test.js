@@ -55,8 +55,10 @@ test('a failing overlay is logged once with a bounded reason, never the exceptio
 });
 test('dispose clears the badge', () => {
   const r = rig();
-  r.view('pty1', 'attention'); r.t.dispose();
+  r.view('pty1', 'attention'); r.t.observeQuestion('q-1', 'pty3'); r.t.dispose();
   assert.deepEqual(r.calls.at(-1), [null, '']);
+  r.t.observeQuestion('q-2', 'pty3');
+  assert.equal(r.t.waiting(), 0, 'no question is counted after dispose');
   r.view('pty2', 'attention');
   assert.deepEqual(r.calls.at(-1), [null, ''], 'nothing after dispose');
 });
