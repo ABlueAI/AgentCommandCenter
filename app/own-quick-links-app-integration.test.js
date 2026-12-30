@@ -45,14 +45,16 @@ async function main() {
     ['lost-at-restart', 'the links are the same after a restart'],
     ['bad-address-on-disk', 'an address made bad in the file opens nothing, and the message says which'],
     ['damage-hidden', 'a damaged file is said on screen and left as it is'],
+    ['cursor-lost-after-save', 'after Enter and Cancel the cursor is on Manage, after a refusal in the refused address'],
     ['page-error', 'no uncaught error in the page'],
+    ['main-error', 'no [main error] line in Logs'],
   ]) { judged.push(name); assert(!found.includes(name), label, S); }
   assert(found.every((n) => judged.includes(n)), 'every problem has a line above', found);
 
   const P = await run(true);
   const noticed = P.ok ? problems(P.S) : null;
   assert(JSON.stringify(noticed) === JSON.stringify(['typed-link-not-saved', 'refusal-not-said', 'refused-link-written-or-lost',
-    'edit-not-saved', 'wrong-address-opened', 'lost-at-restart', 'bad-address-on-disk']),
+    'edit-not-saved', 'wrong-address-opened', 'lost-at-restart', 'bad-address-on-disk', 'cursor-lost-after-save']),
   'planted: links that all open the first address and a Save that keeps the old list are noticed, and nothing else is', noticed);
 
   process.stdout.write(`\nown-quick-links-app-integration: ${passed} passed, ${failed} failed\n`);

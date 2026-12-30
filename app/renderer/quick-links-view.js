@@ -214,6 +214,12 @@
       const row = byId('quickLinksRows').children[index];
       if (row) row.children[field].focus();
     }
+    // False once Blue has clicked somewhere else, such as a pane, while a save was under way: his keys
+    // stay there.
+    function cursorIsOurs() {
+      const at = doc.activeElement;
+      return !at || at === doc.body || byId('quickLinksEditor').contains(at);
+    }
     // Enter in a label or an address does the same as Save Changes; held down, it saves once.
     function saveOnEnter(event) {
       if (event.key !== 'Enter' || event.isComposing) return;
@@ -333,6 +339,7 @@
       let text;
       try { text = JSON.stringify(config); }
       catch { announceFailure('Save', 'serialization-failed'); return false; }
+      const from = doc.activeElement;
       state.saving = true;
       updateEditorControls();
       setStatus('Saving Quick Links…', false);
@@ -343,15 +350,20 @@
       if (!result || !result.ok || !result.config || !Array.isArray(result.config.entries)) {
         updateEditorControls();
         announceFailure('Save', result && result.error, result);
-        // The fields were locked while saving, which drops the cursor: it goes to what was refused.
-        if (result && Number.isInteger(result.index)) focusField(result.index, /^label-/.test(result.error) ? 0 : 1);
+        // The fields were locked while saving, which drops the cursor: it goes to what was refused,
+        // or back where it was when the reason isn't about one link.
+        if (cursorIsOurs()) {
+          if (result && Number.isInteger(result.index)) focusField(result.index, /^label-/.test(result.error) ? 0 : 1);
+          else if (from && byId('quickLinksEditor').contains(from)) from.focus();
+        }
         return false;
       }
       state.entries = result.config.entries.map((entry) => ({ ...entry }));
       state.draft = [];
+      const ours = cursorIsOurs();
       setManaging(false);
       renderList();
-      byId('quickLinksManage').focus();
+      if (ours) byId('quickLinksManage').focus();
       setStatus('Quick Links saved.', false, true);
       log(`[quick-links-ui] operation=save result=ok count=${state.entries.length}\n`);
       return true;
@@ -427,8 +439,10 @@
       byId('quickLinksManage').onclick = () => startManage();
       byId('quickLinksManage').onkeydown = ignoreHeldEnter;
       byId('quickLinksAdd').onclick = () => add();
+      byId('quickLinksAdd').onkeydown = ignoreHeldEnter;
       byId('quickLinksAddBundle').onclick = () => { addBundle(); };
       byId('quickLinksSave').onclick = () => { save(); };
+      byId('quickLinksSave').onkeydown = ignoreHeldEnter;
       byId('quickLinksCancel').onclick = () => cancel();
       renderList();
       updateEditorControls();

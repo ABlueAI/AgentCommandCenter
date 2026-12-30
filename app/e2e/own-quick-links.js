@@ -20,7 +20,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { stubOpenExternal } = require('./cut-check-scenarios.js');
+const { stubOpenExternal, mainErrors } = require('./cut-check-scenarios.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(pred, ms) {
@@ -35,6 +35,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const TYPED = ['Café & R&D', 'https://example.com/a?x=1&y=caf%C3%A9#top'];
 const RENAMED = 'Mail';
 const MOVED = 'https://example.com/mail';
+
+// The refusals this scenario asks for, and two lines about the machine it runs on: no pull-request data
+// from GitHub, and no safe storage on Linux.
+const EXPECTED_ERRORS = [
+  /^\[main error\] \[quick-links\] operation=(save|open) result=refused reason=url-protocol-not-allowed$/,
+  /^\[main error\] \[quick-links\] operation=list result=refused reason=invalid-json$/,
+  /^\[main error\] (\[[^\]]*\] )?agent-prs: gh gave no PR data for /,
+  /^\[main error\] \[safe-phrase\] Tier 3 refused: Windows-protected storage \(safeStorage\) is not available/,
+];
 
 /** What is wrong with a run, as short names; empty when all is well. */
 function problems(S) {
@@ -55,7 +64,9 @@ function problems(S) {
   need(same(S.restarted, [RENAMED, TYPED[0]]), 'lost-at-restart');
   need(S.badOnDisk.opened === 0 && /link 1/.test(S.badOnDisk.text) && S.badOnDisk.error, 'bad-address-on-disk');
   need(/is damaged/.test(S.damaged.text) && S.damaged.manageOff && S.damaged.kept, 'damage-hidden');
+  need(same(S.cursors, { enter: 'quickLinksManage', refused: 'htps://example.com', cancel: 'quickLinksManage' }), 'cursor-lost-after-save');
   need(S.pageErrors.length === 0, 'page-error');
+  need(S.mainErrors.length === 0, 'main-error');
   return out;
 }
 
@@ -67,7 +78,7 @@ function scenario(S, planted) {
     rows: ['S74'],
     title: planted ? 'planted: every link opens the first address, and Save keeps the old list' : 'Quick Links: add, refuse, edit, remove, open, restart and a damaged file',
     async run(ctx) {
-      Object.assign(S, { pageErrors: [] });
+      Object.assign(S, { pageErrors: [], mainErrors: [], cursors: {} });
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: ctx.repo('alpha') });
       const file = path.join(ctx.userData(), 'quick-links.json');
       const text = () => fs.readFileSync(file, 'utf8');
@@ -79,11 +90,11 @@ function scenario(S, planted) {
         await m.waitFor(() => !/Loading/.test(document.getElementById('quickLinksStatus').textContent)
           && !/Loading/.test(document.getElementById('quickLinksList').textContent), null, 'Quick Links loading');
       };
-      const end = async () => { S.pageErrors.push(...m.pageErrors); await m.close(); };
+      const end = async () => { S.mainErrors.push(...await mainErrors(m, EXPECTED_ERRORS)); S.pageErrors.push(...m.pageErrors); await m.close(); };
       const shown = () => m.page.$$eval('#quickLinksList button.ql-open', (ns) => ns.map((n) => n.textContent));
       const status = () => m.page.$eval('#quickLinksStatus', (n) => ({ text: n.textContent, error: n.classList.contains('ql-error') }));
       const isOpen = () => m.page.isVisible('#quickLinksEditor');
-      const focus = () => m.page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.tagName);
+      const focus = () => m.page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.id || document.activeElement.tagName);
       const input = (row, nth) => m.page.locator('#quickLinksRows .ql-edit-row').nth(row).locator('input').nth(nth);
       const picture = async (name) => {
         if (!ctx.opts.artifactsDir) return;
@@ -119,6 +130,7 @@ function scenario(S, planted) {
       await m.page.keyboard.press('Enter');
       await until(async () => !(await isOpen()), 3000);
       S.enter = { closed: !(await isOpen()) };
+      S.cursors.enter = await focus();
       if (!S.enter.closed) await save();
       Object.assign(S.enter, { file: saved(), shown: await shown() });
       await picture('saved');
@@ -133,12 +145,14 @@ function scenario(S, planted) {
       await save();
       S.refused = { ...(await status()), open: await isOpen(), kept: text() === before };
       S.refused.typed = S.refused.open ? [await input(last, 0).inputValue(), await input(last, 1).inputValue()] : null;
+      S.cursors.refused = await m.page.evaluate(() => document.activeElement.value || document.activeElement.tagName);
       await picture('refused');
       // The same draft, with another link changed too: Cancel drops all of it.
       if (S.refused.open) {
         await input(0, 0).fill('Changed');
         await m.page.click('#quickLinksCancel');
       }
+      S.cursors.cancel = await focus();
       S.cancelled = { open: await isOpen(), kept: text() === before && same(await shown(), S.enter.shown) };
 
       await m.page.click('#quickLinksManage');
@@ -162,7 +176,8 @@ function scenario(S, planted) {
       await input(0, 0).focus();
       for (let i = 0; i < 10; i++) { await m.page.keyboard.down('Enter'); await sleep(40); }
       await m.page.keyboard.up('Enter');
-      await sleep(300);
+      await until(async () => !(await isOpen()));
+      await sleep(300); // a second save would show by now
       S.held = { closed: !(await isOpen()), saves: (await savesInLogs()) - savesBefore };
       if (!S.held.closed) await m.page.click('#quickLinksCancel');
 

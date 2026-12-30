@@ -60,6 +60,9 @@ function makeDocument() {
     createElement: (tag) => Object.assign(new Element(tag), { doc }),
   };
   for (const node of Object.values(ids)) node.doc = doc;
+  doc.body = Object.assign(new Element('body'), { doc });
+  // As in index.html: the rows and the editor's buttons sit inside the editor.
+  for (const id of ['quickLinksRows', 'quickLinksAdd', 'quickLinksAddBundle', 'quickLinksCancel', 'quickLinksSave']) ids.quickLinksEditor.appendChild(ids[id]);
   return doc;
 }
 function defaults() {
@@ -494,6 +497,7 @@ function deferred() {
     let n = 0;
     const h = harness({ makeId: () => `ql-new-${n += 1}`, api: { save: async (text) => { saves += 1; return refusal || { ok: true, config: JSON.parse(text) }; } } });
     const { document } = h;
+    const elsewhere = new Element('textarea');
     const rows = () => document.ids.quickLinksRows.children;
     const key = async (node, more) => {
       const event = { key: 'Enter', prevented: false, preventDefault() { this.prevented = true; }, ...more };
@@ -526,11 +530,34 @@ function deferred() {
     refusal = { ok: false, error: 'label-invalid', index: 0 };
     await key(url);
     assert(saves === 2 && document.activeElement === label, 'a refused label gets the cursor');
+    for (const at of [url, document.ids.quickLinksSave]) {
+      at.focus();
+      refusal = { ok: false, error: 'write-failed' };
+      const saving = h.view.save();
+      document.activeElement = document.body; // what a browser does when the field is locked
+      await saving;
+      assert(document.activeElement === at && h.view.snapshot().draft[0].url === 'nope', 'a file that can\'t be written: the cursor goes back where it was, and the draft stays');
+    }
+    for (const answer of [{ ok: false, error: 'url-malformed', index: 0 }, { ok: false, error: 'write-failed' }]) {
+      refusal = answer;
+      const saving = h.view.save();
+      document.activeElement = elsewhere;
+      await saving;
+      assert(document.activeElement === elsewhere, `${answer.error}: a cursor Blue put elsewhere meanwhile stays there`);
+    }
     refusal = null;
+    saves = 2;
+    url.focus();
     await key(url);
     assert(saves === 3 && !h.view.snapshot().managing && document.activeElement === document.ids.quickLinksManage, 'Enter saves, and the cursor goes to Manage');
     h.view.startManage();
-    for (const button of [document.ids.quickLinksManage, rows()[0].children[2]]) {
+    rows()[0].children[0].focus();
+    const late = h.view.save();
+    document.activeElement = elsewhere;
+    await late;
+    assert(!h.view.snapshot().managing && document.activeElement === elsewhere, 'a saved list does not take the cursor from elsewhere either');
+    h.view.startManage();
+    for (const button of [document.ids.quickLinksManage, document.ids.quickLinksAdd, document.ids.quickLinksSave, rows()[0].children[2]]) {
       assert((await key(button, { repeat: true })) && !(await key(button)), 'a held Enter does not press the button the cursor moved to; a new Enter does');
     }
     rows()[0].children[0].focus(); h.view.cancel();
