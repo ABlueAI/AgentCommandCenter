@@ -1,0 +1,91 @@
+# S74 (b), a Codex pane: a real Codex CLI, in a pane of the real Mako, starts with its apps off, asks
+# nothing and answers, on GitHub's Windows machines (app/e2e/real-codex-pane.js). Nothing is signed in
+# and nothing is paid for: Codex talks to a stand-in service on the same machine, with a made-up login.
+# The version is pinned in app/e2e/real-codex/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Codex pane
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-codex-pane-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pane:
+    name: Real Codex pane (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Install the pinned Codex CLI
+        working-directory: app/e2e/real-codex
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # GitHub's machine works as administrator, and Codex's shared background server refuses to start for
+      # one (dropping the rights with `runas /trustlevel` was not enough, 2026-12-29). Mako doesn't run as
+      # administrator on Blue's PC, so the check runs as an ordinary Windows user made for this run, with a
+      # password nobody sees; the machine is thrown away afterwards. Output goes through files.
+      - name: Open a Codex pane, with a real Codex CLI, as an ordinary user
+        working-directory: app
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $root = 'C:\mako-check'
+          New-Item -ItemType Directory $root, "$root\tmp", "$root\home" | Out-Null
+          $password = [Security.Cryptography.RandomNumberGenerator]::GetHexString(40) + 'aA1!'
+          $secret = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser mako-check -Password $secret | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member mako-check
+          icacls $root /grant 'mako-check:(OI)(CI)M' /Q
+          if ($LASTEXITCODE -ne 0) { throw 'could not give the user its folder' }
+          icacls $env:GITHUB_WORKSPACE /grant 'mako-check:(OI)(CI)RX' /Q
+          if ($LASTEXITCODE -ne 0) { throw 'could not let the user read the checkout' }
+          Set-Content "$root\run.cmd" -Encoding ascii -Value @(
+            '@echo off'
+            "set `"PATH=$env:PATH`""
+            "set `"TEMP=$root\tmp`""
+            "set `"TMP=$root\tmp`""
+            "set `"USERPROFILE=$root\home`""
+            'set "GITHUB_ACTIONS=true"'
+            "cd /d `"$PWD`""
+            "whoami /groups > `"$root\groups.txt`" 2>&1"
+            "node e2e/real-codex-pane.js --artifacts `"$root\pictures`" > `"$root\log.txt`" 2>&1"
+            "(echo %errorlevel%)> `"$root\code.txt`""
+          )
+          $login = [pscredential]::new('mako-check', $secret)
+          $run = Start-Process cmd.exe -ArgumentList '/d', '/c', "$root\run.cmd" -Credential $login -LoadUserProfile -WorkingDirectory $root -PassThru
+          $ended = $run.WaitForExit(600000)
+          if (Test-Path "$root\log.txt") { Get-Content "$root\log.txt" -Encoding utf8 } else { Write-Host 'the check wrote nothing' }
+          if (Test-Path "$root\pictures") { Copy-Item "$root\pictures" e2e-artifacts -Recurse }
+          if (-not $ended) { throw 'the check did not end within 10 minutes' }
+          $groups = Get-Content "$root\groups.txt" -Raw
+          if ($groups -notmatch 'S-1-5-32-545' -or $groups -match 'S-1-5-32-544') { throw 'the check did not run as an ordinary user, or that could not be read' }
+          $code = (Get-Content "$root\code.txt" -Raw).Trim()
+          if ($code -ne '0') { throw "the check failed (exit code $code)" }
+      # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
+      - name: Keep the pictures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-codex-pane-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
