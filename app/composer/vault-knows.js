@@ -129,10 +129,42 @@ function frontMatter(text) {
   const fields = {};
   if (!m) return { fields, body: t };
   for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
-    if (kv) fields[kv[1]] = scalar(kv[2]);
+    const kv = vaultCore.fieldLine(line);
+    if (kv) fields[kv.key] = scalar(kv.value);
   }
   return { fields, body: t.slice(m[0].length) };
+}
+
+// Issue #1052: one line of a decisions list, in linear time. The single patterns these replace took
+// cubic time on a long run of spaces before a lone line break, and froze Mako's main process.
+// -> { date, text, link } or null; a line with no words after its date is left out.
+const LINE_BREAK_RE = /[\n\r\u2028\u2029]/;
+function datedText(line, head) {
+  if (!head) return null;
+  const text = line.slice(head[0].length).trimEnd();
+  return text ? { date: head[1], text, link: '' } : null;
+}
+
+// The vault's rollup: "- <date> · <text>", with or without " · [[link]]" at its end.
+function rollupLine(line) {
+  const got = datedText(line, /^\s*-\s+(\d{4}-\d{2}-\d{2})\s+·\s+/.exec(line));
+  if (got && got.text.endsWith(']]')) {
+    // A link holds no "]", so it starts after the one before its own two; the first " · [[" wins.
+    const from = got.text.lastIndexOf(']', got.text.length - 3) + 1;
+    const sep = /\s·\s+(?=\[\[(?!\]\]))/.exec(got.text.slice(from));
+    if (sep) {
+      const at = from + sep.index;
+      got.link = got.text.slice(at + sep[0].length);
+      got.text = got.text.slice(0, at).trimEnd();
+    }
+  }
+  return got && !LINE_BREAK_RE.test(got.text) ? got : null;
+}
+
+// The repository's log: "## <date>: <title>".
+function logHeading(line) {
+  const got = datedText(line, /^##\s+(\d{4}-\d{2}-\d{2}):\s+/.exec(line));
+  return got && !LINE_BREAK_RE.test(got.text) ? got : null;
 }
 
 function localDate(d) {
@@ -349,11 +381,11 @@ function createVaultKnows(deps) {
     if (r.ok) {
       for (const line of r.text.split(/\r?\n/)) {
         if (/^\s*-\s*~~/.test(line)) continue; // struck: replaced by a newer decision
-        const m = /^\s*-\s+(\d{4}-\d{2}-\d{2})\s+·\s+(.+?)(?:\s+·\s+(\[\[[^\]]+\]\]))?\s*$/.exec(line);
+        const m = rollupLine(line);
         if (!m) continue;
-        const note = m[3] ? /^\[\[([^\]|]+)/.exec(m[3]) : null;
+        const note = m.link ? /^\[\[([^\]|]+)/.exec(m.link) : null;
         const noteRel = note ? `${note[1].trim()}.md` : null;
-        out.push({ date: m[1], text: clean(plainLinks(m[2])), source: 'vault', link: serve(noteRel && safeRel(noteRel) ? noteRel : rollup) });
+        out.push({ date: m.date, text: clean(plainLinks(m.text)), source: 'vault', link: serve(noteRel && safeRel(noteRel) ? noteRel : rollup) });
       }
     } else if (!r.missing) {
       problems.push({ file: rollup, detail: r.detail });
@@ -364,8 +396,8 @@ function createVaultKnows(deps) {
       try {
         const text = fs.readFileSync(repoFile, 'utf8');
         for (const line of text.split(/\r?\n/)) {
-          const m = /^##\s+(\d{4}-\d{2}-\d{2}):\s+(.+?)\s*$/.exec(line);
-          if (m) out.push({ date: m[1], text: clean(m[2]), source: 'repo', link: serve('repo:docs/DECISIONS.md') });
+          const m = logHeading(line);
+          if (m) out.push({ date: m.date, text: clean(m.text), source: 'repo', link: serve('repo:docs/DECISIONS.md') });
         }
       } catch (e) {
         problems.push({ file: 'docs/DECISIONS.md', detail: errCode(e) });
@@ -420,11 +452,11 @@ function createVaultKnows(deps) {
       const { body } = frontMatter(r.text);
       let inUnsure = false;
       for (const raw of body.split(/\r?\n/)) {
-        const h = /^#{1,6}\s+(.+?)\s*$/.exec(raw);
-        if (h) { inUnsure = /^unsure\b/i.test(h[1]); continue; }
-        const bullet = /^\s*[-*]\s+(.+)$/.exec(raw);
-        const text = bullet ? bullet[1] : raw;
-        if ((inUnsure && bullet) || /\bnot verified\b/i.test(raw)) {
+        const h = vaultCore.headingName(raw, /^#{1,6}\s+/.exec(raw));
+        if (h !== null) { inUnsure = /^unsure\b/i.test(h); continue; }
+        const bullet = vaultCore.bulletText(raw);
+        const text = bullet === null ? raw : bullet;
+        if ((inUnsure && bullet !== null) || /\bnot verified\b/i.test(raw)) {
           const t = clean(plainLinks(text));
           if (t) out.push({ text: t, link: serve(rel) });
           if (out.length >= MAX_UNSURE) break;
@@ -582,4 +614,5 @@ module.exports = {
   REASON, BRIEFS_DIR, SUMMARIES_DIR, TOPICS_DIR, APP_REPO, DEFAULT_PROJECT,
   MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, OVERVIEW_BUDGET_MS, RECENT_NOTES,
   createVaultKnows, projectFromConfig, projectFromDefaultConfig, obsidianUri, frontMatter, clean, plainLinks, localDate,
+  rollupLine, logHeading, // for app/vault-line-readers-linear.test.js
 };
