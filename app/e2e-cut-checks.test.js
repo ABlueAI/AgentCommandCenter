@@ -9,7 +9,7 @@
 //      and BLUE-CHECKLIST.md names the scenario beside each step it covers;
 //   4. CI runs every scenario on Windows with a timeout, after S72's smoke, and deploys the agent roles
 //      before `npm test` (checklist step 74);
-//   5. the stub claude records its arguments and refuses to run without its log;
+//   5. the stub claude records its arguments and what is typed to it, and refuses to run without its log;
 //   6. the window icon file is unchanged since S74 pinned it (checklist step 45; the taskbar itself is not
 //      something a runner can see).
 // The scenarios themselves launch Electron, so they run in CI's E2E job, not here.
@@ -190,6 +190,9 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
   const rowScenarios = SCENARIOS.filter((s) => Array.isArray(s.rows) && s.rows.length > 0);
   assert(rowScenarios.some((s) => s.id === 'merge-history-after-restart' && s.rows.join() === 'S62'),
     'S62 has its running-app scenario, merge-history-after-restart');
+  assert(rowScenarios.some((s) => s.id === 'type-to-a-pane' && s.rows.join() === 'S74'
+    && s.run.toString().includes('keyboard.type') && s.run.toString().includes('calls.typed()')),
+    'S74 has its typing scenario, type-to-a-pane, which types by key presses and reads what the stub received');
   for (const s of rowScenarios) {
     for (const row of s.rows) {
       const line = plan.split('\n').find((l) => l.startsWith(`| ${row} |`)) || '';
@@ -322,6 +325,18 @@ process.stdout.write('\nthe stub claude\n');
   try { line = JSON.parse(fs.readFileSync(log, 'utf8').trim()); } catch { /* reported below */ }
   assert(line && line.argv.join(' ') === '--permission-mode plan --session-id abc', 'it records its arguments as one JSON line');
   assert(line && fs.realpathSync(line.cwd) === fs.realpathSync(tmp), 'it records the folder it was started in');
+  // S74's type-to-a-pane: what is typed into the stub's pane lands in the log's .typed twin, one JSON
+  // line per typed line (CRLF or LF), never in the start log a scenario counts calls from.
+  const log2 = path.join(tmp, 'claude2.log');
+  const typedRun = spawnSync(process.execPath, [stub, '--session-id', 'def'],
+    { env: Object.assign({}, env, { MAKO_E2E_CLAUDE_LOG: log2 }), cwd: tmp, encoding: 'utf8', timeout: 3000, input: 'first line\r\nsecond line\n' });
+  let typedLines = [];
+  try { typedLines = fs.readFileSync(`${log2}.typed`, 'utf8').trim().split('\n').map((l) => JSON.parse(l).text); } catch { /* reported below */ }
+  assert(JSON.stringify(typedLines) === JSON.stringify(['first line', 'second line']), `it records each typed line once in its .typed log (${JSON.stringify(typedLines)})`);
+  let startLines = [];
+  try { startLines = fs.readFileSync(log2, 'utf8').trim().split('\n'); } catch { /* reported below */ }
+  assert(startLines.length === 1, `and its start log still holds only its one start line (${startLines.length})`);
+  assert(/stub got "first line"/.test(typedRun.stdout || '') && /stub got "second line"/.test(typedRun.stdout || ''), 'and it answers each typed line in its pane');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

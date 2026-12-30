@@ -29,7 +29,12 @@ Method:
    text, then the comments you can see in order, each with its author's display name and score if
    shown. Quote the page's words; do not summarise them away. At the end, list what you could not
    see (collapsed comments, "load more" links, images).
-4. Stop and say the report is ready.
+   A very long page is cut: the snapshot then ends with a notice that starts `[OUTPUT TRUNCATED`.
+   When you see it, put this line first in the report, above the URL:
+   "This page was cut: the report holds only its first part."
+   Name the last comment or heading you could read, and list the rest of the page under what you
+   could not see.
+4. Stop and say the report is ready. If the page was cut, say so in the same message.
 
 Rules:
 - Read only. You have no tool to click, type, fill forms, sign in or run code, and you never ask for

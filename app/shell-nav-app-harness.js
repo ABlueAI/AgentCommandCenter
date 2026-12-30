@@ -333,6 +333,17 @@ async function scenarioSettingsAndOldLayout() {
     out.glowAfterRefusal = [shell.getState().sharkGlow.strength, glowStrength && glowStrength.value];
     document.getElementById('makoSharkGlowReset').click();
     out.glowAfterReset = shell.getState().sharkGlow;
+    // S81: the colour family: a real pick in the list sets the look, puts the glow controls to its
+    // own glow, and saves both; Reset the glow then gives that look's glow.
+    if (colourSel) { colourSel.value = 'orion'; colourSel.dispatchEvent(new Event('change')); }
+    out.lookAfter = [shell.getState().sharkLook, shell.getState().sharkGlow, colourSel && colourSel.value];
+    out.lookGlowInputs = [glowHot && glowHot.value, document.getElementById('makoSharkGlowDeep').value, glowStrength && glowStrength.value];
+    out.lookStatus = document.getElementById('makoSharkLookStatus').textContent;
+    if (glowStrength) { glowStrength.value = '40'; glowStrength.dispatchEvent(new Event('change')); }
+    document.getElementById('makoSharkGlowReset').click();
+    out.lookGlowAfterReset = shell.getState().sharkGlow;
+    out.lookRefused = shell.setSharkLook('blend');
+    out.lookAfterRefusal = [shell.getState().sharkLook, colourSel && colourSel.value];
     out.escPrevented = t.key('Escape');
     out.viewAfterEsc = t.root().view;
     out.focusAfterEsc = document.activeElement && document.activeElement.id;
@@ -475,22 +486,27 @@ async function scenarioTopBar() {
 async function scenarioBuildModeWidth() {
   const nowS = Math.floor(Date.now() / 1000);
   control.usage = { ok: true, state: 'ok', capturedAt: Date.now(), fiveHour: { usedPercentage: 95, resetsAt: nowS + 7200 }, sevenDay: { usedPercentage: 95, resetsAt: nowS + 3 * 86400 } };
+  // End days in this year (the short label, no year) and one in next year (the widest label, with
+  // its year), from the real clock the switch reads, so the check holds in any year.
+  const y = new Date().getFullYear();
   const modes = {
-    full_tilt: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-30', line: 'Full tilt until 2026-12-30', notice: null, lanes: 6 },
-    off: { ok: true, mode: 'off', label: 'Off', ends: '2026-12-26', line: 'Off until 2026-12-26', notice: null, lanes: 0 },
+    full_tilt: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: `${y}-12-30`, line: `Full tilt until ${y}-12-30`, notice: null, lanes: 6 },
+    off: { ok: true, mode: 'off', label: 'Off', ends: `${y}-12-26`, line: `Off until ${y}-12-26`, notice: null, lanes: 0 },
+    full_tilt_next: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: `${y + 1}-12-30`, line: `Full tilt until ${y + 1}-12-30`, notice: null, lanes: 6 },
   };
+  const wants = { full_tilt: 'Full tilt to Dec 30', off: 'Off to Dec 26', full_tilt_next: `Full tilt to Dec 30, ${y + 1}` };
   control.buildMode = modes.full_tilt;
   await open('buildModeWidth', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' }, null, ['D:\\Workspace\\AgentCommandCenter']);
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const out = { sizes: [] };
   for (const width of [1280, 1306, 1600]) {
     win.setContentSize(width, 900);
-    for (const mode of ['full_tilt', 'off']) {
+    for (const mode of ['full_tilt', 'off', 'full_tilt_next']) {
       control.buildMode = modes[mode];
       const m = await run(`(async () => {
         const t = window.__t;
         window.dispatchEvent(new Event('focus'));
-        const want = ${JSON.stringify(mode === 'full_tilt' ? 'Full tilt to Dec 30' : 'Off to Dec 26')};
+        const want = ${JSON.stringify(wants[mode])};
         const btn = () => document.getElementById('makoBuildMode');
         const textOk = await t.waitFor(() => btn() && btn().textContent === want, 5000);
         const warnOk = await t.waitFor(() => document.getElementById('usagePanel').classList.contains('usage-warn'), 5000);

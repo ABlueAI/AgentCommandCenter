@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('node:vm');
+const { stripComments } = require('../test-helpers/strip-comments');
 const { createClipboardConsumer, pastePolicyFor, createOscClipboardRefusal, OSC_REFUSAL_LOG_GAP_MS } = require('./clipboard-consumer');
 const { CLIPBOARD_CHAR_LIMIT } = require('../clipboard-ipc');
 const { Terminal } = require('./vendor/xterm');
@@ -301,8 +302,9 @@ function harness(opts) {
   }
   {
     // preload exposes ONLY invoke wrappers; no Electron clipboard import. Strip comments
-    // before ABSENCE checks so an explanatory comment can't trip a "must not contain" test.
-    const preloadCode = preload.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    // before ABSENCE checks so an explanatory comment can't trip a "must not contain" test. The
+    // shared strip keeps strings whole, so a '//' or '/*' inside one hides no code (#1011).
+    const preloadCode = stripComments(preload);
     assert(!/require\('electron'\)[^\n]*clipboard/.test(preloadCode),
       'preload.js no longer destructures clipboard from Electron');
     assert(preload.includes("clipboardRead: () => ipcRenderer.invoke('clipboard-read')")
