@@ -2679,6 +2679,14 @@ function startBrainStage() {
   window.addEventListener('keydown', (e) => {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
+  // S80: the workers that wait for others, on a card above the conversation (brain-waiting-lanes.js).
+  const waitingLog = (reason, e) => appendLog(`[brain] REFUSED: the waiting workers' card (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`);
+  try {
+    window.ccBrainWaitingLanes.start({
+      doc: document, logHost: brainStage.convoLogHost, read: () => cc.composerWaitingRead(), log: waitingLog,
+      onScreen: brainStageOnScreen, every: (fn, ms) => setInterval(fn, ms), onShown: (fn) => window.addEventListener('mako-shell-change', fn),
+    });
+  } catch (e) { waitingLog('not-started', e); }
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);

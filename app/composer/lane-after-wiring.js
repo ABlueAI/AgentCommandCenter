@@ -9,7 +9,7 @@
 //   lanes.openPane(id), closePane(id)  a Composer pane that may (or may no longer) have lanes started
 //   lanes.tick()            after the core's own tickWatch(); never rejects
 //   lanes.stop()            no lane starts by itself any more
-//   lanes.view()            lane-after.js view()
+//   lanes.view()            lane-after.js view(), each with its plan's task_id: what the brain tab's card shows
 //
 // What it adds to lane-after.js, for lanes with `after` only:
 //   - A lane starts by itself only while the Composer pane that planned it is open and connected. Once
@@ -48,6 +48,7 @@ function createLaneAfterWiring(deps) {
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const open = new Set(); // Composer pane ids that hold a token
   const tiers = new Map(); // key -> tier, of every planned lane with `after`
+  const tasks = new Map(); // plan_id -> task_id, of every plan with such a lane
   const failed = new Set(); // keys whose last launch failed, until Blue acts
   const phrased = new Set(); // Tier 3 keys whose phrase approval was already passed on
 
@@ -100,7 +101,11 @@ function createLaneAfterWiring(deps) {
   function onEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.type === 'plan_proposed' && ev.plan && Array.isArray(ev.plan.lanes)) {
-      for (const l of ev.plan.lanes) if (Array.isArray(l.after) && l.after.length) tiers.set(keyOf(ev.plan_id, l.lane_id), l.tier);
+      for (const l of ev.plan.lanes) {
+        if (!Array.isArray(l.after) || !l.after.length) continue;
+        tiers.set(keyOf(ev.plan_id, l.lane_id), l.tier);
+        tasks.set(ev.plan_id, ev.plan.task_id);
+      }
     } else if (ev.type === 'approved' && Array.isArray(ev.lanes)) {
       for (const id of ev.lanes) failed.delete(keyOf(ev.plan_id, id));
     }
@@ -133,7 +138,7 @@ function createLaneAfterWiring(deps) {
       try { notePhrases(); } catch (e) { d.appLog(`[composer] lane-after could not run (${why(e)})`); }
       return after.tick();
     },
-    view: () => after.view(),
+    view: () => after.view().map((v) => ({ ...v, task_id: tasks.get(v.plan_id) || null })),
   };
 }
 

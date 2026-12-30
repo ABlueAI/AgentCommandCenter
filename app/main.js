@@ -3607,6 +3607,8 @@ const composerApp = createComposerApp({
 // label, not a channel). Neither takes an argument from the renderer.
 handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
 handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
+// S80: the workers that wait for others (composer/lane-after-wiring.js); read-only, for renderer/brain-waiting-lanes.js.
+handleTrustedIpc('composer-waiting-read', () => composerApp.lanesAfter());
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));

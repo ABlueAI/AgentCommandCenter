@@ -652,6 +652,29 @@ async function scenarioAway() {
   await park();
   return out;
 }
+// S80: the workers that wait for others, on the brain tab's card.
+let waitingLanes = [];
+async function scenarioWaiting() {
+  const NOTE = 'It starts without the work of build: that work is not in its folder yet.';
+  waitingLanes = [
+    { caller_id: 'mako-1', plan_id: 'plan-1', lane_id: 'tests', task_id: 'login-page', state: 'waiting', reason: 'build has not finished', note: NOTE },
+    { caller_id: 'mako-1', plan_id: 'plan-1', lane_id: 'docs', task_id: 'login-page', state: 'not_started', reason: 'not started: build failed <img src=x onerror="window.__waitXss=1">', note: NOTE },
+  ];
+  await open('waiting', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  await run(`window.__t.waitFor(() => document.querySelector('[data-kind="waiting-workers"]'))`);
+  out.shown = await run(`window.__t.shown('[data-kind="waiting-workers"]')`);
+  out.text = await run(`document.getElementById('makoWaitingWorkers').textContent`);
+  await run(`document.querySelector('[data-kind="waiting-workers"]').scrollIntoView({ block: 'center' })`);
+  await shot('waiting-workers');
+  for (let i = 0; i < 5 && await run(`!!document.querySelector('[data-waiting-lane="docs"]')`); i++) { await realClick('[data-waiting-lane="docs"] [data-action="hideWaiting"]'); await sleep(200); }
+  out.afterHide = await run(`document.getElementById('makoWaitingWorkers').textContent`);
+  waitingLanes = [];
+  out.gone = await run(`window.__t.waitFor(() => document.getElementById('makoWaitingWorkers').textContent === '')`);
+  out.xss = await run('window.__waitXss === 1');
+  await park();
+  return out;
+}
 async function scenarioKnows() {
   makeKnowsVault();
   // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
@@ -790,6 +813,7 @@ app.whenReady().then(async () => {
     saveVaultDir: () => {},
     chooseFolder: async () => null,
   });
+  ipcMain.handle('composer-waiting-read', () => waitingLanes);
   ipcMain.handle('knows-read', (e, what) => knowsIpc.handleRead(e, what));
   ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
   ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
@@ -810,6 +834,10 @@ app.whenReady().then(async () => {
   // On its own, before the others: the Activity list with the brain tab hidden.
   try { scenarios.away = await scenarioAway(); progress('away: done'); }
   catch (e) { fatal = { scenario: 'away', error: String((e && e.message) || e) }; progress(`away: FAILED ${fatal.error}`); }
+  if (!fatal) {
+    try { scenarios.waiting = await scenarioWaiting(); progress('waiting: done'); }
+    catch (e) { fatal = { scenario: 'waiting', error: String((e && e.message) || e) }; progress(`waiting: FAILED ${fatal.error}`); }
+  }
   const watchdog = setTimeout(() => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);

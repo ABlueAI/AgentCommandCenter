@@ -223,6 +223,8 @@ runs it right after each tick of the lane watch that ran.
 - `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
   `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
   other lane's work yet (PR #1025).
+- The brain tab reads the same list, each entry with its plan's `task_id`, through `composer-waiting-read` (read-only, no
+  arguments, sender checked) and draws it on one card (`renderer/brain-waiting-lanes.js`). The card starts nothing.
 
 ## The six-call adapter
 

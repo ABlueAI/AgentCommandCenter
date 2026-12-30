@@ -18,6 +18,7 @@ const { createSecretMasker } = require('./llm-guard/secrets');
 const { createEventLog } = require('./event-log');
 const { SERVER_NAME } = require('./dispatch-server');
 const buildMode = require('../build-mode');
+const { readWaiting } = require('../renderer/brain-waiting-lanes');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -119,6 +120,7 @@ async function main() {
     await c.call('start_pane', { plan_id: id, lane_id: 'a' });
     await r.tick();
     assert(r.launches.join() === 'a' && r.lane('b').state === 'waiting' && r.after().length === 1, 'the second lane waits, and Blue\'s event says so once');
+    assert(r.lane('b').task_id === 'task-a' && readWaiting(r.app.lanesAfter()).lanes[0].task === 'task-a', 'the brain tab\'s card can read it, with its task');
     r.end('a', 'done');
     await r.tick();
     assert(r.launches.join() === 'a,b', 'the first ended done: the next tick starts the second, with no call from the Composer');

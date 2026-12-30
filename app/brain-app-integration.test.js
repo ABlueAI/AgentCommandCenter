@@ -55,6 +55,14 @@ if (!report) {
 assert(report.ok === true, `every scenario ran (fatal: ${JSON.stringify(report.fatal)})`);
 const S = (report.scenarios || {}).stage || {};
 
+process.stdout.write('\nS80: workers that wait for others\n');
+const WW = (report.scenarios || {}).waiting || {};
+assert(WW.shown === true && /tests \(on login-page\) waits: build has not finished\./.test(WW.text || '') && /docs \(on login-page\) can't start yet: build failed <img src=x/.test(WW.text || ''), 'the card names each one and why, as text only');
+assert(/starts without the work of build/.test(WW.text || ''), 'and says it does not get the other one\'s work yet');
+eq(WW.xss, false, 'no script ran from a reason');
+assert(!/docs/.test(WW.afterHide || 'docs') && /tests/.test(WW.afterHide || ''), 'Hide takes away that line only');
+eq(WW.gone, true, 'and once none waits, the card leaves by itself');
+
 process.stdout.write('\nthe stage: nodes from live panes, more urgent higher\n');
 assert(S.mounted === true, 'stage, conversation and right panel are mounted in the brain frame');
 assert(/No live tasks/.test(S.emptyText || ''), 'with no panes the stage says so');

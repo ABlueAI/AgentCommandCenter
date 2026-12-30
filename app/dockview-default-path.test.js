@@ -66,7 +66,8 @@ const mainSrc = read('main.js');
 const preloadSrc = read('preload.js');
 const appSrc = read('renderer', 'app.js');
 const appCode = stripComments(appSrc);
-const indexSrc = read('renderer', 'index.html');
+// S80: brain-waiting-lanes.js is not in the script count below; its own test pins that it loads once.
+const indexSrc = read('renderer', 'index.html').replace('<script src="brain-waiting-lanes.js"></script>', '');
 const cssSrc = read('renderer', 'styles.css');
 const adapterSrc = read('renderer', 'dockview-prototype.js');
 const adapterCode = stripComments(adapterSrc);
