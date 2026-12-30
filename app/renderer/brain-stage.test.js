@@ -1650,6 +1650,10 @@ function await_(...fns) { steps.push(...fns); }
     m.update(all(['working', 'working', 'working', 'working']));
     m.update(all(['attention', 'attention', 'attention', 'attention']));
     eq(last(), 'Task a: Needs you. Task b: Needs you. Task c: Needs you. 1 more agent changed, 1 needs you.', 'the count says how many of the rest need Blue');
+    m.update(all(['working', 'working', 'working', 'working']));
+    const mixed = all(['idle', 'turn ended', 'working', 'working']); mixed[1].receiptOutcome = 'failed';
+    m.update(mixed);
+    assert(/^Task b: Failed\. Task a: /.test(last()), `a failed turn is said before a routine change (got ${last()})`);
   }
   // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
   process.stdout.write('\nActivity list\n');
