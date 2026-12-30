@@ -11,14 +11,14 @@
 //   3. the folder is back and Look again is pressed: the line goes, the chosen project and its agent
 //      show, and the row offers Resume, without a restart;
 //   4. the folder goes away while Mako is open (⟳): the same line, the same choice kept; Choose folder
-//      takes the place it was moved to, and then the old place again;
+//      takes the place it was moved to, with the same project chosen, and then the old place again;
 //   5. Resume starts Claude in the agent's folder with that session.
-// Planted: a Mako that forgets the project and says nothing on screen, as `main` did, which the same
-// checks must notice.
+// Planted: a Mako that forgets the project and says nothing on screen (two of `main`'s faults), which
+// the same checks must notice.
 //
 // Off Windows a stand-in for PowerShell starts the panes. Not covered: a real drive pulled out (a
 // renamed folder stands in for it), a folder that is there but can't be read, a pane still running
-// when its folder goes.
+// when its folder goes, Windows' own folder window (its answer is given in its place).
 
 const fs = require('fs');
 const path = require('path');
@@ -45,10 +45,10 @@ function problems(S) {
   need(S.back.line === '', 'line-stays');
   need(S.back.resume === 1, 'resume-still-refused');
   if (S.planted) return out;
-  need(says(S.still.line) && /still not there/.test(S.still.notice), 'click-unanswered');
+  need(says(S.still.line) && /still can't open/.test(S.still.notice), 'click-unanswered');
   need(says(S.midRun.line) && S.midRun.saved === S.chosen, 'gone-while-open');
-  need(S.moved.line === '' && S.moved.projects === 2 && S.moved.root === S.awayRoot, 'moved-folder');
-  need(S.returned.line === '' && S.returned.projects === 2 && S.returned.root === S.root, 'moved-back');
+  need(S.moved.line === '' && S.moved.projects === 2 && S.moved.root === S.awayRoot && S.moved.repo === path.join(S.awayRoot, 'beta'), 'moved-folder');
+  need(S.returned.line === '' && S.returned.projects === 2 && S.returned.root === S.root && S.returned.repo === S.chosen, 'moved-back');
   need(S.resumed && S.resumed.cwd === S.agentDir && S.resumed.id === S.sessionId, 'resume-lost');
   need(Array.isArray(S.pageErrors) && S.pageErrors.length === 0, 'page-error');
   return out;
@@ -153,10 +153,12 @@ function scenario(S, planted) {
       await move(S.root, S.awayRoot);
       await m.page.click('#refresh');
       await until(async () => await line(m) !== '');
+      // Main's answer comes after any save sent before it, so a wrong save is in the file by now.
+      await m.page.evaluate(() => window.cc.getSettings());
       S.midRun = { line: await line(m), saved: ctx.readSettings().selectedRepo };
       // The folder window is Windows' own; its answer is given in its place.
       const answer = (dir) => m.app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
-      const now = async () => ({ line: await line(m), projects: await projects(m), root: ctx.readSettings().projectsRoot });
+      const now = async () => ({ line: await line(m), projects: await projects(m), repo: await repo(m), root: ctx.readSettings().projectsRoot });
       await answer(S.awayRoot);
       await press(m, 'Choose folder');
       await until(async () => await projects(m) === 2);

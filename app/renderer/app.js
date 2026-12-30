@@ -1786,8 +1786,10 @@ async function offerResume() {
   recheckResumeOffer = async () => {
     let again = null;
     try { again = await cc.sessionResumeOffer(); } catch { again = null; }
-    if (again && again.ok === true) resumeView.recheck(again.rows);
-    else appendLog(`[resume] could not check the offered panes' folders again: ${(again && again.error) || 'ipc-rejected'}\n`);
+    if (again && again.ok === true) { resumeView.recheck(again.rows); return true; }
+    appendLog(`[resume] could not check the offered panes' folders again: ${(again && again.error) || 'ipc-rejected'}\n`);
+    if (shell) shell.showNotice('Mako could not check the panes to resume. Press ⟳ to try again. Details in Logs.', 6000);
+    return false;
   };
 }
 
@@ -3510,14 +3512,19 @@ function showProjectsFolderLost(root, error) {
   };
   line.append(words, button('Look again', async () => {
     await refreshRepos();
-    if (projectsFolderLost && shell) shell.showNotice('Mako looked again: the projects folder is still not there.', 6000);
+    if (!projectsFolderLost) return;
+    const still = "Mako looked again and still can't open the projects folder. Details in Logs.";
+    appendLog(`[repositories] ${still}\n`);
+    if (shell) shell.showNotice(still, 6000);
   }), button('Choose folder', () => $('#changeRoot').click()));
   host.append(line);
 }
 // True from a failed look at the projects folder until the next one that works.
 let projectsFolderLost = false;
-// Set by offerResume(): asks main again which offered panes have their folder.
+// Set by offerResume(): asks main again which offered panes have their folder; true once it answered.
+// Owed from a lost projects folder until it did, so a failed check is made again at the next refresh.
 let recheckResumeOffer = null;
+let resumeRecheckOwed = false;
 
 async function refreshRepos() {
   const generation = repoChangeGeneration;
@@ -3528,8 +3535,8 @@ async function refreshRepos() {
   if (!Array.isArray(response?.repos)) { appendLog('[repositories] list refused: invalid response\n'); return; }
   const { repos, selectedRepo } = response;
   showProjectsFolderLost(response.root, response.error);
-  const cameBack = projectsFolderLost && !response.error;
   projectsFolderLost = !!response.error;
+  if (projectsFolderLost) resumeRecheckOwed = true;
   const sel = $('#repoSelect');
   sel.innerHTML = '';
   if (repos.length === 0) {
@@ -3547,14 +3554,16 @@ async function refreshRepos() {
     o.textContent = r.split(/[\\/]/).pop();
     sel.appendChild(o);
   }
-  const repo = repos.includes(selectedRepo) ? selectedRepo : (repos[0] || '');
+  // Not at its old place: the projects folder was moved or chosen anew, so the project of the same name.
+  const folderName = (p) => String(p || '').split(/[\\/]/).pop();
+  const repo = repos.includes(selectedRepo) ? selectedRepo
+    : (repos.find((r) => folderName(r) === folderName(selectedRepo)) || repos[0] || '');
   sel.value = repo;
-  // A folder Mako couldn't look into says nothing about Blue's choice, so the saved project stays.
-  await onRepoChange(repo, { save: !response.error });
-  if (cameBack && recheckResumeOffer) await recheckResumeOffer();
+  await onRepoChange(repo);
+  if (resumeRecheckOwed && !projectsFolderLost && recheckResumeOffer) resumeRecheckOwed = !await recheckResumeOffer();
 }
 
-async function onRepoChange(repo, { save = true } = {}) {
+async function onRepoChange(repo) {
   const generation = ++repoChangeGeneration;
   const github = $('#openGithub');
   if (repo !== state.repo) {
@@ -3578,7 +3587,8 @@ async function onRepoChange(repo, { save = true } = {}) {
   const agents = refreshAgents();
   // Saving the selection must not hold up repository data or startup's control wiring.
   // savePreference logs and shows its own failure, so nothing here waits on it.
-  if (save) void savePreference('selectedRepo', repo, 'the selected repository');
+  // A projects folder Mako couldn't look into says nothing about Blue's choice, so the saved one stays.
+  if (repo || !projectsFolderLost) void savePreference('selectedRepo', repo, 'the selected repository');
   let url = '';
   try {
     if (repo) url = await cc.repoGithubUrl(repo);

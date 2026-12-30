@@ -99,6 +99,9 @@ async function testChoices() {
   v.render([row({ sessionId: 'd', worktreeMissing: true }), row({ sessionId: 'e' })]);
   v.recheck([row({ sessionId: 'd' }), row({ sessionId: 'dealt-with' })]);
   assert(v.rows().map((r) => r.sessionId).join() === 'd,e' && host.all('BUTTON').filter((b) => b.textContent === 'Resume').length === 2, 'a row whose folder is back offers Resume again, and no other row appears');
+  v.recheck([row({ sessionId: 'e', worktreeMissing: true })]);
+  v.recheck(null);
+  assert(v.rows().length === 2 && host.all('BUTTON').map((b) => b.textContent).join('|') === 'Not now|Resume|Start fresh|Dismiss', 'a row whose folder went offers only Dismiss; no answer changes nothing');
 
   v.render([row({ sessionId: 'keep' })]);
   await btn('Start fresh').onclick();

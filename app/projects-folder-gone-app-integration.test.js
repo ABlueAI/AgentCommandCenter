@@ -39,7 +39,7 @@ async function main() {
     ['other-project-after', 'the chosen project and its agent show again'],
     ['resume-still-refused', 'the pane can be resumed, without a restart'],
     ['gone-while-open', 'the folder goes while Mako is open: the same line, the same choice kept'],
-    ['moved-folder', 'Choose folder takes the place it was moved to'],
+    ['moved-folder', 'Choose folder takes the place it was moved to, with the same project chosen'],
     ['moved-back', 'and the old place again'],
     ['resume-lost', 'Resume starts Claude in the agent\'s folder with that session'],
     ['page-error', 'no uncaught error in the page'],

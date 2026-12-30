@@ -226,7 +226,8 @@ starts the same application with `--classic-layout`.
   folder does not exist", or "could not be read" with the error code, or the error's
   own words when it has no code) (`app/main.js`, `list-repos`). A line across the top
   names the folder too, with **Look again** (for a drive you have just connected) and
-  **Choose folder**; the project you had chosen stays saved. An empty dropdown on a
+  **Choose folder**; the project you had chosen is chosen again, by its name if the
+  folder was moved. An empty dropdown on a
   new machine almost always means the projects root is wrong, not that the app is broken.
 - The **Quick Links** group renders its seeded destinations, exactly
   **Starboard Platform** and **Outlook Web** (`app/quick-links-policy.js`, `DEFAULT_LABELS`).
