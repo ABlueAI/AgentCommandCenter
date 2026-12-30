@@ -703,7 +703,12 @@ async function openInAppTerminal(opts = {}) {
     disableStdin: true,
     // Route OSC 8 through the same app policy as detected text links, including rejected schemes.
     linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: true },
+    // Windows' console layer (ConPTY) keeps the top of its screen where it is when a pane gets higher.
+    // Without this xterm moves scrolled-back lines onto the screen instead, and ConPTY then writes over
+    // them (pane-resize-app-integration.test.js). Claude Video Scout's pane has no console behind it.
+    windowsPty: typeof cc.windowsBuild !== 'number' || claudeVideoScout ? {} : { backend: 'conpty', ...(cc.windowsBuild ? { buildNumber: cc.windowsBuild } : {}) },
   });
+  if (cc.windowsBuild === 0 && !claudeVideoScout) appendLog(`[terminal ${id}] the build of Windows could not be read; long lines may wrap wrongly when this pane changes width\n`);
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openTerminalLink));
