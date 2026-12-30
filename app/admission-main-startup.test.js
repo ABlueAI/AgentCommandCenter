@@ -900,6 +900,17 @@ const LEDGER = 'admission-ledger.json';
       const offer = await second.handled.get('session-resume-offer')(sender);
       assert(offer.ok === false && second.sent.some((line) => line.includes('session-memory-profile-in-use')),
         'the other window visibly refuses session recovery for the busy profile');
+      // S74: what the window's "Mako is already open" line hangs on: true only for a busy profile, never
+      // for a Resume offer refused for another reason (here: a session file that can't be read).
+      assert(second.handled.get('profile-in-use')(sender) === true, 'the other window is told that another Mako holds the profile');
+      const firstSender = { senderFrame: first.webContents.mainFrame, sender: first.webContents };
+      const sessionFile = path.join(userDataDir, 'session-memory.json');
+      const whole = fs.readFileSync(sessionFile);
+      fs.writeFileSync(sessionFile, '{');
+      const unread = await first.handled.get('session-resume-offer')(firstSender);
+      fs.writeFileSync(sessionFile, whole);
+      assert(unread.ok === false && first.handled.get('profile-in-use')(firstSender) === false,
+        'the window that holds the profile is not, also when its Resume offer was refused');
       const change = await second.handled.get('session-hygiene-done-when')(sender, sessionId, 'Done');
       assert(!change.ok && store.list().records[0].doneWhen === undefined,
         'the other window cannot edit the live profile’s session records');

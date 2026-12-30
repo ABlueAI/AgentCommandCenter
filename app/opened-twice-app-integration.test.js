@@ -29,19 +29,25 @@ async function run(planted) {
 async function main() {
   const S = await run(false);
   const found = problems(S);
+  const judged = [];
   for (const [name, label] of [
     ['second-says-nothing', 'the second window says on screen that Mako is already open, how far Pause all reaches, and what to do'],
+    ['logs-say-nothing', 'the second one\'s Logs say so too'],
+    ['line-went-away', 'the line is still there after Pause all and Resume all in the second'],
     ['first-says-something', 'the first window says nothing'],
     ['offer-never-answered', 'the second one asked what it may resume'],
     ['first-session-ended-on-record', 'the first one\'s running session stays open on record'],
     ['running-session-offered', 'the second one doesn\'t offer to resume a session that is still running'],
     ['a-setting-was-lost', 'a setting changed in each window: both are kept'],
-    ['pause-reach', 'Pause all in the first holds the first only, as the notice says'],
+    ['pause-reach', 'Pause all in the first holds the first only'],
+    ['pause-reach-back', 'Pause all in the second holds the second only, as the line says'],
     ['first-session-ended-when-second-closed', 'closing the second leaves the first one\'s session open on record'],
     ['typing-lost', 'the first one\'s agent still gets what is typed, once'],
-    ['resume-lost', 'after both are closed, the next Mako offers the first one\'s pane for Resume, and shows no notice'],
+    ['record-after-close', 'the first one\'s session is on record as open when Mako closed; the second one\'s is not on record'],
+    ['resume-lost', 'after both are closed, the next Mako offers one pane for Resume, and shows no line'],
     ['page-error', 'no uncaught error in either page'],
-  ]) assert(!found.includes(name), label, S);
+  ]) { judged.push(name); assert(!found.includes(name), label, S); }
+  assert(found.every((n) => judged.includes(n)), 'every problem has a line above', found);
 
   const P = await run(true);
   const noticed = problems(P);

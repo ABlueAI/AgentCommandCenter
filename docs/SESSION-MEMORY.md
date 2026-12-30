@@ -42,9 +42,6 @@ If the file can't be read (for example it was edited by hand and is no longer va
 exactly as it is, records nothing, and says so once in the Logs tab and the error banner. Panes still
 start. Delete or fix the file to start recording again.
 
-A second copy also says that Mako is already open in a line across the top of its window (S74), and that
-Pause all there stops only that window's agents. `app/opened-twice-app-integration.test.js` opens two.
-
 ## Limits
 
 - The record is the session Mako started. If you type `/clear` in the pane, or exit Claude and run
@@ -52,6 +49,9 @@ Pause all there stops only that window's agents. `app/opened-twice-app-integrati
   know about.
 - Claude Code deletes old transcripts after `cleanupPeriodDays` (30 days by default), so an old
   record may no longer resume. "Transcript retention" below says more.
+- Agents started in a second copy (or in one opened while the last one was still closing) can't be
+  resumed later, and Pause all there stops only its own agents. A line across the top of that window
+  says so for as long as it is open (S74; `app/opened-twice-app-integration.test.js` opens two).
 
 ## Resume or Start fresh (S09)
 
