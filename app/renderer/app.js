@@ -3182,7 +3182,10 @@ if (needsYouStrip) {
     e.preventDefault(); e.stopPropagation();
     const went = jumpToRedNode();
     if (went === true) return;
-    if (needsYouStrip.jumpNext() === null && brainStage && brainTabShowing()) brainStage.sayNobodyWaits(went === null);
+    // No red node: the strip may still hold an agent whose turn ended (Claude Code reminds about a
+    // minute later). It asks nothing, so it doesn't take Blue away from the brain tab.
+    const next = went === null ? needsYouStrip.jumpNext((id) => !brainStage.asksNothing(id)) : needsYouStrip.jumpNext();
+    if (next === null && brainStage && brainTabShowing()) brainStage.sayNobodyWaits(went === null);
   }, true);
   // Keep the waiting minutes current.
   setInterval(() => needsYouStrip.render(), 30000);

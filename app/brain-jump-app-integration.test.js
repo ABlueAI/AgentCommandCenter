@@ -4,8 +4,8 @@
 // S18: docs/COMPOSER-V1.md V7, "the jump key goes to the oldest red node", in the real renderer with
 // real F8 presses (brain-jump-app-harness.js; only main is replaced): on the brain tab F8 shows the
 // red node that has waited longest, with its card and the keyboard on it, then the next one; it
-// opens a folded repo, says when nothing waits, and sends nothing to any agent. A frozen view and
-// the control room keep the key's old meaning: the pane itself.
+// opens a folded repo, says when nothing waits (also when a finished agent only reminds), and sends
+// nothing to any agent. A frozen view and the control room keep the key's old meaning: the pane.
 //
 // Not covered: real agents; the old layout; a dialog open under F8.
 
@@ -59,6 +59,10 @@ eq(J.fresh, { before: 0, drawn: 0, focusId: c }, 'an agent that turned red befor
 process.stdout.write('\nwhere it still goes to the pane\n');
 eq(onPane(J.frozen), ['control', c], 'a frozen view may be out of date: F8 opens the pane that waits');
 eq([onPane(J.controlFrom), J.control], [['control', a], [['control', b], ['control', c]].sort()], 'in the control room it goes round the panes that wait, as before');
+
+process.stdout.write('\na finished agent that only reminds (the strip counts it, the stage shows "Turn ended")\n');
+eq([J.remindStrip, J.remind && J.remind.tab, J.remind && J.remind.terminal, J.remindSaid], [2, 'brain', null, 'Nothing is waiting on you.'], 'F8 stays on the brain tab and says so, also after a redraw');
+eq((J.remindUnknown || []).map(onPane), [['control', c], ['control', c]], 'one whose status is unknown may be asking: F8 opens its pane, and passes the finished one over');
 
 process.stdout.write('\nfailed and stalled agents, and faults\n');
 eq(J.failed, onNode(b), 'a failed agent is red, so F8 stops there');

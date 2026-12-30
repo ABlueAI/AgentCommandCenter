@@ -1771,6 +1771,12 @@
       else notice('The agent is in focus, but its node could not take the keyboard (node-missing).');
       return next.id;
     }
+    // Does the stage know that this agent asks nothing: "Turn ended" or "Queued"? False when its
+    // status is unknown, which the stage draws in the same place as "Queued".
+    function asksNothing(id) {
+      const x = st.tasks.find((t) => t.id === id);
+      return !!x && x.status !== 'unknown' && (x.state === 'ended' || x.state === 'idle');
+    }
     // What F8 says when it finds nobody. sure: false when the stage may be out of date. Both are
     // statements about now, so update() takes them down once they no longer hold.
     const NOBODY_WAITS = 'Nothing is waiting on you.';
@@ -1780,7 +1786,8 @@
     }
     function endNobody(tasks) {
       if (!st.nobody) return;
-      if (tasks.some((x) => x.status === 'attention' || (x.state === 'needs' && !st.paused)) || (st.nobody !== NOBODY_WAITS && !st.paused)) {
+      // On a frozen view the line speaks of panes that ask, so a failed or stalled one leaves it up.
+      if (tasks.some((x) => x.state === 'needs' && (!st.paused || (x.status !== 'failed' && !x.stalled))) || (st.nobody !== NOBODY_WAITS && !st.paused)) {
         if (findStatus.textContent === st.nobody) findStatus.textContent = '';
         st.nobody = '';
       }
@@ -1832,7 +1839,7 @@
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
-      jumpToRed, sayNobodyWaits,
+      jumpToRed, asksNothing, sayNobodyWaits,
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
       // result; an error is shown in the needs-you colour, with its reason.
       setShark: (info) => {

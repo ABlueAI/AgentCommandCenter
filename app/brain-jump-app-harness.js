@@ -163,6 +163,25 @@ async function scenario(out) {
   out.jumpFailed = await f8();
   await run(`brainStage.jumpToRed = window.__jump; true`);
   await brainTab();
+
+  // Claude Code's idle reminder: the status says attention, so the strip counts a and c, but the
+  // stage shows their turns as ended (as #1076's screen check does; stood in for here). F8 stays.
+  await run(`window.__reminds = new Set(${JSON.stringify([a, c])});
+    brainInputs = () => window.__inputs().map((p) => (window.__reminds.has(p.id) && p.status === 'attention' ? { ...p, status: 'turn ended' } : p)); true`);
+  await status(b, 'working'); await status(c, 'attention');
+  await nodeState(a, 'ended'); await nodeState(c, 'ended'); await nodeState(b, 'working');
+  await run(`brainStage.focusTask(null); true`);
+  out.remindStrip = await run('needsYouStrip.waiting().length');
+  out.remind = await f8();
+  await run('brainRefresh(); true');
+  out.remindSaid = await line();
+  // One that the stage can't read (status unknown) may be asking: the key still reaches its pane.
+  await run(`window.__reminds.delete(${JSON.stringify(c)}); window.__inputs2 = brainInputs;
+    brainInputs = () => window.__inputs2().map((p) => (p.id === ${JSON.stringify(c)} ? { ...p, status: 'unknown' } : p)); true`);
+  await nodeState(c, 'idle');
+  out.remindUnknown = [await f8(), (await brainTab(), await f8())];
+  await brainTab();
+  await run(`brainInputs = window.__inputs; true`);
   await status(a, 'working'); await status(b, 'working');
 
   // Asking, stalled and failed alike, in the stage's order; then folded by kind, from group to group.
