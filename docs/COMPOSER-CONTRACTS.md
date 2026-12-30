@@ -534,7 +534,8 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
   app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
   worker hears `answered: false` and the card stays up; a cancelled request stops waiting the same
-  way. One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
+  way. While a worker waits, Mako's Windows toast (held in quiet hours) and its taskbar badge show it
+  without the question's words (`worker-question-alert.js`). One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
   that, `ask` refuses until Blue answers one or the pane ends. The event log
   gets a `state` record that the pane asked Blue, without the worker's text. An `onEvent` that throws,
   or a question or option with no words in it, refuses the `ask` with the reason; a card the brain tab

@@ -109,6 +109,7 @@ const { createPaneStatusController } = require('./pane-status/pane-status-contro
 const { registerPaneStatusIpc, createPublishers } = require('./pane-status/pane-status-ipc');
 const { createPaneStatusNotifications } = require('./pane-status/pane-status-notifications');
 const { createNeedsYouTaskbar } = require('./needs-you-taskbar');
+const { createWorkerQuestionAlert } = require('./composer/worker-question-alert');
 const { isQuietSince } = require('./quiet-hours');
 const paneStatusDoc = require('./pane-status/pane-status-settings-doc');
 const paneStatusShim = require('./pane-status/pane-status-runtime-shim');
@@ -711,6 +712,10 @@ const paneStatusNotifications = createPaneStatusNotifications({
 // S19: the taskbar badge (a red overlay dot while any pane needs you). Quiet hours never hold it.
 const needsYouTaskbar = createNeedsYouTaskbar({
   platform: process.platform, getWindow: () => win, nativeImage, log: (line) => tlog(line),
+});
+// S80 part 2c (d): a Composer worker's question shows the same toast and badge (V7); it reads no question.
+const workerQuestionAlert = createWorkerQuestionAlert({
+  notifications: paneStatusNotifications, taskbar: needsYouTaskbar, log: (line) => tlog(line, 'error'),
 });
 // Canonical trusted entry document — the ONE definition shared by win.loadFile(), the
 // navigation lockdown, and the media-permission policy, so the three trust anchors can
@@ -3694,6 +3699,7 @@ const composerApp = createComposerApp({
     set: (fn, ms) => { const h = setInterval(fn, ms); if (h && typeof h.unref === 'function') h.unref(); return h; },
     clear: (h) => clearInterval(h),
   },
+  onWorkerQuestion: (event) => workerQuestionAlert.observe(event),
 });
 // S80 part 2, step 5: LLM Guard's "Try again" button and the warning's state, each on its own fixed
 // IPC call (never the name a warning's action carries: guard.js DETECTOR_DOWN_ACTION's `call` is a
