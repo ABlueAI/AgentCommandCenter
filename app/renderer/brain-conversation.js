@@ -126,7 +126,7 @@
           // V4b: certainty labels are passed on as the worker gave them, never upgraded.
           .map((c) => ({ text: str(c.text, 500), certainty: str(c.certainty, 20) }));
         const questions = (Array.isArray(r.open_questions) ? r.open_questions : []).map((q) => str(q, 500));
-        return Object.assign(base, {
+        return Object.assign(base, { failing }, {
           type: 'receipt', pane_id: e.pane_id, receipt_state: 'ok', outcome: r.outcome, claims, questions,
           text: `${e.pane_id}: ${r.outcome === 'done' ? 'done' : 'failed'} · ${files} file${files === 1 ? '' : 's'} changed · ${tests.length} test${tests.length === 1 ? '' : 's'}${failing ? `, ${failing} failing` : ''}`,
         });
@@ -541,6 +541,69 @@
     return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
   }
 
+  // ---- Finished work in one line (docs/DESIGN-BRIEF-1.1.md 4.1, item 5) ----------------------------
+
+  const FINISHED_NAMES = 4; // names on the line before "and 2 more"
+
+  // Finished with nothing for Blue to look at. A failure, a failing test or a question keeps its card.
+  function quietlyFinished(e) {
+    return isObj(e) && e.type === 'receipt' && e.receipt_state === 'ok' && e.outcome === 'done'
+      && e.failing === 0 && e.questions.length === 0;
+  }
+
+  function finishedLine(items) {
+    const times = new Map();
+    for (const e of items) times.set(e.pane_id, (times.get(e.pane_id) || 0) + 1);
+    const names = [...times].map(([id, n]) => (n > 1 ? `${id} (${n} times)` : id));
+    const more = names.length - FINISHED_NAMES;
+    // V4b: what a worker said it had not verified is never folded away unsaid.
+    const open = items.reduce((n, e) => n + e.claims.filter((c) => c.certainty === 'not_verified').length, 0);
+    return `${items.length} finished: ${names.slice(0, FINISHED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}${open ? ` · ${open} claim${open === 1 ? '' : 's'} not verified` : ''}`;
+  }
+
+  /**
+   * Two or more quiet finishes with no message from Blue or Mako between them become one entry, at
+   * the last one's place, holding their own entries. Every other entry stays as it is, in order.
+   */
+  function batchFinished(entries) {
+    const out = [];
+    let batch = [];
+    const close = () => {
+      if (batch.length > 1) {
+        const last = batch[batch.length - 1];
+        const first = new Set(batch.slice(0, -1));
+        const kept = out.filter((e) => !first.has(e));
+        kept[kept.indexOf(last)] = { type: 'finished', seq: last.seq, at: last.at, items: batch, text: finishedLine(batch) };
+        out.splice(0, out.length, ...kept);
+      }
+      batch = [];
+    };
+    for (const e of Array.isArray(entries) ? entries : []) {
+      if (e.type === 'message') close();
+      out.push(e);
+      if (quietlyFinished(e)) batch.push(e);
+    }
+    close();
+    return out;
+  }
+
+  function timedNode(doc, e, t) {
+    const node = e.type === 'finished' ? finishedNode(doc, e, t) : entryNode(doc, e);
+    node.setAttribute('data-seq', String(Number.isInteger(e.seq) ? e.seq : 0));
+    const when = entryTime(e.at, t);
+    if (when) node.appendChild(h(doc, 'time', 'mk-meta mk-convo-time', when, { datetime: str(e.at, 40), title: new Date(timeOf(e.at)).toLocaleString() }));
+    return node;
+  }
+  // The one line; a click opens the finished tasks' own cards under it.
+  function finishedNode(doc, e, t) {
+    const c = h(doc, 'div', 'mk-card mk-card-small', null, { 'data-entry': 'finished', 'data-items': e.items.map((i) => i.seq).join(' ') });
+    const d = h(doc, 'details', 'mk-finished');
+    d.appendChild(h(doc, 'summary', 'mk-meta', e.text));
+    for (const i of e.items) d.appendChild(timedNode(doc, i, t));
+    c.appendChild(d);
+    return c;
+  }
+
   /**
    * Draw the conversation's entries (from conversation()) as messages, small cards and lines, each
    * with its time (none on a line that isn't a log record) and its record's number (data-seq).
@@ -548,13 +611,7 @@
   function renderEntries(doc, entries, now) {
     const frag = h(doc, 'div', 'mk-convo-log', null, { role: 'log', 'aria-label': 'Conversation with Mako' });
     const t = Number.isFinite(now) ? now : Date.now();
-    for (const e of Array.isArray(entries) ? entries : []) {
-      const node = entryNode(doc, e);
-      node.setAttribute('data-seq', String(Number.isInteger(e.seq) ? e.seq : 0));
-      const when = entryTime(e.at, t);
-      if (when) node.appendChild(h(doc, 'time', 'mk-meta mk-convo-time', when, { datetime: str(e.at, 40), title: new Date(timeOf(e.at)).toLocaleString() }));
-      frag.appendChild(node);
-    }
+    for (const e of batchFinished(entries)) frag.appendChild(timedNode(doc, e, t));
     return frag;
   }
   function entryNode(doc, e) {
@@ -618,9 +675,30 @@
   // An entry's time is its last child. It is left out of the key: a new day changes only its words.
   function timeNode(n) { const last = n.children[n.children.length - 1]; return last && last.tagName === 'TIME' ? last : null; }
   function entryKey(n) {
+    // A log record never changes, so the finished line is known by the records it holds.
+    if (n.getAttribute('data-entry') === 'finished') return JSON.stringify(['finished', n.getAttribute('data-items')]);
     const t = timeNode(n);
     const text = t ? n.textContent.slice(0, n.textContent.length - t.textContent.length) : n.textContent;
     return JSON.stringify([n.getAttribute('data-seq'), n.getAttribute('data-entry'), text]);
+  }
+
+  function setTime(to, from) { if (to && from && to.textContent !== from.textContent) to.textContent = from.textContent; }
+  const itemsOf = (n) => (n.getAttribute('data-items') || '').split(' ').filter(Boolean);
+
+  // Bring a finished line already on screen up to date in place, so it stays open, and what Blue
+  // selected in it stays selected, when another task joins it or an old one leaves the log's tail.
+  function updateFinished(same, n) {
+    const [to, from] = [same.querySelector('details'), n.querySelector('details')];
+    const had = new Map(Array.from(to.children).slice(1).map((c) => [c.getAttribute('data-seq'), c]));
+    if (to.children[0].textContent !== from.children[0].textContent) to.children[0].textContent = from.children[0].textContent;
+    for (const c of Array.from(from.children).slice(1)) {
+      const mine = had.get(c.getAttribute('data-seq'));
+      if (mine) { setTime(timeNode(mine), timeNode(c)); had.delete(c.getAttribute('data-seq')); } else to.appendChild(c);
+    }
+    for (const c of had.values()) to.removeChild(c);
+    for (const a of ['data-seq', 'data-items']) same.setAttribute(a, n.getAttribute(a));
+    setTime(timeNode(same), timeNode(n));
+    return same;
   }
 
   /**
@@ -649,12 +727,16 @@
     let lastSeq = 0;
     for (const n of old.values()) lastSeq = Math.max(lastSeq, Number(n.getAttribute('data-seq')) || 0);
     const next = Array.from(node.children).map((n) => {
-      const k = entryKey(n);
+      let k = entryKey(n);
+      if (n.getAttribute('data-entry') === 'finished') {
+        const items = new Set(itemsOf(n));
+        for (const [ok, o] of old) if (itemsOf(o).some((s) => items.has(s))) { k = ok; break; }
+      }
       const same = old.get(k);
       if (!same) return n;
       old.delete(k);
-      const t = timeNode(same);
-      if (t && t.textContent !== timeNode(n).textContent) t.textContent = timeNode(n).textContent;
+      if (n.getAttribute('data-entry') === 'finished') return updateFinished(same, n);
+      setTime(timeNode(same), timeNode(n));
       return same;
     });
     const kept = new Set(next);
@@ -675,7 +757,7 @@
   }
 
   return {
-    entryTime, showConversation,
+    entryTime, showConversation, batchFinished,
     CONTRACT_VERSION, EVENT_KINDS, PANE_STATES, EFFORTS, MAX_LANES, MAX_AGENTS, LONG_RUN_MS, MAX_ENTRIES, SHARK_STATES,
     readEvents, conversation, paneMarks, markWords, planCard, startCall, startAllCalls, editCall, whyAnswer,
     sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries,

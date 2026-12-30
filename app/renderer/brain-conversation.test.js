@@ -93,6 +93,30 @@ process.stdout.write('\nLines the reader could not parse are counted with the re
   }
 }
 
+process.stdout.write('\nFinished work in one line (design brief 4.1, item 5)\n');
+{
+  const done = (seq, pane, more) => ev(seq, seq, { kind: 'receipt', pane_id: pane, receipt_state: 'ok', receipt: Object.assign({ v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [] }, more) });
+  const said = (seq, from) => ev(seq, seq, { kind: 'message', from, text: 'Hello' });
+  const works = (seq, pane) => ev(seq, seq, { kind: 'state', pane_id: pane, to: 'working' });
+  const shown = (log) => C.batchFinished(C.conversation(log)).map((e) => (e.type === 'finished' ? e.text : `${e.type} ${e.seq}`));
+  eq(shown([done(1, 'pane-1')]), ['receipt 1'], 'one finished task keeps its card');
+  eq(shown([done(1, 'pane-1'), works(2, 'pane-3'), done(3, 'pane-2'), works(4, 'pane-3')]), ['worker 2', '2 finished: pane-1, pane-2', 'worker 4'], 'two become one line at the last one\'s place, and the updates around them stay');
+  for (const from of ['blue', 'composer']) eq(shown([done(1, 'pane-1'), said(2, from), done(3, 'pane-2')]), ['receipt 1', 'message 2', 'receipt 3'], `a message from ${from} between them keeps them apart`);
+  eq(shown([done(1, 'a'), done(2, 'b'), said(3, 'blue'), done(4, 'c'), done(5, 'd')]), ['2 finished: a, b', 'message 3', '2 finished: c, d'], 'each stretch between messages has its own line');
+  const loud = [
+    ['a failed task', done(2, 'pane-2', { outcome: 'failed' })],
+    ['a failing test', done(2, 'pane-2', { tests: [{ command: 'npm test', result: 'fail' }] })],
+    ['a question for Blue', done(2, 'pane-2', { open_questions: ['Keep the flag?'] })],
+    ['a receipt that can\'t be read', ev(2, 2, { kind: 'receipt', pane_id: 'pane-2', receipt_state: 'unreadable', reason: 'too big' })],
+    ['a missing receipt', ev(2, 2, { kind: 'receipt', pane_id: 'pane-2', receipt_state: 'none' })],
+  ];
+  for (const [what, rec] of loud) eq(shown([done(1, 'pane-1'), rec, done(3, 'pane-3')]), ['receipt 2', '2 finished: pane-1, pane-3'], `${what} is never folded away`);
+  eq(shown([done(1, 'pane-1'), done(2, 'pane-1'), done(3, 'pane-2')]), ['3 finished: pane-1 (2 times), pane-2'], 'a pane that finished twice is named once, with its count');
+  eq(shown(['a', 'b', 'c', 'd', 'e', 'f'].map((p, i) => done(i + 1, p))), ['6 finished: a, b, c, d and 2 more'], 'a long list of names is cut, with how many more');
+  const claims = [{ text: 'It is faster.', certainty: 'not_verified' }];
+  eq(shown([done(1, 'pane-1', { claims }), done(2, 'pane-2')]), ['2 finished: pane-1, pane-2 · 1 claim not verified'], 'a claim nobody verified is said on the line (V4b)');
+}
+
 process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4a, V4d)\n');
 {
   const log = [

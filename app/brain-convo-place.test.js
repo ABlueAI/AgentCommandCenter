@@ -49,5 +49,14 @@ assert(r.lower.gap <= END, 'a column made lower while following stays on the new
 assert(r.refused.text === 'refused', 'a refusal replaces the whole column', r.refused);
 assert(r.back.gap <= 1 && r.back.entries > 20 && !r.back.more.shown, 'the next good read draws it again, at the end', r.back);
 
+const [one, two, open, joined, nextDay, trimmed] = [r.finishedOne, r.finishedTwo, r.finishedOpen, r.finishedJoined, r.finishedNextDay, r.finishedTrimmed];
+assert(one.lines === 0 && one.cards === 1, 'one finished task shows its card', one);
+assert(two.lines === 1 && /^2 finished: pane-\d+, pane-\d+$/.test(two.text) && two.cardsSeen === 0 && two.timeSeen, 'two finished tasks show as one line with its time, their cards folded away', two);
+assert(open.cardsSeen === 2, 'a click on the line shows both cards', open);
+assert(joined.lines === 1 && /^3 finished: /.test(joined.text) && joined.cardsSeen === 3 && joined.last, 'a third joins the same line, still open, at the newest place', joined);
+assert(joined.sameLine && joined.selectionKept && joined.focusKept, 'and his selected text and the keyboard stay in it', joined);
+assert(nextDay.days && nextDay.selectionKept && nextDay.sameLine, 'at midnight the times inside it name their day', nextDay);
+assert(trimmed.sameLine && /^2 finished: /.test(trimmed.text) && trimmed.cardsSeen === 2, 'an old task that leaves the log leaves the line, which stays open', trimmed);
+
 process.stdout.write(`\nbrain-convo-place: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

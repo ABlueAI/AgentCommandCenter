@@ -91,6 +91,32 @@ async function inPage() {
   out.refused = { text: host.textContent };
   await show(log);
   out.back = { gap: gap(), entries: host.querySelectorAll('[data-entry="message"]').length, more: more() };
+
+  // Finished work: one line that opens on a click and stays as Blue left it when a third task joins.
+  const done = (seq) => ({ v: 1, seq, at: new Date(Date.now() - 1000).toISOString(), kind: 'receipt', pane_id: `pane-${seq}`, receipt_state: 'ok', receipt: { v: 1, outcome: 'done', files_changed: ['a.js'], tests: [], open_questions: [], claims: [{ text: `Task ${seq} is finished and its page opens.`, certainty: 'verified' }] } });
+  const line = () => host.querySelector('[data-entry="finished"]');
+  const cards = () => [...line().querySelectorAll('[data-entry="receipt"]')];
+  const seen = () => ({ lines: host.querySelectorAll('[data-entry="finished"]').length, text: line().querySelector('summary').textContent, cardsSeen: cards().filter((c) => c.checkVisibility()).length, timeSeen: line().lastElementChild.getBoundingClientRect().height > 0 });
+  const n = log[log.length - 1].seq;
+  await show(log.concat([done(n + 1)]));
+  out.finishedOne = { lines: host.querySelectorAll('[data-entry="finished"]').length, cards: host.querySelectorAll('[data-entry="receipt"]').length };
+  await show(log.concat([done(n + 2)]));
+  out.finishedTwo = seen();
+  const summary = line().querySelector('summary');
+  summary.focus(); summary.click(); await frames();
+  out.finishedOpen = seen();
+  const first = line();
+  getSelection().selectAllChildren(cards()[0].querySelector('.mk-claim'));
+  const claim = String(getSelection());
+  await show(log.concat([{ v: 1, seq: n + 3, at: new Date().toISOString(), kind: 'state', pane_id: 'pane-9', to: 'working' }, done(n + 4)]));
+  out.finishedJoined = Object.assign(seen(), { sameLine: line() === first, selectionKept: claim.length > 20 && String(getSelection()) === claim, focusKept: document.activeElement === summary, last: line().nextElementSibling === null });
+  const clock = () => cards().map((c) => c.lastElementChild.textContent);
+  const wasClock = clock();
+  await show(log, { now: Date.now() + 86400000 });
+  out.finishedNextDay = { days: clock().every((c, i) => c !== wasClock[i] && c.endsWith(wasClock[i])), selectionKept: String(getSelection()) === claim, sameLine: line() === first };
+  // The oldest finished task leaves the log's tail.
+  await show(log.filter((r) => r.seq > n + 1));
+  out.finishedTrimmed = Object.assign(seen(), { sameLine: line() === first });
   return out;
 }
 

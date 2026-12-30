@@ -823,6 +823,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-msg-blue .mk-convo-time { text-align: right; }
 .mk-convo-more { position: sticky; bottom: 8px; display: block; margin: 8px auto 0; }
 .mk-convo-more[hidden] { display: none; }
+.mk-finished > summary { cursor: pointer; overflow-wrap: anywhere; }
+.mk-finished > .mk-card { margin-top: 8px; }
 /* S82: "What Mako knows" over the right side of the brain tab, and the control room's Topics and
    dispatch log (knows-panel.js, dispatch-log.js). */
 .mk-brain { position: relative; }
