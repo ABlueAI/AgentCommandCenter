@@ -14,10 +14,18 @@
 // Every check fails the run visibly; nothing is skipped. What it doesn't cover: a Claude pane's
 // hook status (the shell panes report none, so both nodes read "Status unknown") and a card answer, which
 // needs a pane that asks; both are named in the PR.
+//
+// Then it runs a second scenario, brain-tab-buttons.js: Peek, Open PR and the "Marked ready on GitHub"
+// rows, clicked for real; and a third, brain-tab-zoom.js: nine panes folded by repo, fanned out and
+// found (S81); and a fourth, brain-tab-actions.js: Interrupt, Open pane, Terminal and the shark's
+// settings. One script, so CI's step covers all four.
 
 const fs = require('fs');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+const buttons = require('./brain-tab-buttons.js');
+const zoom = require('./brain-tab-zoom.js');
+const actions = require('./brain-tab-actions.js');
 
 // Written out here, never read from the code under test.
 const FIND_WORD = 'makofindword42';
@@ -141,8 +149,9 @@ async function main() {
     else if (argv[i] === '--keep') opts.keep = true;
     else { process.stderr.write(`brain-tab: unknown argument: ${argv[i]}\n`); return 2; }
   }
-  const result = await runScenario(SCENARIO, opts);
-  const v = verdict([result], { ci: process.env.GITHUB_ACTIONS === 'true' });
+  const results = [];
+  for (const s of [SCENARIO, buttons.SCENARIO, zoom.SCENARIO, actions.SCENARIO]) results.push(await runScenario(s, opts));
+  const v = verdict(results, { ci: process.env.GITHUB_ACTIONS === 'true' });
   process.stdout.write(`\nbrain tab: ${v.ok ? 'PASS' : 'FAIL'}\n`);
   for (const f of v.failures) process.stdout.write(`  - ${f}\n`);
   return v.ok ? 0 : 1;
