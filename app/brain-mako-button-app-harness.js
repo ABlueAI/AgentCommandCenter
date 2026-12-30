@@ -1,10 +1,10 @@
 // Issue #1212: no task node lies over the Mako button (the one that opens "What Mako knows").
 // APPLICATION harness: real Electron, real preload, real renderer; only main is replaced.
 //
-// Loads `renderer/index.html` through the REAL `preload.js`, opens made-up agents, and at three
+// Loads `renderer/index.html` through the REAL `preload.js`, opens made-up agents, and at four
 // window sizes measures where the button and the nodes are and what a click at 81 points of the
 // button would reach. Then it clicks the middle of the button with a real mouse press.
-// MAKO_SHOTS=<folder> also saves a picture at each size.
+// MAKO_SHOTS=<folder> also saves a picture at each size; MAKO_SIZES=[[1320,860]] measures others.
 //
 // Output is one JSON document on stdout; `brain-mako-button-app-integration.test.js` reads it.
 
@@ -19,7 +19,7 @@ app.commandLine.appendSwitch('use-angle', 'swiftshader');
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 const STEP_TIMEOUT_MS = 30000;
-const SIZES = [[1440, 900], [1024, 768], [980, 640]];
+const SIZES = process.env.MAKO_SIZES ? JSON.parse(process.env.MAKO_SIZES) : [[1440, 900], [1200, 860], [1024, 768], [980, 640]];
 const SHOTS = process.env.MAKO_SHOTS || '';
 let paneSequence = 0;
 const started = [];
@@ -37,7 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms) { const end = Date.now() + (ms || 8000); while (Date.now() < end) { if (await fn()) return true; await sleep(20); } return false; }
 const send = (channel, payload) => win.webContents.send(channel, payload);
 const progress = (line) => process.stderr.write(`[brain-mako-button] ${line}\n`);
-// Two frames, so a layout and the ResizeObserver it wakes have both run.
+// Three frames, so a layout and the ResizeObserver it wakes have both run.
 const frames = () => run('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))');
 
 const MEASURE = `(() => {
@@ -49,7 +49,7 @@ const MEASURE = `(() => {
   const nodes = Array.from(document.querySelectorAll('#makoStageField .mk-node[data-task]')).map((n) => {
     const r = box(n);
     const at = document.elementFromPoint((r.l + r.r) / 2, (r.t + r.b) / 2);
-    return Object.assign(r, { id: n.getAttribute('data-task'), y: Number(n.style.top.replace('%', '')), own: !!at && (at === n || n.contains(at)) });
+    return Object.assign(r, { id: n.getAttribute('data-task'), own: !!at && (at === n || n.contains(at)) });
   });
   let free = 0;
   for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) {
@@ -57,7 +57,7 @@ const MEASURE = `(() => {
     if (at && (at === btn || btn.contains(at))) free += 1;
   }
   return {
-    window: [innerWidth, innerHeight], button: b, free, nodes,
+    window: [innerWidth, innerHeight], stage: { t: f.top, h: f.height }, button: b, free, nodes,
     over: nodes.filter((n) => n.l < b.r - 0.5 && b.l < n.r - 0.5 && n.t < b.b - 0.5 && b.t < n.b - 0.5).map((n) => n.id),
     outside: nodes.filter((n) => n.l < f.left - 1 || n.r > f.right + 1 || n.t < f.top - 1 || n.b > f.bottom + 1).map((n) => n.id),
   };
@@ -70,7 +70,7 @@ async function measureAll(name) {
     // A machine with a smaller screen may not give the size asked for; the report says what it was.
     await until(() => run(`innerWidth === ${w} && innerHeight === ${h}`), 1500);
     await frames();
-    out.push(await run(MEASURE));
+    out.push(Object.assign({ asked: [w, h] }, await run(MEASURE)));
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name}-${w}x${h}.png`), (await win.webContents.capturePage()).toPNG());
   }
   return out;
@@ -102,7 +102,7 @@ const scenarios = {
     win.webContents.sendInputEvent(Object.assign({ type: 'mouseUp' }, at));
     out.opened = await until(() => run(`document.getElementById('makoKnows').hidden === false`), 5000);
     out.focusId = await run('brainStage.state().focusId');
-    await run(`document.getElementById('makoShark').click(); document.getElementById('makoKnows').hidden = true; true`);
+    await run(`document.getElementById('makoKnows').hidden = true; true`);
   },
   // The note under the button's name gets longer (a shark that could not be drawn says why), with
   // no redraw of the nodes: the button grows and must still be free.

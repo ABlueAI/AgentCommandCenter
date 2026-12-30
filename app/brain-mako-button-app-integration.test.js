@@ -4,7 +4,7 @@
 // Issue #1212: in a small window a task node lay over the Mako button, the one that opens "What Mako
 // knows", so a click on its middle opened the agent instead. Measured in the real renderer
 // (brain-mako-button-app-harness.js; only main is replaced) with three and with eight made-up
-// agents, at 1440 x 900, 1024 x 768 and 980 x 640: no node touches the button, every point of it
+// agents, at 1440 x 900, 1200 x 860, 1024 x 768 and 980 x 640: no node touches the button, every point of it
 // takes the click, every node stays inside the stage with its own middle free, and a real mouse
 // press on the button's middle opens the panel.
 //
@@ -49,20 +49,29 @@ function free(m, agents, what) {
   eq([m.outside, nodes.filter((n) => !n.own).map((n) => n.id)], [[], []], `${what}: every node is inside the stage and its own middle is free`);
 }
 
-let raised = 0;
+const raised = [];
 for (const [name, agents] of [['three', 3], ['eight', 8]]) {
   process.stdout.write(`\n${agents} agents\n`);
   const sizes = (S[name] || {}).sizes || [];
-  eq(sizes.length, 3, 'measured at three window sizes');
+  eq(sizes.length, 4, 'measured at four window sizes');
   for (const m of sizes) {
+    const asked = m.asked.join(' x ');
+    const got = asked === m.window.join(' x ');
     free(m, agents, `window ${m.window.join(' x ')}`);
     // The bottom row's own place is 88% down the stage, beside the button, so a bottom row that
     // ends above the button was moved there by the rule under test.
-    const bottom = Math.max(...m.nodes.map((n) => n.b));
-    if (bottom <= m.button.t) raised += 1;
+    const last = m.nodes.reduce((a, n) => (n.b > a.b ? n : a));
+    if (last.b <= m.button.t) raised.push(asked);
+    // The two small sizes, where the fault was, fit any screen the tests run on. A larger one may not.
+    if (m.asked[0] <= 1024) assert(got, `the window really was ${asked} (got ${m.window.join(' x ')})`);
+    else if (!got) process.stdout.write(`  - NOT MEASURED at ${asked}: this screen gave ${m.window.join(' x ')}\n`);
+    if (got && m.asked[0] === 1440) {
+      const at = ((last.t + last.b) / 2 - m.stage.t) / m.stage.h;
+      assert(Math.abs(at - 0.88) < 0.01, `at ${asked} the bottom row stays in its own place, 88% down the stage (got ${(at * 100).toFixed(1)}%)`);
+    }
   }
 }
-assert(raised >= 2, `the case is real: at ${raised} of the 6 sizes the bottom row had to go above the button`);
+eq(raised.filter((x) => x === '1024 x 768' || x === '980 x 640').length, 4, `the case is real: at both small sizes, with three and with eight agents, the bottom row had to go above the button (all: ${raised.join(', ')})`);
 
 process.stdout.write('\nthe button works\n');
 const T = S.three || {};
