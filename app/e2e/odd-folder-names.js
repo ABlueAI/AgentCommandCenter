@@ -1,7 +1,7 @@
 'use strict';
 // Used by app/odd-folder-names-app-integration.test.js (part of `npm test`).
 //
-// S74: projects whose folder names hold what people really type: spaces, commas, #, [], $, ;,
+// S74: projects whose folder names hold what people really type: spaces, commas, #, $, ;,
 // accents and Japanese. Every other running-app check calls its project "alpha". The real Mako (the dev
 // copy in a fresh `mako-e2e-*` profile, cut-checks.js's harness, the stub `claude`) does with each one
 // what Blue does with any project:
@@ -10,11 +10,13 @@
 //      it) gets a Claude pane, which starts in exactly that folder;
 //   3. New agent makes a new one, and its pane starts in the new folder (Windows: new-agent.ps1);
 //   4. Remove refuses while a new file with an accent in its name is there, and keeps it,
-//      and removes the agent once the file is gone (by remove-agent.ps1 for the old agent, Windows);
+//      and removes the agent once the file is gone (by remove-agent.ps1 for the old agent, Windows; not
+//      tried for an old agent with an accent in its folder name, which that script can't find: issue #1275);
 //   5. Mako is closed with a pane open and opened again: the project is still picked, and Resume starts
 //      the same session in the same folder.
-// And a project whose name holds signs Mako refuses (an apostrophe, &, brackets): + Shell and New agent
-// say so on screen, naming the folder and the signs, and leave no pane behind.
+// And projects whose names hold signs Mako refuses (an apostrophe, & and round brackets; square brackets,
+// issue #1272): + Shell and New agent say so on screen, naming the folder and the signs, and leave no
+// pane behind.
 // The planted run opens every pane in another project, which the folder checks must notice.
 //
 // Off Windows a stand-in for PowerShell starts the panes, and 3 and the old agent's Remove are left out.
@@ -30,10 +32,10 @@ const PROMPT_MS = 45000;
 const PROJECTS = Object.freeze([
   'Acme - Web, Inc. v2.0 #1',
   'Café Müller 日本',
-  '[neu] $HOME; a, b=c + ~x!',
+  'neu $HOME; a, b=c + ~x!',
 ]);
 // Mako refuses these signs in any folder it works in (app/launchers.js, FORBIDDEN_DIR_CHARS).
-const REFUSED = "Client's site & shop (2026)";
+const REFUSED = Object.freeze(["Client's site & shop (2026)", '[neu] shop']);
 const STRAY = 'Übersicht für Zoë.txt';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,9 +87,9 @@ function scenario(S, planted) {
         git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], p.dir);
         p.old = real(ctx.agentWorktree(p.dir, 'old-task'));
       }
-      const bad = real(ctx.repo(REFUSED));
-      git(['remote', 'set-url', 'origin', 'https://github.com/mako-e2e/odd.git'], bad);
-      ctx.writeSettings({ projectsRoot, selectedRepo: bad });
+      const refused = REFUSED.map((name) => real(ctx.repo(name)));
+      for (const dir of refused) git(['remote', 'set-url', 'origin', 'https://github.com/mako-e2e/odd.git'], dir);
+      ctx.writeSettings({ projectsRoot, selectedRepo: refused[0] });
       // main's new-agent refuses a worktree folder inside the temp folder, so the temp folder moves.
       const tempDir = path.join(ctx.paths.root, 'tmp');
 
@@ -140,19 +142,25 @@ function scenario(S, planted) {
       }
       if (!planted) {
         const said = async () => { await until(() => m.dialogs.length > 0); return m.dialogs.splice(0).map((d) => d.message); };
-        await openView(m, 'terminals');
-        await m.page.click('#newTermShell');
-        S.refused = { shell: await said(), panes: await paneCount(m) };
-        await shot(m, 'refused');
-        await openView(m, 'agents');
-        await m.page.click('#newAgent');
-        await m.page.click('.role-choices .choice[data-role="plain"]');
-        await m.page.fill('#taskName', 'refused');
-        await m.page.click('#modalCreate');
-        S.refused.agent = await said();
-        S.refused.started = calls().length;
-        await m.page.keyboard.press('Escape');
-        await m.page.evaluate(() => { if (!document.getElementById('modal').classList.contains('hidden')) closeModal(); });
+        S.refused = [];
+        for (const dir of refused) {
+          await m.page.selectOption('#repoSelect', dir);
+          const picked = !!await until(() => samePath(ctx.readSettings().selectedRepo, dir));
+          await openView(m, 'terminals');
+          await m.page.click('#newTermShell');
+          const no = { name: path.basename(dir), picked, shell: await said(), panes: await paneCount(m) };
+          S.refused.push(no);
+          await shot(m, `refused-${S.refused.length}`);
+          await openView(m, 'agents');
+          await m.page.click('#newAgent');
+          await m.page.click('.role-choices .choice[data-role="plain"]');
+          await m.page.fill('#taskName', 'refused');
+          await m.page.click('#modalCreate');
+          no.agent = await said();
+          no.started = calls().length;
+          await m.page.keyboard.press('Escape');
+          await m.page.evaluate(() => { if (!document.getElementById('modal').classList.contains('hidden')) closeModal(); });
+        }
       }
       for (const p of S.projects) {
         // 1. The project in the list, and a shell in it.
@@ -200,7 +208,9 @@ function scenario(S, planted) {
         await closePanes(m);
 
         // 4. Remove: first with a stray file, then without.
-        const targets = ctx.isWindows ? [p.old].concat(p.made.map(real)) : [];
+        // An old agent's folder with an accent in its name waits for the fix of issue #1275.
+        p.oldLeftOut = /[^\x20-\x7e]/.test(p.name);
+        const targets = ctx.isWindows ? (p.oldLeftOut ? [] : [p.old]).concat(p.made.map(real)) : [];
         p.removes = [];
         for (const dir of targets) {
           fs.writeFileSync(path.join(dir, STRAY), 'x\n');

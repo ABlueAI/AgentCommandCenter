@@ -31,7 +31,7 @@ const ERROR_WORDS = Object.freeze({
   'blank': 'empty worktree path',
   'too-long': 'the worktree path is too long',
   'control-char': 'the worktree path has a control character',
-  'forbidden-char': 'the worktree path has a character Mako refuses ( % & | ^ < > ( ) " \' ` )',
+  'forbidden-char': 'the worktree path has a character Mako refuses ( % & | ^ < > ( ) " \' ` [ ] )',
   'not-absolute': 'the worktree path is not absolute',
   'traversal': 'the worktree path has a .. part',
   'ipc-failed': 'Mako could not ask its main process',
