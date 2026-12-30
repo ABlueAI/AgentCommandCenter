@@ -178,6 +178,20 @@ function deps(record, over = {}) {
         `a repointed .git file is refused and the folder kept (got ${res.error})`);
     }
 
+    // Git naming a folder that differs from the repository's own only by a no-break space at the end:
+    // trimming Git's answer would make the two look the same. Git's answer is a stand-in, because Git for
+    // Windows doesn't open such a copy itself (seen in CI, 2026-12-30); the folder it names is real.
+    {
+      const a = makeAgent();
+      const other = path.join(repo, '.git\u00a0');
+      fs.mkdirSync(other);
+      const answering = async (args, cwd, env) => (args.includes('--git-common-dir') && args.includes('-C') ? `${other}\n` : git(args, cwd, env));
+      const res = await rm.removeRecordedAgent(deps(a, { git: answering }));
+      assert(res.ok === false && /Git directory is elsewhere/.test(res.error) && fs.existsSync(a.worktree),
+        `a Git directory that differs only by a blank at the end is refused (got ${res.error})`);
+      fs.rmdirSync(other);
+    }
+
     // A worktree with a submodule is refused before any status call (Git would run inside it).
     {
       const a = makeAgent();

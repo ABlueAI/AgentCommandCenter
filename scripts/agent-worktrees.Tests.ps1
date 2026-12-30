@@ -22,6 +22,7 @@ Describe 'PowerShell agent worktree commands' {
             LinkAtRemove = $null
             OnRemove = $null
             WorktreeCommon = $null
+            RepoCommon = $null
             Listing = @()
             ListExit = 0
             Calls = New-Object 'System.Collections.Generic.List[string]'
@@ -47,7 +48,10 @@ Describe 'PowerShell agent worktree commands' {
                     if ($fixture.OnRemove) { & $fixture.OnRemove }
                     $global:LASTEXITCODE = $fixture.WorktreeExit
                 }
-                '-C|*|rev-parse|--path-format=absolute|--git-common-dir' { return (Join-Path $fixture.Root '.git') }
+                '-C|*|rev-parse|--path-format=absolute|--git-common-dir' {
+                    if ($fixture.RepoCommon) { return $fixture.RepoCommon }
+                    return (Join-Path $fixture.Root '.git')
+                }
                 '-c|core.fsmonitor=false|-C|*|rev-parse|--path-format=absolute|--git-common-dir' {
                     if ($fixture.WorktreeCommon) { return $fixture.WorktreeCommon }
                     return (Join-Path $fixture.Root '.git')
@@ -472,6 +476,52 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Not Match 'status|rev-list|worktree\|remove'
     }
 
+    It 'remove-agent refuses a Git directory whose path is almost the repository''s own (<What>)' -TestCases @(
+        @{ What = 'a soft hyphen inside'; GitName = ('.g' + [char]0xAD + 'it') }
+        @{ What = 'a no-break space at the end'; GitName = ('.git' + [char]0xA0) }
+        @{ What = 'a wide space at the end'; GitName = ('.git' + [char]0x3000) }
+        @{ What = 'a next-line sign at the end'; GitName = ('.git' + [char]0x85) }
+        @{ What = 'a zero-width space at the end'; GitName = ('.git' + [char]0x200B) }
+        @{ What = 'a dot at the end'; GitName = '.git.' }
+        @{ What = 'a space at the end'; GitName = '.git ' }
+        @{ What = 'dots and spaces at the end'; GitName = '.git. .' }
+        @{ What = 'a slash at the end'; GitName = '.git/' }
+        @{ What = 'a stream name'; GitName = '.git::$INDEX_ALLOCATION' }
+    ) {
+        param($What, $GitName)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = "$($fixture.Root)\$GitName"
+        Push-Location $TestDrive
+        try { { & $removeAgent -Task sample-task } | Should Throw 'is not a worktree of this repository' } finally { Pop-Location }
+        ($fixture.Calls -join ', ') | Should Not Match 'status|worktree\|remove'
+    }
+
+    It 'remove-agent refuses when Git''s answer about its directory cannot be read (<What>)' -TestCases @(
+        @{ What = 'a letter that cannot be read, in both answers'; Common = "C:\r$([char]0xFFFD)po\.git"; Repo = "C:\r$([char]0xFFFD)po\.git" }
+        @{ What = 'two lines'; Common = @('C:\repo', '.git'); Repo = 'C:\repo .git' }
+    ) {
+        param($What, $Common, $Repo)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = $Common
+        $fixture.RepoCommon = $Repo
+        { & $removeAgent -Task sample-task } | Should Throw 'Could not read where'
+        ($fixture.Calls -join ', ') | Should Not Match 'status|worktree\|remove'
+    }
+
+    It 'remove-agent accepts a Git directory that differs only by slashes and letter case' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = (Join-Path $fixture.Root '.git').ToUpperInvariant().Replace('\', '/')
+        & $removeAgent -Task sample-task 6>$null
+        ($fixture.Calls -join ', ') | Should Match 'worktree\|remove'
+    }
+
+    It 'remove-agent finds a folder with [ and ] in its path' {
+        $fixture.Root = Join-Path $TestDrive "[x] $repoName"
+        [void][System.IO.Directory]::CreateDirectory("$($fixture.Root)-sample-task")
+        & $removeAgent -Task sample-task 6>$null
+        ($fixture.Calls -join ', ') | Should Match 'worktree\|remove'
+    }
+
     It 'remove-agent refuses, removing nothing, when the unpushed count cannot be read' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Unpushed = 'not a number'
@@ -558,6 +608,62 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r.Exit | Should Be 0
         Test-Path -LiteralPath $worktree | Should Be $false
         (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
+    }
+
+    # A project's name is part of an old agent's folder name. This file is ASCII, so the accent is built.
+    It 'refuses, then removes, an agent whose project folder is named with <What>' -TestCases @(
+        @{ What = 'signs'; Odd = 'neu $HOME; a, b=c + ~x!' }
+        @{ What = 'an accent'; Odd = ('Caf' + [char]0xE9 + ' M' + [char]0xFC + 'ller') }
+        @{ What = 'Japanese letters'; Odd = ([string][char]0x65E5 + [char]0x672C) }
+    ) {
+        param($What, $Odd)
+        $base = Split-Path $top -Parent
+        $oddRepo = Join-Path $base "$Odd $name"
+        $oddTree = Join-Path $base "$Odd $name-sample-task"
+        Invoke-TestGit clone $origin $oddRepo | Out-Null
+        Invoke-TestGit -C $oddRepo worktree add -b agent/sample-task $oddTree origin/main | Out-Null
+        $stray = Join-Path $oddTree 'stray.txt'
+        [System.IO.File]::WriteAllText($stray, 'x')
+        # As app/main.js runs it: the folder as the working directory, stderr read as UTF-8, the digest of no
+        # ignored paths, and no window, which gives the child a console of its own in Windows' own code page,
+        # whatever another suite set on the shared one.
+        $run = {
+            param([string]$ArgLine)
+            $info = New-Object System.Diagnostics.ProcessStartInfo $psExe, "-NoProfile -ExecutionPolicy Bypass $ArgLine"
+            $info.CreateNoWindow = $true
+            $info.WorkingDirectory = $oddRepo
+            $info.UseShellExecute = $false
+            $info.RedirectStandardError = $true
+            $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
+            $p = [System.Diagnostics.Process]::Start($info)
+            $text = $p.StandardError.ReadToEnd()
+            $p.WaitForExit()
+            return @{ Exit = $p.ExitCode; Text = $text }
+        }
+        # Without this the accent would prove nothing: the child must not start on UTF-8.
+        (& $run '-Command "exit [int]([Console]::OutputEncoding.CodePage -eq 65001)"').Exit | Should Be 0
+        $script = "-File `"$removeAgent`" -Task sample-task -GitExe `"$gitExe`" -IgnoredDigest e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        # A thrown refusal (exit 1) names the folder unspoiled too.
+        $dotGit = Join-Path $oddTree '.git'
+        $own = [System.IO.File]::ReadAllText($dotGit)
+        (Get-Item -LiteralPath $dotGit -Force).Attributes = 'Normal'
+        [System.IO.File]::WriteAllText($dotGit, "gitdir: $($origin.Replace('\', '/'))")
+        $r = & $run $script
+        $r.Exit | Should Be 1
+        ($r.Text -replace '\s', '') | Should Match 'isnotaworktreeofthisrepository'
+        ($r.Text -replace '\s', '').Contains(("$Odd $name-sample-task" -replace '\s', '')) | Should Be $true
+        [System.IO.File]::WriteAllText($dotGit, $own)
+        $r = & $run $script
+        $r.Text | Should Match '1 uncommitted or untracked file'
+        $r.Text.Contains("$Odd $name-sample-task") | Should Be $true
+        $r.Exit | Should Be 3
+        Test-Path -LiteralPath $stray | Should Be $true
+        [System.IO.File]::Delete($stray)
+        $r = & $run $script
+        $r.Text | Should Be ''
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $oddTree | Should Be $false
+        Test-Path -LiteralPath $oddRepo | Should Be $true
     }
 
     It 'refuses a worktree with an uncommitted change and an untracked file, and removes nothing' {

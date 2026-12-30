@@ -51,13 +51,26 @@ if ($IgnoredDigest -and $IgnoredDigest -cnotmatch '^[0-9a-f]{64}\z') {
     throw "IgnoredDigest must be 64 lowercase hex characters, so nothing was removed."
 }
 
+# Git writes paths as UTF-8, and Windows PowerShell reads them in the console's old encoding: a project
+# folder with an accent in its name was then never found. UTF-8 for the whole script, the
+# refusals it writes itself (exit 3) included; put back at the end, for a console it was run in by hand.
+$consoleEncoding = $null
+$utf8Note = ''
+try { $consoleEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
+catch {
+    # Said in the refusals below too: Mako shows a refusal, never a warning.
+    $utf8Note = " (PowerShell could not read Git's output as UTF-8, so a folder name with accents may not be found: $($_.Exception.Message))"
+    Write-Warning $utf8Note.Trim()
+}
+try {
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository. cd into your project repo first." }
 
 $repoName     = Split-Path $repoRoot -Leaf
 $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
-if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
+# -LiteralPath: [ and ] in a path are wildcards otherwise.
+if (-not (Test-Path -LiteralPath $worktreePath)) { throw "No worktree found at: $worktreePath$utf8Note" }
 # The agent's folder itself must be a real folder, not a junction or link: Git and the link walk below
 # would otherwise act on whatever it points at.
 if (((Get-Item -LiteralPath $worktreePath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -74,9 +87,16 @@ $repoCommon = (& $GitExe -C $repoRoot rev-parse --path-format=absolute --git-com
 if ($LASTEXITCODE -ne 0 -or -not $repoCommon) { throw "Could not read the repository's Git directory, so nothing was removed." }
 $wtCommon = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-common-dir)
 if ($LASTEXITCODE -ne 0 -or -not $wtCommon) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
-$normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
-if ((& $normalize $wtCommon) -ne (& $normalize $repoCommon)) {
-    throw "Not removed: $worktreePath is not a worktree of this repository (its Git directory is elsewhere), so nothing was removed."
+# Git gives both as full, resolved paths, so they are compared as Git wrote them, letter by letter; only
+# the kind of slash and upper or lower case may differ. Nothing tidies them first: GetFullPath and Trim
+# drop dots and blanks, and -ne ignores invisible characters, so each made another folder pass as this
+# one.
+if (@($wtCommon).Count -ne 1 -or @($repoCommon).Count -ne 1 -or "$wtCommon$repoCommon".Contains([string][char]0xFFFD)) {
+    throw "Could not read where the worktree's or the repository's Git directory is (more than one line, or a letter that can't be read), so nothing was removed: $worktreePath$utf8Note"
+}
+$asWritten = { param($p) ([string]$p).Replace('\', '/') }
+if (-not [string]::Equals((& $asWritten $wtCommon), (& $asWritten $repoCommon), [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Not removed: this folder is not a worktree of this repository (its Git directory is elsewhere), so nothing was removed. Its Git directory: '$wtCommon'; the repository's: '$repoCommon'. Worktree: $worktreePath$utf8Note"
 }
 
 # Uncommitted changes and untracked files (ignored files are not counted, as in Git's own check).
@@ -301,3 +321,11 @@ foreach ($path in $cut) { Write-Host "Cut the link $path (its target was left al
 Write-Host "Removed worktree: $worktreePath (files Git ignores, such as build output, were deleted with it)" -ForegroundColor Green
 Write-Host "Branch agent/$Task still exists. When you're sure it's merged, delete it with:" -ForegroundColor Yellow
 Write-Host "  git branch -d agent/$Task"
+} finally {
+    # Only for a run by hand. Mako's run (it passes -IgnoredDigest) has a console of its own that ends with
+    # it, and an error thrown above is written after this, so it must still go out as UTF-8.
+    if ($consoleEncoding -and -not $IgnoredDigest) {
+        try { [Console]::OutputEncoding = $consoleEncoding }
+        catch { Write-Warning "This console stays on UTF-8: $($_.Exception.Message)" }
+    }
+}
