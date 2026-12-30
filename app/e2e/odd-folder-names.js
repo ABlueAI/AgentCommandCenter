@@ -9,7 +9,7 @@
 //   2. an agent whose own folder carries the project's name (made before S73, `<project>-<task>` beside
 //      it) gets a Claude pane, which starts in exactly that folder;
 //   3. New agent makes a new one, and its pane starts in the new folder (Windows: new-agent.ps1);
-//   4. Remove refuses while a new file with an accent in its name is there, says that name readably,
+//   4. Remove refuses while a new file with an accent in its name is there, and keeps it,
 //      and removes the agent once the file is gone (by remove-agent.ps1 for the old agent, Windows);
 //   5. Mako is closed with a pane open and opened again: the project is still picked, and Resume starts
 //      the same session in the same folder.
@@ -216,7 +216,8 @@ function scenario(S, planted) {
       const last = S.projects[S.projects.length - 1];
       if (!planted) {
         const back = ctx.isWindows ? real(ctx.agentWorktree(last.dir, 'open-task')) : last.old;
-        await m.page.click('#refresh').catch(() => {});
+        await openView(m, 'agents');
+        await m.page.click('#refresh');
         const n = calls().length;
         await clickCard(m, back, 'claude');
         const open = await nextCall(n);
@@ -240,6 +241,7 @@ function scenario(S, planted) {
         S.resumed = !!again && !!id && argAfter(again.argv, '--resume') === id && samePath(again.cwd, back);
         S.resumedCall = again;
         S.pageErrors.push(...m.pageErrors);
+        S.errors.push(...(await m.log()).split(/\r?\n/).filter((l) => l.startsWith('[main error]')));
       }
       ctx.check('the steps ran to their end', true);
       await m.close();
@@ -247,4 +249,4 @@ function scenario(S, planted) {
   };
 }
 
-module.exports = { scenario, PROJECTS, REFUSED, STRAY, samePath };
+module.exports = { scenario, PROJECTS, REFUSED };

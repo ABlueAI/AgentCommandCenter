@@ -51,13 +51,21 @@ if ($IgnoredDigest -and $IgnoredDigest -cnotmatch '^[0-9a-f]{64}\z') {
     throw "IgnoredDigest must be 64 lowercase hex characters, so nothing was removed."
 }
 
+# Git writes paths as UTF-8, and Windows PowerShell reads them in the console's old encoding: a project
+# folder with an accent in its name was then never found. UTF-8 for the whole script, its refusals
+# included; put back at the end, for a console it was run in by hand.
+$consoleEncoding = $null
+try { $consoleEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
+catch { Write-Warning "Could not read Git's output as UTF-8, so a folder name with accents may not be found: $($_.Exception.Message)" }
+try {
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository. cd into your project repo first." }
 
 $repoName     = Split-Path $repoRoot -Leaf
 $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
-if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
+# -LiteralPath: a folder name may hold [ and ], which are wildcards otherwise.
+if (-not (Test-Path -LiteralPath $worktreePath)) { throw "No worktree found at: $worktreePath" }
 # The agent's folder itself must be a real folder, not a junction or link: Git and the link walk below
 # would otherwise act on whatever it points at.
 if (((Get-Item -LiteralPath $worktreePath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -301,3 +309,6 @@ foreach ($path in $cut) { Write-Host "Cut the link $path (its target was left al
 Write-Host "Removed worktree: $worktreePath (files Git ignores, such as build output, were deleted with it)" -ForegroundColor Green
 Write-Host "Branch agent/$Task still exists. When you're sure it's merged, delete it with:" -ForegroundColor Yellow
 Write-Host "  git branch -d agent/$Task"
+} finally {
+    if ($consoleEncoding) { try { [Console]::OutputEncoding = $consoleEncoding } catch { } }
+}

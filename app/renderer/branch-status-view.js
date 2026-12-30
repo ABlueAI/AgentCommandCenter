@@ -47,18 +47,35 @@ function sliceWhole(text, max) {
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-// What to say on screen when main refuses to work in a folder, in the same words as the status line's
-// tooltip. `reason` is main's code: a pane's start prefixes it with "cwd-", new-agent doesn't. null
-// for a refusal that isn't about the folder, so the caller keeps its own words.
+// What to say on screen when main refuses to work in a folder. `reason` is main's code: most pane
+// starts prefix it with "cwd-", new-agent and the first launch check don't. null for a refusal that has
+// nothing to do with a folder, so the caller keeps its own words.
+const REFUSED_FOLDER = Object.freeze({
+  'forbidden-char': ERROR_WORDS['forbidden-char'],
+  'network-path': 'the worktree path is on a network or a device, not on one of this PC’s own drives',
+  'invalid-working-directory': 'the worktree path is too long, not a full path, or has a control character',
+});
+// Faults of Mako's own, which main names apart so that they are not taken for a bad folder.
+const HOME_FAULT = 'Mako could not find your Windows home folder';
+const CHECK_FAULT = 'Mako could not check whether it may work in this folder';
+const OWN_FAULT = Object.freeze({
+  'cwd-home-unresolved': HOME_FAULT, 'cwd-home-not-a-directory': HOME_FAULT,
+  'cwd-authorization-failed': CHECK_FAULT, 'cwd-reviewer-check-failed': CHECK_FAULT, 'cwd-enumeration-failed': CHECK_FAULT,
+});
 function folderRefusal(reason, folder) {
   const code = String(reason || '');
-  const about = code.replace(/^cwd-/, '');
-  const known = Object.prototype.hasOwnProperty.call(ERROR_WORDS, about) ? ERROR_WORDS[about] : null;
-  if (about === code && code !== 'forbidden-char') return null;
-  const words = known ? known.replace(/^the worktree /, 'the ') : `it was refused (${about})`;
+  const own = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null);
   const where = typeof folder === 'string' && folder ? `\n\n${folder}` : '';
-  const fix = about === 'forbidden-char' ? '\n\nGive the folder a name without that character, then press ⟳ beside the repository list.' : '';
-  return `Mako can't work in this folder: ${words}.${where}${fix}`;
+  const fault = own(OWN_FAULT, code);
+  if (fault) return `${fault}, so nothing was opened (${code.slice(4)}). See Logs.${fault === CHECK_FAULT ? where : ''}`;
+  if (/^fenced-cwd-/.test(code)) return `Mako could not use its own work folder for this pane, so nothing was opened (${code}). See Logs.${where}`;
+  const about = code.replace(/^cwd-/, '');
+  if (about === code && !own(REFUSED_FOLDER, code)) return null;
+  const words = own(REFUSED_FOLDER, about) || own(ERROR_WORDS, about) || `it was refused (${about})`;
+  // The check reads the whole path. An agent's own folder must keep its name: Git knows it by its path.
+  const fix = about === 'forbidden-char'
+    ? '\n\nThe character can be in any folder of this path. Rename the project’s folder or the one above it, not an agent’s own folder, then press ⟳ beside the repository list.' : '';
+  return `Mako can't work in this folder: ${words.replace(/^the worktree /, 'the ')}.${where}${fix}`;
 }
 
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }

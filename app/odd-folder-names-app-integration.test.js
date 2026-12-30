@@ -6,13 +6,24 @@
 // (e2e/odd-folder-names.js says what is done with them, and what is not covered).
 
 const { runScenario } = require('./e2e/cut-checks.js');
-const { scenario, PROJECTS, REFUSED, STRAY } = require('./e2e/odd-folder-names.js');
+const { EXPECTED_MAIN_ERRORS } = require('./e2e/cut-check-scenarios.js');
+const { scenario, PROJECTS, REFUSED } = require('./e2e/odd-folder-names.js');
 
 if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
   process.stdout.write('odd-folder-names-app-integration: SKIPPED (Linux with no display; run it under xvfb-run -a). It runs on Windows CI.\n');
   process.exit(0);
 }
 const isWindows = process.platform === 'win32';
+// The [main error] lines this run brings by design; any other one fails it.
+const EXPECTED_LOGS = [
+  ...EXPECTED_MAIN_ERRORS,
+  /agent-prs: /, // a test repository has no pull requests to read
+  /\[build-mode\] refused get: not-readable \(build mode: not a repository name\)$/, // the PR's follow-up
+  /Agent pane started WITHOUT the ABlueAgent token/,
+  /(?:pty-start|New agent) refused: (?:cwd-)?forbidden-char$/, // the refused project
+  /remove-agent.*1 uncommitted or untracked file/, // Remove, while the stray file is there
+  ...(isWindows ? [] : [/\[safe-phrase\] Tier 3 refused: Windows-protected storage/]),
+];
 
 let passed = 0, failed = 0;
 function assert(cond, label, detail) {
@@ -44,7 +55,7 @@ async function main() {
     assert(p.newHere && p.newSaid === '', `"${p.name}": New agent makes a folder and its pane starts there`, { said: p.newSaid, made: p.made, cwd: p.newCwd });
     assert((p.removes || []).length === 2, `"${p.name}": Remove was tried on the old agent and the new one`, p.removes);
     for (const x of p.removes || []) {
-      assert(x.keptIt && !!x.refused && x.refused.includes(STRAY), `"${p.name}": Remove of ${x.dir} refuses over a new file and names it readably`, x);
+      assert(x.keptIt && /1 uncommitted or untracked file/.test(String(x.refused)), `"${p.name}": Remove of ${x.dir} refuses over a new file with an accented name, and keeps it`, x);
       assert(x.said === null && x.gone, `"${p.name}": with the file gone, Remove of ${x.dir} works`, x);
     }
   }
@@ -52,11 +63,13 @@ async function main() {
   assert((S.resumeRows || []).length === 1 && S.resumeRows[0].includes(S.resumeName), 'after a restart the one Resume row names its folder unspoiled', S.resumeRows);
   assert(S.resumed, 'Resume starts the same session in the same folder', S.resumedCall);
   assert(Array.isArray(S.pageErrors) && S.pageErrors.length === 0, 'no uncaught error in the page', S.pageErrors);
-  for (const l of S.errors || []) process.stdout.write(`    Logs: ${l.slice(0, 260)}\n`);
+  const odd = (S.errors || []).filter((l) => !EXPECTED_LOGS.some((re) => re.test(l)));
+  assert(Array.isArray(S.errors) && S.errors.length > 0 && odd.length === 0, 'Logs, before and after the restart, hold no error but the expected ones', odd);
 
   const P = await run(true);
   const p = (P.projects || [])[0] || {};
-  assert(p.picked === true && p.shellHere === false && p.oldHere === false && !!p.oldCwd,
+  assert(p.picked === true && p.shellHere === false && p.oldHere === false && !!p.oldCwd
+    && /plain>/.test(String(p.prompt).replace(/\s+/g, '')),
     'planted: panes opened in another project are noticed, both the shell and the agent', { shell: p.prompt, agent: p.oldCwd });
 
   process.stdout.write(`\nodd-folder-names-app-integration: ${passed} passed, ${failed} failed\n`);

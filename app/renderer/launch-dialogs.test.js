@@ -543,22 +543,30 @@ for (const [name, settle, expected, expectedKills] of [
   });
 }
 
-test('a pane refused over its folder says why on screen, and any other refusal only in Logs', async () => {
+test('a pane refused over its folder says why on screen, after its caller heard, and any other refusal only in Logs', async () => {
+  const FOLDER = "{ worktree: '/work/a & b', onStarted: () => { heard += 1; } }";
   for (const [opts, error, want] of [
-    ["{ worktree: '/work/a & b' }", 'cwd-forbidden-char', 1],
-    ["{ worktree: '/work/a & b', cli: 'claude', onStarted: () => {} }", 'cwd-forbidden-char', 1],
-    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}' }`, 'cwd-forbidden-char', 0],
-    ["{ role: 'video-scout', cli: 'gemini', videoScout: true, onStarted: () => {} }", 'cwd-forbidden-char', 0],
-    ["{ worktree: '/work/a' }", 'spawn-failed', 0],
+    [FOLDER, 'cwd-forbidden-char', /can't work in this folder: the path has a character Mako refuses[^]*\/work\/a & b/],
+    [FOLDER, 'network-path', /can't work in this folder: the path is on a network[^]*\/work\/a & b/],
+    ['{ onStarted: () => { heard += 1; } }', 'cwd-home-unresolved', /Windows home folder/],
+    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}', onStarted: () => { heard += 1; } }`, 'cwd-forbidden-char', null],
+    ["{ role: 'video-scout', cli: 'gemini', videoScout: true, onStarted: () => { heard += 1; } }", 'cwd-forbidden-char', null],
+    ["{ worktree: '/work/a', onStarted: () => { heard += 1; } }", 'spawn-failed', null],
   ]) {
-    const starts = [];
-    const app = ptyRenderer(starts, { ptyStartLane: () => Promise.resolve({ ok: false, error }) });
+    const what = `${opts} refused with ${error}`;
+    const answer = deferred();
+    const app = ptyRenderer([], { ptyStart: () => answer.promise, ptyStartLane: () => answer.promise });
+    app.run('globalThis.heard = 0;');
     await app.run(`openInAppTerminal(${opts})`);
-    if (starts.length) starts[0].d.resolve({ ok: false, error });
+    app.run('globalThis.later = []; setTimeout = (fn) => { later.push(fn); };');
+    answer.resolve({ ok: false, error });
     await tick();
     await tick();
-    assert.equal(app.alerts.length, want, `${opts} refused with ${error}`);
-    if (want) assert.match(String(app.alerts[0]), /can't work in this folder: the path has a character Mako refuses[^]*\/work\/a & b/);
+    assert.equal(app.run('heard'), 1, `the caller heard: ${what}`);
+    assert.equal(app.alerts.length, 0, `no dialog stops the window in that turn: ${what}`);
+    app.run('for (const fn of later) fn();');
+    assert.equal(app.alerts.length, want ? 1 : 0, what);
+    if (want) assert.match(String(app.alerts[0]), want);
   }
 });
 
