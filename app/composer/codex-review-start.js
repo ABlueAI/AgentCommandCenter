@@ -2,7 +2,7 @@
 
 // S80, for S83's Codex review lane (docs/COMPOSER-V1.md V6): which worker's folder a review reads,
 // and the pane that runs it. Nothing calls this yet: composer-core.js still answers a Codex lane with
-// `not_built`. The wiring gives the Codex adapter (adapters.js createCodexAdapter) both halves:
+// `not_built`. The wiring gives the Codex adapter (adapters.js) both halves:
 //
 //   const review = createCodexReviewStart({ root, plansOf, foldersOf, readState, open, fs?, platform? })
 //   review.worktreeState({ repo, task_id, lane_id })   the adapter's `worktreeState`
