@@ -369,6 +369,8 @@ input:focus { outline: none; border-color: var(--accent); }
   background: rgba(224,85,107,.08); border-bottom: 1px solid rgba(224,85,107,.25);
 }
 .key-banner input { flex: 1; max-width: 340px; }
+.damaged-file span { flex: 1; }
+.damaged-file button { flex-shrink: 0; white-space: nowrap; }
 .agent-token-status { font-size: 12px; }
 .agent-token-status.error { color: var(--danger); }
 .key-stored { display: flex; align-items: center; gap: 5px; font-size: 12px; }

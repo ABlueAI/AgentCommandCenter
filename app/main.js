@@ -8,6 +8,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const settingsFile = require('./settings-file');
+const { createDamagedFiles } = require('./damaged-files');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
@@ -1505,6 +1506,30 @@ function handleTrustedIpc(channel, handler) {
 }
 
 handleTrustedIpc('get-settings', async () => loadSettings());
+// Saved files whose content can't be read any more, and the click that sets one aside (damaged-files.js).
+function damagedFiles() {
+  const verdict = (res, mod, names) => (res.ok ? 'fine' : names.some((n) => res.reason === mod.REASON[n]) ? 'damaged' : 'unread');
+  const file = settingsPath();
+  return createDamagedFiles({
+    userDataDir: app.getPath('userData'), fs,
+    look: {
+      settings: () => {
+        try { settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: (m) => new Error(m) }); return 'fine'; }
+        catch (error) { return error.message === settingsFile.MESSAGES.invalid(file) ? 'damaged' : 'unread'; }
+      },
+      // Only the Mako that holds the profile reads and renames the session records.
+      sessions: () => verdict(sessionMemoryResult(() => sessionMemory().list()), sessionMemoryMod, ['INVALID', 'TOO_LARGE']),
+      agents: () => verdict(agentRecords().list(), agentRecordsMod, ['INVALID', 'INVALID_UTF8', 'TOO_LARGE']),
+    },
+  });
+}
+handleTrustedIpc('damaged-files', () => damagedFiles().list());
+handleTrustedIpc('damaged-file-set-aside', (id) => {
+  const res = damagedFiles().setAside(id);
+  if (res.ok) tlog(`[damaged-files] ${id}: the damaged file is kept as ${res.keptAs}; Mako starts a new one`);
+  else reportIpcRefusal('damaged-file-set-aside', res.reason);
+  return res;
+});
 // S47 piece 1: the launch-crew presets Blue saves in crew-presets.json beside settings.json
 // (docs/CREW-PRESETS.md). Read-only: main only reads and checks the file; each pane of a crew is
 // launched through new-agent and pty-start like a hand-made one, so it gets all their checks.

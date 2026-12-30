@@ -38,9 +38,12 @@ crash. A second copy started on the same profile records nothing, offers no Resu
 done-when and never marks the first copy's running sessions as interrupted; it says so once
 (`session-memory-profile-in-use`). Close the other copy and reopen to use session history there.
 
-If the file can't be read (for example it was edited by hand and is no longer valid), Mako leaves it
-exactly as it is, records nothing, and says so once in the Logs tab and the error banner. Panes still
-start. Delete or fix the file to start recording again.
+If the file can't be read, Mako leaves it exactly as it is, records nothing, and says so once in the
+Logs tab. Panes still start. If its content is refused (it is damaged, or was edited by hand and is no
+longer valid), a line across the top of the window says so at every start: "Start a new list" renames
+the file to `session-memory.json.damaged-<time>` beside itself, never deleting it, and recording starts
+again at once (`app/damaged-files.js`). A file that is only locked, or isn't a plain file, gets no such
+line.
 
 ## Limits
 
