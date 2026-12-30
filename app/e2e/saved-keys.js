@@ -12,14 +12,19 @@
 //   5. "Change" on the token: the next agent pane has the new one;
 //   6. "Clear" on both: the next agent pane has no token, Video Scout asks for the key again, and
 //      after another restart both banners are back;
-//   7. while Mako is closed, no file of the whole profile holds a key or token that can be read, nor
-//      do Logs or the main program's own output.
-// Planted: encryption taken out and the key left in Mako's own environment, which 3 and 7 must notice.
+//   7. while Mako is closed, no file of the whole profile holds a key or token that can be read (the
+//      cut token included), nor do Logs or what the main program prints.
+// Planted: encryption taken out, the key left in Mako's own environment and printed, which 3 and 7 must
+// notice.
 //
+// Video Scout saves its runs in one fixed folder on D:. Here only that folder is replaced in the pane's
+// command line, by one inside the profile, so nothing is left on the PC and 7 searches it too. Its
+// yt-dlp is a stand-in that ends at once: nothing is downloaded.
 // Off Windows a stand-in for PowerShell starts the panes, and safeStorage uses Electron's built-in
 // password (no keyring there). Not covered: a pane of a fenced role and the apps pane (pty-env.test.js
-// checks those environments), a real Claude Code, Gemini CLI or GitHub, a paste from the clipboard, and
-// another Windows user reading the file.
+// checks those environments), a real Claude Code, Gemini CLI or GitHub, a paste from the clipboard, "Change"
+// on the Gemini key, what the main program prints before its window is up, and another Windows user
+// reading the file.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -36,28 +41,53 @@ async function until(pred, ms) {
 }
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-// Run by node inside a pane: one line per run, with a hash for every variable and never a value.
+// Run by node inside a pane: one line per run, with hashes for every variable (its value, and each
+// piece of it long enough to be a key), never a value.
 const NOTE = `'use strict';
 const c = require('crypto');
 const env = {};
-for (const [k, v] of Object.entries(process.env)) env[k] = c.createHash('sha256').update(v).digest('hex');
+const sha = (v) => c.createHash('sha256').update(v).digest('hex');
+for (const [k, v] of Object.entries(process.env)) env[k] = [v, ...(v.match(/[A-Za-z0-9_-]{20,}/g) || [])].map(sha);
 require('fs').appendFileSync(require('path').join(__dirname, 'env-notes.jsonl'), JSON.stringify({ who: process.argv[2], env }) + '\\n');
 process.stdout.write('mako-e2e environment noted\\r\\n');
 `;
 
-/** Every file under `dir` that holds one of `secrets` as text (8 or 16 bits) or base64: [path: name]. */
+/** The bytes to look for: `s` as 8- and 16-bit text, and as base64 wherever in the encoded data it starts. */
+function forms(s) {
+  const text = Buffer.from(s, 'utf8');
+  const out = [text, Buffer.from(s, 'utf16le')];
+  for (const lead of [0, 1, 2]) {
+    // Without the characters that also hold bits of what stands before or after it.
+    const encoded = Buffer.concat([Buffer.alloc(lead), text]).toString('base64').replace(/=+$/, '');
+    out.push(Buffer.from(encoded.slice(Math.ceil((lead * 8) / 6), Math.floor(((lead + text.length) * 8) / 6)), 'latin1'));
+  }
+  return out;
+}
+
+/** A file's bytes; null when it is gone by now. One still held by a closing program is asked for again. */
+function read(file) {
+  for (const end = Date.now() + 5000; ;) {
+    try { return fs.readFileSync(file); } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      if (!/^(EBUSY|EPERM)$/.test(e.code) || Date.now() > end) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+}
+
+/** Reads every file under `dir`: { files: how many, found: ['path: name'] for each that holds one of `secrets` }. */
 function leaks(dir, secrets) {
-  const out = [];
-  const needles = Object.entries(secrets).flatMap(([name, s]) => [
-    Buffer.from(s, 'utf8'), Buffer.from(s, 'utf16le'), Buffer.from(Buffer.from(s, 'utf8').toString('base64').replace(/=+$/, ''), 'latin1'),
-  ].map((bytes) => [name, bytes]));
+  const found = [];
+  let files = 0;
   for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
     if (!e.isFile()) continue;
     const file = path.join(e.parentPath, e.name);
-    const bytes = fs.readFileSync(file);
-    for (const name of new Set(needles.filter(([, n]) => bytes.includes(n)).map(([n]) => n))) out.push(`${path.relative(dir, file)}: ${name}`);
+    const bytes = read(file);
+    if (bytes === null) continue;
+    files += 1;
+    for (const [name, s] of Object.entries(secrets)) if (forms(s).some((f) => bytes.includes(f))) found.push(`${path.relative(dir, file)}: ${name}`);
   }
-  return out;
+  return { files, found };
 }
 
 /** What is wrong with a run, as short names; empty when all is well. */
@@ -72,8 +102,10 @@ function problems(S) {
   need(S.agent && !S.agent.key, 'gemini-key-in-agent-pane');
   need(only(S.shell, {}), 'shell-pane-has-a-secret');
   need(Array.isArray(S.leaks) && S.leaks.length === 0, 'readable-on-disk');
-  need(S.scanned > 5, 'nothing-was-searched');
+  need(Array.isArray(S.searched) && S.searched.length === (S.planted ? 1 : 2) && S.searched.every((n) => n > 20), 'nothing-was-searched');
   need(S.said === false, 'shown-in-logs');
+  need(S.listened === true, 'logs-not-read');
+  need(S.storedNames === 'agentGitTokenEnc,geminiKeyEnc', 'not-in-secure-json');
   if (S.planted) return out;
   need(only(S.restarted, { key: 'stored', token: 'stored' }), 'lost-at-restart');
   need(only(S.agentRestarted, { token: 'GH_TOKEN' }), 'token-lost-at-restart');
@@ -83,7 +115,8 @@ function problems(S) {
   need(only(S.agentCleared, {}), 'cleared-token-still-used');
   need(S.videoCleared === true, 'cleared-key-still-used');
   need(only(S.end, { key: 'asked', token: 'asked' }), 'back-after-clear');
-  need(JSON.stringify(S.keptNames) === '[]', 'cleared-but-kept-on-disk');
+  need(S.keptNames === '', 'cleared-but-kept-on-disk');
+  need(S.moved === 1 && S.runFolders === 1, 'video-scout-run-not-in-the-profile');
   need(Array.isArray(S.pageErrors) && S.pageErrors.length === 0, 'page-error');
   return out;
 }
@@ -103,6 +136,8 @@ function scenario(S, planted) {
         token: `ghp_${crypto.randomBytes(18).toString('hex')}`,
         token2: `ghp_${crypto.randomBytes(18).toString('hex')}`,
       };
+      const cut = secrets.token.slice(0, 30);
+      const all = { ...secrets, cut };
       ctx.installClaudeStub();
       const { bin } = ctx.paths;
       const noteFile = path.join(bin, 'env-note.js');
@@ -125,7 +160,7 @@ function scenario(S, planted) {
         if (!note) return null;
         const out = {};
         for (const [name, s] of Object.entries(secrets)) {
-          const vars = Object.keys(note.env).filter((k) => note.env[k] === sha(s));
+          const vars = Object.keys(note.env).filter((k) => note.env[k].includes(sha(s)));
           if (vars.length) out[name] = vars.join(',');
         }
         return out;
@@ -134,8 +169,10 @@ function scenario(S, planted) {
       ctx.agentWorktree(repo, 'one');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo, authority: 'medium' });
       const secure = path.join(ctx.userData(), 'secure.json');
-      const said = [];
       S.pageErrors = [];
+      S.leaks = [];
+      S.searched = [];
+      S.said = false;
 
       const tab = (m, name) => m.page.click(`.tab[data-tab="${name}"]`);
       // What the window says about each: 'asked' (its banner) or 'stored'. Anything else is null.
@@ -169,11 +206,19 @@ function scenario(S, planted) {
           return true;
         }));
       });
-      // The newest pane's text, and typing into it, once its PowerShell shows a prompt again.
+      // The line the newest pane's cursor is on, with the rows it wraps over: a prompt, once there is one.
       const promptOf = (m) => m.page.evaluate(() => {
         const t = [...terms.values()].pop();
         const b = t && t.term && t.term.buffer.active;
-        return b ? (b.getLine(b.baseY + b.cursorY) || { translateToString: () => '' }).translateToString(true) : '';
+        if (!b) return '';
+        let text = '';
+        for (let row = b.baseY + b.cursorY; row >= 0; row -= 1) {
+          const line = b.getLine(row);
+          if (!line) break;
+          text = line.translateToString(text === '') + text;
+          if (!line.isWrapped) break;
+        }
+        return text;
       });
       const noteFrom = (m, who) => nextNote(who, async () => {
         if (!await until(async () => /^PS .*>/.test(await promptOf(m)), PANE_MS)) throw new Error(`the ${who} pane showed no prompt`);
@@ -189,28 +234,39 @@ function scenario(S, planted) {
         await m.page.fill('#taskName', 'https://www.youtube.com/watch?v=makomadeup1');
         await m.page.click('#modalCreate');
       };
+      const start = async () => {
+        const m = await ctx.launch();
+        m.printed = m.mainOut;
+        for (const stream of [m.app.process().stdout, m.app.process().stderr]) stream.on('data', (b) => { m.printed += b.toString('utf8'); });
+        return m;
+      };
       const close = async (m) => {
-        const text = await m.log() + m.mainOut;
-        said.push(...Object.values(secrets).filter((s) => text.includes(s)));
+        const log = await m.log();
+        if (Object.values(all).some((s) => (log + m.printed).includes(s))) S.said = true;
         S.pageErrors.push(...m.pageErrors);
         await m.close();
+        return log;
       };
+      // Searches the whole profile; returns the names secure.json holds a key or token under.
       const search = () => {
-        S.leaks.push(...leaks(ctx.paths.root, secrets));
+        const { files, found } = leaks(ctx.paths.root, all);
+        S.searched.push(files);
+        S.leaks.push(...found);
         // secure.json's own values are base64: read what they really hold.
         const kept = fs.existsSync(secure) ? ctx.readJson(secure) : {};
         for (const [field, v] of Object.entries(kept)) {
           const plain = typeof v === 'string' ? Buffer.from(v, 'base64').toString('latin1') : '';
           for (const [name, s] of Object.entries(secrets)) if (plain.includes(s)) S.leaks.push(`secure.json ${field}: ${name}`);
         }
-        return Object.keys(kept);
+        return Object.keys(kept).filter((k) => /Enc$/.test(k)).sort().join(',');
       };
+
       // Off Windows safeStorage has no keyring here: isolated-profile.js then lets it do without one.
       process.env.MAKO_E2E_PLAIN_STORE = '1';
       try {
-        const m = await ctx.launch();
+        const m = await start();
         S.start = await settled(m, 'asked', 'asked');
-        await type(m, '#agentTokenInput', secrets.token.slice(0, 30));
+        await type(m, '#agentTokenInput', cut);
         await until(() => m.page.$eval('#agentTokenStatus', (n) => /^Not saved/.test(n.textContent)));
         S.refusal = await m.page.$eval('#agentTokenStatus', (n) => n.textContent);
         S.fileAfterRefusal = fs.existsSync(secure);
@@ -218,6 +274,7 @@ function scenario(S, planted) {
           await m.app.evaluate(({ safeStorage }, key) => {
             safeStorage.encryptString = (s) => Buffer.from(s, 'utf8');
             process.env.GEMINI_API_KEY = key;
+            console.error(key);
           }, secrets.key);
         }
         await type(m, '#agentTokenInput', secrets.token);
@@ -229,21 +286,35 @@ function scenario(S, planted) {
         await m.page.click('#newTermShell');
         await until(() => m.page.evaluate((n) => terms.size > n, panes));
         S.shell = await noteFrom(m, 'shell');
-        await close(m);
-        S.leaks = [];
-        search();
-        S.scanned = fs.readdirSync(ctx.paths.appData, { recursive: true }).length;
-        S.said = said.length > 0;
+        const log = await close(m);
+        // Both were really read: each holds a line of its own from this run.
+        S.listened = log.includes('[agent token]') && m.printed.includes('ABlueAgent token stored');
+        S.storedNames = search();
         if (planted) { ctx.check('the steps ran to their end', true); return; }
 
-        const m2 = await ctx.launch();
+        const m2 = await start();
         S.restarted = await settled(m2, 'stored', 'stored');
         S.agentRestarted = await agentPane(m2);
         const before2 = await m2.page.evaluate(() => terms.size);
+        const runs = path.join(ctx.paths.root, 'video-scout-runs');
+        await m2.app.evaluate((_electron, [pkg, dir]) => {
+          const pty = process.mainModule.require(pkg);
+          const { spawn } = pty;
+          globalThis.makoE2eMoved = 0;
+          pty.spawn = (file, args, options) => {
+            const at = Array.isArray(args) ? args.indexOf('-OutDir') : -1;
+            if (at < 0) return spawn(file, args, options);
+            globalThis.makoE2eMoved += 1;
+            return spawn(file, args.map((a, i) => (i === at + 1 ? dir : a)), options);
+          };
+        }, [path.join(__dirname, '..', 'node_modules', '@lydell', 'node-pty'), runs]);
         await askVideo(m2);
         await until(() => m2.page.evaluate((n) => terms.size > n, before2));
         await tab(m2, 'terminals');
         S.video = await noteFrom(m2, 'video-scout');
+        S.moved = await m2.app.evaluate(() => globalThis.makoE2eMoved);
+        // On Windows the real script made its run folder there; the stand-in off Windows runs no script.
+        S.runFolders = ctx.isWindows ? fs.readdirSync(runs).length : 1;
         await tab(m2, 'agents');
         await m2.page.click('#agentTokenChange');
         await type(m2, '#agentTokenInput', secrets.token2);
@@ -259,12 +330,11 @@ function scenario(S, planted) {
         await until(() => m2.page.evaluate(() => document.activeElement && document.activeElement.id === 'geminiKeyInput'));
         S.videoCleared = await m2.page.evaluate((n) => terms.size === n && document.activeElement.id === 'geminiKeyInput', before3);
         await close(m2);
-        S.keptNames = search().filter((k) => /Enc$/.test(k));
+        S.keptNames = search();
 
-        const m3 = await ctx.launch();
+        const m3 = await start();
         S.end = await settled(m3, 'asked', 'asked');
         await close(m3);
-        S.said = said.length > 0;
         ctx.check('the steps ran to their end', true);
       } finally {
         delete process.env.MAKO_E2E_PLAIN_STORE;

@@ -64,18 +64,18 @@ process.stdout.write('\nthe isolated profile\n');
   const preloadPath = require.resolve('./e2e/isolated-profile.js');
   const saved = require.cache[electronPath];
   const env = {};
-  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS']) env[k] = process.env[k];
+  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS', 'MAKO_E2E_PLAIN_STORE']) env[k] = process.env[k];
   const savedFetch = globalThis.fetch;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'not-e2e-'));
   fs.mkdirSync(path.join(tmp, 'appdata')); fs.mkdirSync(path.join(tmp, 'home'));
   fs.writeFileSync(path.join(tmp, 'a-file'), '');
   const load = (vars) => {
-    const calls = { paths: {}, switches: [] };
+    const calls = { paths: {}, switches: [], plainStore: [] };
     require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { app: {
       setPath: (k, v) => { calls.paths[k] = v; },
       commandLine: { appendSwitch: (s) => calls.switches.push(s) },
-    } } };
+    }, safeStorage: { setUsePlainTextEncryption: (on) => calls.plainStore.push(on) } } };
     delete require.cache[preloadPath];
     for (const k of Object.keys(env)) delete process.env[k];
     Object.assign(process.env, vars);
@@ -88,6 +88,14 @@ process.stdout.write('\nthe isolated profile\n');
     assert(ok.calls.switches.length === 0, 'no fake media unless asked');
     const media = load({ MAKO_E2E_APPDATA: path.join(tmp, 'appdata'), MAKO_E2E_HOME: path.join(tmp, 'home'), MAKO_E2E_FAKE_MEDIA: '1' });
     assert(media.ok && media.calls.switches.join() === 'use-fake-device-for-media-stream', 'MAKO_E2E_FAKE_MEDIA=1 adds only the fake-device switch');
+    const plain = { MAKO_E2E_APPDATA: path.join(tmp, 'appdata'), MAKO_E2E_HOME: path.join(tmp, 'home'), MAKO_E2E_PLAIN_STORE: '1' };
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const on = {};
+    try {
+      for (const p of ['linux', 'win32']) { Object.defineProperty(process, 'platform', { ...realPlatform, value: p }); on[p] = load(plain); }
+    } finally { Object.defineProperty(process, 'platform', realPlatform); }
+    assert(ok.calls.plainStore.length === 0 && on.linux.ok && on.linux.calls.plainStore.join() === 'true', 'safeStorage goes without a keyring only when MAKO_E2E_PLAIN_STORE=1 asks');
+    assert(on.win32.ok && on.win32.calls.plainStore.length === 0, 'and never on Windows');
     const refusals = {
       'no MAKO_E2E_APPDATA': { MAKO_E2E_HOME: path.join(tmp, 'home') },
       'a relative path': { MAKO_E2E_APPDATA: 'appdata', MAKO_E2E_HOME: path.join(tmp, 'home') },
@@ -119,7 +127,7 @@ const fixtureChecked = (async () => {
   const preloadPath = require.resolve('./e2e/isolated-profile.js');
   const saved = require.cache[electronPath];
   const env = {};
-  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS']) env[k] = process.env[k];
+  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS', 'MAKO_E2E_PLAIN_STORE']) env[k] = process.env[k];
   const savedFetch = globalThis.fetch;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'not-e2e-'));
