@@ -55,6 +55,7 @@
       throw new Error('TTS mouse-selection fallback requires an owner document');
     }
     let dragStart = null;
+    let disposed = false;
 
     const currentCell = (event) => {
       const screen = term.element && term.element.querySelector('.xterm-screen');
@@ -63,7 +64,21 @@
       return pointerToBufferCell(event, screen.getBoundingClientRect(), term.cols, term.rows, viewportY);
     };
 
+    // S74: xterm reports the mouse to a program that asked for it (Claude Code does), and every report
+    // clears xterm's selection. So while text is selected, a hover and a right press stay in Mako: the
+    // text can be copied with Ctrl+C or a right-click. A left press, the wheel or typing ends the selection.
+    // Not Shift+Enter, which Mako sends itself.
+    const keepsSelection = (event) => {
+      const mode = term.modes && term.modes.mouseTrackingMode;
+      return !!mode && mode !== 'none' && !!event && term.hasSelection()
+        && (event.type === 'mousemove' ? event.buttons === 0 : event.button === 2);
+    };
+    const onMouseMove = (event) => { if (keepsSelection(event)) event.stopPropagation(); };
+
     const onMouseDown = (event) => {
+      // preventDefault, as xterm does for this press: the pane keeps the keyboard. If another pane had it,
+      // xterm takes it on the contextmenu that follows.
+      if (keepsSelection(event)) { event.stopPropagation(); event.preventDefault(); return; }
       dragStart = null;
       const mode = term.modes && term.modes.mouseTrackingMode;
       if (!event || event.button !== 0 || event.shiftKey || !mode || mode === 'none') return;
@@ -81,17 +96,23 @@
       if (typeof term.getSelection === 'function' && term.getSelection()) return;
       const range = resolveDragSelection(start, currentCell(event), term.cols);
       if (!range) return; // same-cell click: preserve normal agent-TUI interaction
-      term.select(range.column, range.row, range.length);
-      const text = term.getSelection();
+      const take = () => { term.select(range.column, range.row, range.length); return term.getSelection(); };
+      const text = take();
+      if (!usable(text)) { term.clearSelection(); return; } // blank cells only: no marking stays for text that can't be copied
       if (typeof remember === 'function') remember(text);
       if (typeof onCapture === 'function') onCapture(text.length);
+      // This listener runs before xterm's, which reports the same release and so clears the selection.
+      setTimeout(() => { if (!disposed && !dragStart && !term.hasSelection()) take(); }, 0);
     };
 
     element.addEventListener('mousedown', onMouseDown, true);
+    element.addEventListener('mousemove', onMouseMove, true);
     doc.addEventListener('mouseup', onMouseUp, true);
     return {
       dispose() {
+        disposed = true;
         element.removeEventListener('mousedown', onMouseDown, true);
+        element.removeEventListener('mousemove', onMouseMove, true);
         doc.removeEventListener('mouseup', onMouseUp, true);
         dragStart = null;
       },
