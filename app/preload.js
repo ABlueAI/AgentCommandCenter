@@ -3,9 +3,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cc', {
-  // The build of Windows, such as 26100, or null elsewhere: xterm needs it to follow what Windows' console
-  // layer does with a pane that changes size (renderer/app.js, windowsPty). Read once, when exposed.
-  get windowsBuild() { return process.platform === 'win32' ? Number(process.getSystemVersion().split('.')[2]) || null : null; },
+  // The build of Windows, such as 26100; 0 if Windows doesn't say, null elsewhere. xterm needs it to follow
+  // what Windows' console layer does with a pane that changes size (renderer/app.js). Read once, when exposed.
+  get windowsBuild() { return process.platform === 'win32' ? Number(process.getSystemVersion().split('.')[2]) || 0 : null; },
   // settings & repos
   getSettings: () => ipcRenderer.invoke('get-settings'),
   buildInfo: () => ipcRenderer.invoke('build-info'),

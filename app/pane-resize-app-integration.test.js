@@ -5,7 +5,7 @@
 // (e2e/pane-resize.js). On Windows the planted runs, with the pane as Mako had it, must lose lines, or the
 // check would prove nothing; elsewhere there is no such console layer and nothing to plant.
 //
-// Not covered: a pane that gets wider or narrower (its lines are wrapped anew), a program that draws
+// Not covered: long lines that wrap anew when a pane changes width (these rows are short), a program that draws
 // its whole screen itself, as Claude Code and Gemini do, and other versions of Windows than GitHub's.
 
 const os = require('os');
@@ -35,9 +35,10 @@ async function main() {
   const result = await runScenario(scenario(S), { artifactsDir: null, keep: false });
   assert(!result.error && !result.skipped && result.checks.length > 0 && result.checks.every((x) => x.ok), `the running app did every step (${result.error || result.checks.filter((x) => !x.ok).map((x) => `${x.label}: ${x.detail}`).join('; ') || 'no fault'})`);
 
-  for (const [name, { planted }] of Object.entries(RUNS)) {
+  for (const [name, { planted, both }] of Object.entries(RUNS)) {
     const r = S[name];
     assert(grew(r), `${name}: the pane got higher, lower and higher again (${r && r.heights})`);
+    if (both) assert(!!r && r.widths[1] >= r.widths[0] + 10 && r.widths[2] <= r.widths[1] - 10, `${name}: and wider, narrower and wider (${r && r.widths})`);
     if (planted && isWindows) {
       assert(!!r && JSON.stringify(r.setting) === '{}' && r.missing.length > 0, `${name}: without the setting it loses rows, and that is caught (${facts(r)})`);
       continue;

@@ -702,9 +702,10 @@ async function openInAppTerminal(opts = {}) {
     linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: true },
     // Windows' console layer (ConPTY) keeps the top of its screen where it is when a pane gets higher.
     // Without this xterm moves scrolled-back lines onto the screen instead, and ConPTY then writes over
-    // them (pane-resize-app-integration.test.js).
-    windowsPty: cc.windowsBuild ? { backend: 'conpty', buildNumber: cc.windowsBuild } : {},
+    // them (pane-resize-app-integration.test.js). Claude Video Scout's pane has no console behind it.
+    windowsPty: typeof cc.windowsBuild !== 'number' || claudeVideoScout ? {} : { backend: 'conpty', ...(cc.windowsBuild ? { buildNumber: cc.windowsBuild } : {}) },
   });
+  if (cc.windowsBuild === 0 && !claudeVideoScout) appendLog(`[terminal ${id}] the build of Windows could not be read; long lines may wrap wrongly when this pane changes width\n`);
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openTerminalLink));

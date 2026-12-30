@@ -6,7 +6,8 @@
 // each, and reads back every row the pane still holds:
 //   program       a command that only prints (Enter makes it print more);
 //   shell         PowerShell's own prompt, which draws itself again after a change of size (Windows only);
-//   planted...    the same with the pane's windowsPty setting taken away, which is how Mako was: on
+//   both          the first again, with the window's width changing too, as when Blue maximizes it;
+//   planted...    the first two with the pane's windowsPty setting taken away, which is how Mako was: on
 //                 GitHub's Windows 26100 it then lost 52 of its 75 rows.
 // On Windows the pane is what Blue's is: Windows PowerShell on Windows' own console layer (ConPTY).
 // Elsewhere a small shell script stands in for powershell.exe.
@@ -15,9 +16,9 @@ const fs = require('fs');
 const path = require('path');
 
 const isWindows = process.platform === 'win32';
-const WIDTH = 1000, LOW = 480, HIGH = 740; // inside the 1024 x 768 screen of GitHub's machines
+const WIDTH = 1000, NARROW = 760, LOW = 480, HIGH = 740; // inside the 1024 x 768 screen of GitHub's machines
 const FIRST = 60, MORE = 5;
-const RUNS = Object.freeze({ program: {}, plantedProgram: { planted: true }, ...(isWindows ? { shell: { shell: true }, plantedShell: { shell: true, planted: true } } : {}) });
+const RUNS = Object.freeze({ program: {}, both: { both: true }, plantedProgram: { planted: true }, ...(isWindows ? { shell: { shell: true }, plantedShell: { shell: true, planted: true } } : {}) });
 
 const LOOP = `$n = 0; while ($true) { $k = if ($n) { ${MORE} } else { ${FIRST} }; for ($i = 0; $i -lt $k; $i++) { $n++; [Console]::WriteLine('row ' + $n + ' end') }; [void][Console]::ReadLine() }`;
 const STAND_IN = `#!/bin/sh\nn=0; k=${FIRST}; echo 'PS stand-in>'; read -r x\nwhile :; do i=0; while [ $i -lt $k ]; do n=$((n+1)); i=$((i+1)); echo "row $n end"; done; k=${MORE}; read -r x; done\n`;
@@ -40,12 +41,13 @@ function compare(held, printed) {
 }
 
 /* global terms */
-async function one(m, { shell, planted }) {
+async function one(m, { shell, planted, both }) {
   const { page } = m;
   const text = () => page.evaluate(() => { const t = [...terms.values()][0]; if (!t) return []; const b = t.term.buffer.active; return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)); });
   const held = async () => (await text()).map((l) => /^row (\d+) end$/.exec(l)).filter(Boolean).map((x) => Number(x[1]));
+  const width = () => page.evaluate(() => [...terms.values()][0].term.cols);
   const height = () => page.evaluate(() => { const t = [...terms.values()][0]; return t ? t.term.rows : 0; });
-  const setHeight = (h) => m.app.evaluate(({ BrowserWindow }, [w, x]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(200, 200); win.setSize(w, x); }, [WIDTH, h]);
+  const setHeight = (h) => m.app.evaluate(({ BrowserWindow }, [w, x]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(200, 200); win.setSize(w, x); }, [both && h === LOW ? NARROW : WIDTH, h]);
   const enter = async (line) => { if (line) await page.keyboard.type(line); await page.keyboard.press('Enter'); };
 
   await page.evaluate((bare) => {
@@ -66,16 +68,16 @@ async function one(m, { shell, planted }) {
     await sleep(400);
   };
   await print(FIRST);
-  const heights = [await height()];
+  const heights = [await height()], widths = [await width()];
   const setting = await page.evaluate(() => [...terms.values()][0].term.options.windowsPty);
   for (const h of [HIGH, LOW, HIGH]) {
     await setHeight(h);
     await until(async () => (await height()) !== heights.at(-1), `the pane to change from ${heights.at(-1)} rows`);
     await sleep(1500); // the console layer draws its screen again a moment later
-    heights.push(await height());
+    heights.push(await height()); widths.push(await width());
     await print(MORE);
   }
-  const out = { heights, setting, ...compare(await held(), last), text: await text() };
+  const out = { heights, widths, setting, ...compare(await held(), last), text: await text() };
   await page.click('.term-pane .x');
   await until(async () => (await height()) === 0, 'the pane to close');
   return out;
@@ -96,7 +98,14 @@ const scenario = (results) => ({
     ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: ctx.repo('alpha') });
     const m = await ctx.launch();
     await m.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(0.6)); // more rows on a small screen
-    for (const [name, how] of Object.entries(RUNS)) results[name] = await one(m, how);
+    for (const [name, how] of Object.entries(RUNS)) {
+      try { results[name] = await one(m, how); } catch (e) {
+        // What the pane held says more than the step that waited for it.
+        const text = await m.page.evaluate(() => { const t = [...terms.values()][0]; if (!t) return ['no pane']; const b = t.term.buffer.active; return [`${t.term.cols}x${t.term.rows}`, ...Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true))]; }).catch((x) => [String(x)]);
+        process.stderr.write(`${name} stopped; its pane held:\n${text.map((l) => `    | ${l}`).join('\n')}\n`);
+        throw e;
+      }
+    }
     ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
   },
 });
