@@ -80,7 +80,7 @@
     },
     "read_receipt": {
       "input": { "pane_id": "pane-1" },
-      "output": {"pane_id": "pane-1", "receipt_state": "ok", "facts": {"receipt_state": "ok", "outcome": "done", "files_changed": 2, "tests_pass": 1, "tests_fail": 0, "tests_not_run": 0, "open_questions": 0, "claims": 2, "claim_check": "not_wired", "claim_mismatches": 0}, "words": {"type": "variable_reference", "variable_id": "var_00112233445566ff", "security_label": {"integrity": "untrusted", "confidentiality": "public", "metadata": {"source": "receipt"}}, "source": "receipt"}}
+      "output": {"pane_id": "pane-1", "receipt_state": "ok", "facts": {"receipt_state": "ok", "outcome": "done", "files_changed": 2, "tests_pass": 1, "tests_fail": 0, "tests_not_run": 0, "open_questions": 0, "claims": 2, "claim_check": "not_wired", "claim_mismatches": 0, "brain": "slim"}, "words": {"type": "variable_reference", "variable_id": "var_00112233445566ff", "security_label": {"integrity": "untrusted", "confidentiality": "public", "metadata": {"source": "receipt"}}, "source": "receipt"}}
     }
   },
   "receipt_answer": {

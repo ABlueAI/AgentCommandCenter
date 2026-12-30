@@ -2,7 +2,7 @@
 
 // S80 part 2, step 4b (first piece): lane-receipt.js, the receipt file, environment entry and Stop
 // hook of a Composer lane's pane. The hook's settings are checked against receipt-hook.js's own
-// receiptHookSettings, and the file against isReceiptFile and receipt-store.js, so the three agree.
+// workerHookSettings, and the file against isReceiptFile and receipt-store.js, so the three agree.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
 const { workerDenyRules } = require('./dispatch-policy');
-const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
+const { FILE_ENV, isReceiptFile, workerHookSettings } = require('./receipt-hook');
 const { createReceiptStore } = require('./receipt-store');
 
 let passed = 0;
@@ -45,7 +45,7 @@ test('laneReceiptLaunch: the env entry names the file, and the settings are rece
   const r = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK });
   assert.deepEqual(Object.keys(r.env), [FILE_ENV]);
   assert.equal(r.env[FILE_ENV], r.file);
-  assert.deepEqual(r.settings, receiptHookSettings(`"${NODE}" "${HOOK}"`));
+  assert.deepEqual(r.settings, workerHookSettings(`"${NODE}" "${HOOK}"`));
   assert.equal(r.settings.hooks.Stop.length, 1);
 });
 
@@ -74,7 +74,10 @@ test('withStopHook adds the Stop hook and keeps every hook already there', () =>
   assert.equal(m.hooks.Stop.length, 2);
   assert.deepEqual(m.hooks.Stop[0], role.hooks.Stop[0], 'an existing Stop hook stays first');
   assert.deepEqual(m.hooks.Stop[1], hook.hooks.Stop[0]);
-  assert.deepEqual(withStopHook(undefined, hook), { hooks: { Stop: [hook.hooks.Stop[0]] } });
+  assert.deepEqual(withStopHook(undefined, hook), { hooks: { Stop: [hook.hooks.Stop[0]], PostToolUseFailure: [hook.hooks.PostToolUseFailure[0]] } });
+  assert.deepEqual(withStopHook(undefined, { hooks: { Stop: hook.hooks.Stop } }), { hooks: { Stop: [hook.hooks.Stop[0]] } }, 'settings with a Stop hook alone still merge');
+  const other = { hooks: [{ type: 'command', command: 'other' }] };
+  assert.deepEqual(withStopHook({ hooks: { PostToolUseFailure: [other] } }, hook).hooks.PostToolUseFailure, [other, hook.hooks.PostToolUseFailure[0]], 'an existing failure hook stays first');
   assert.deepEqual(withStopHook({}, hook).hooks.Stop.length, 1);
 });
 
@@ -83,6 +86,8 @@ test('withStopHook refuses settings it can\'t merge into', () => {
   assert.throws(() => withStopHook([], hook), /plain object/);
   assert.throws(() => withStopHook({ hooks: [] }, hook), /hooks must be a plain object/);
   assert.throws(() => withStopHook({ hooks: { Stop: {} } }, hook), /Stop hooks must be a list/);
+  assert.throws(() => withStopHook({ hooks: { PostToolUseFailure: {} } }, hook), /PostToolUseFailure hooks must be a list/);
+  for (const bad of [[], [1, 2], {}]) assert.throws(() => withStopHook({}, { hooks: { Stop: hook.hooks.Stop, PostToolUseFailure: bad } }), /at most one PostToolUseFailure entry/);
   assert.throws(() => withStopHook({}, {}), /exactly one Stop entry/);
   assert.throws(() => withStopHook({}, { hooks: { Stop: [1, 2] } }), /exactly one Stop entry/);
 });
@@ -141,6 +146,7 @@ test('the apps-off merge keeps a lane worker\'s deny rules', () => {
   const settings = withDenyRules(withStopHook(undefined, hook), workerDenyRules(2));
   const off = connectorLaunch.appsOffLaunch({ settings, denyRules: [] });
   for (const rule of workerDenyRules(2)) assert.ok(off.settings.permissions.deny.includes(rule), rule);
+  assert.deepEqual(off.settings.hooks.PostToolUseFailure, hook.hooks.PostToolUseFailure);
   assert.deepEqual(off.settings.hooks.Stop, hook.hooks.Stop);
 });
 
@@ -160,6 +166,7 @@ test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook'
   assert.match(fn, /launch\.kind !== LAUNCH_KIND\.ROLE \|\| launch\.fenced === true \|\| launch\.videoScout === true\) return \{ ok: false/, 'a lane that isn\'t an unfenced role pane refuses');
   assert.match(fn, /laneReceiptLaunch\(\{ receiptsDir: dir, paneId: id, nodePath: node\.exe, hookPath: receiptHookPath\(\) \}\)/);
   assert.match(fn, /withStopHook\(/);
+  assert.match(fn, /for \(const old of \[r\.file, brainFileFor\(r\.file\)\]\) \{ try \{ fs\.unlinkSync\(old\); \}/, 'an earlier run\'s record and its note of a failed brief are both removed first');
   assert.match(fn, /withDenyRules\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the tier\'s deny rules join the same settings');
   assert.match(fn, /if \(lane\.tier !== 1 && lane\.tier !== 2 && lane\.tier !== 3\) return \{ ok: false, reason: 'lane-tier-missing' \};/, 'a lane with no tier refuses');
   assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
