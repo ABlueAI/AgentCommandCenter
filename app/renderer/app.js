@@ -2609,6 +2609,10 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
+      // S18: a folded repo's emblem on the stage, by the rail's own rule for its letter and colour. The
+      // groups of panes with no repo, or whose repo is not known, are no repo and get none.
+      emblem: (name) => (name && name !== 'No repo' && name !== BRAIN_REPO_UNKNOWN && window.ccEmblemRail
+        ? { letter: window.ccEmblemRail.emblemLetter(name), slot: window.ccEmblemRail.colourSlot(name) } : null),
       // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
       // worktree and PR lists of the selected project (nothing new is fetched), opened through the
       // vetted open-external path; brain-stage.js says which PR opened, or why none did.
