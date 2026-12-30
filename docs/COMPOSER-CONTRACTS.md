@@ -369,7 +369,9 @@ fourth argument (`laneRequestId`); main builds the launch from its own copy (`co
 hook in its `--settings`. Until main makes a git worktree per lane (part 2b), every lane is refused
 as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no cloud session is
 opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
-`composer-detector-status`).
+`composer-detector-status`). S97: Blue opens a worker's held words on the card through its own fixed IPC
+call (`composer-open-held`, `caller_id` and `variable_id` only); the words go to Mako's window, never
+to Logs or the Composer, and nothing draws them until S81's card.
 
 ## Receipts, ask and the lane watch (S78)
 
