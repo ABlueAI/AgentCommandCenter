@@ -472,7 +472,7 @@ const LEDGER = 'admission-ledger.json';
       for (const data of inputs) write(event, { id: ordinaryId, data });
       assert(JSON.stringify(record.spawns[1].writes) === JSON.stringify(inputs),
         'ordinary PTY receives each typed and pasted byte in order');
-      for (const fn of record.appHandlers.get('will-quit') || []) fn();
+      for (const fn of record.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
     } finally {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     }
@@ -878,7 +878,7 @@ const LEDGER = 'admission-ledger.json';
       const recovered = await save(trusted, { theme: 'nord' });
       assert(recovered.projectsRoot === prefs.projectsRoot && recovered.selectedRepo === prefs.selectedRepo
         && recovered.theme === 'nord', 'saving works after recovery and preserves the other preferences');
-      for (const fn of record.appHandlers.get('will-quit') || []) fn();
+      for (const fn of record.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
     } finally {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     }
@@ -904,13 +904,13 @@ const LEDGER = 'admission-ledger.json';
       assert(!change.ok && store.list().records[0].doneWhen === undefined,
         'the other window cannot edit the live profile’s session records');
       for (const fn of second.appHandlers.get('before-quit') || []) fn({ preventDefault() {} });
-      for (const fn of second.appHandlers.get('will-quit') || []) fn();
+      for (const fn of second.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
       assert(store.list().records[0].stoppedAt === null, 'quitting the other window leaves the record open');
       // Release ownership without the graceful record close, as after an interrupted run.
-      for (const fn of first.appHandlers.get('will-quit') || []) fn();
+      for (const fn of first.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
       const next = (await bootMain({}, { userDataDir })).record;
       assert(store.list().records[0].stopReason === STOP_REASON.UNKNOWN, 'the next owner recovers the interrupted record');
-      for (const fn of next.appHandlers.get('will-quit') || []) fn();
+      for (const fn of next.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
     } finally {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     }
@@ -1499,7 +1499,7 @@ const LEDGER = 'admission-ledger.json';
       assert(fs.readFileSync(diffFile, 'utf8') === before, 'Git failure leaves the existing review file untouched');
       // Quit as the app does, so the session-memory profile lease releases its lock file before
       // the fixture is removed (an open lock file fails the removal on Windows with EBUSY).
-      for (const fn of r.record.appHandlers.get('will-quit') || []) fn();
+      for (const fn of r.record.appHandlers.get('will-quit') || []) fn({ preventDefault() {} });
     } finally {
       if (localAppDataBefore === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = localAppDataBefore;
       fs.rmSync(fixture, { recursive: true, force: true });
