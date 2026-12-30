@@ -27,6 +27,18 @@ const OFF_ENV_KEY = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 const OFF_ENV = Object.freeze({ [OFF_ENV_KEY]: 'false' });
 const OFF_SETTINGS = Object.freeze({ disableClaudeAiConnectors: true, syncClaudeAiPlugins: false });
 const STRICT_FLAG = '--strict-mcp-config';
+// Issue #1261: the model Mako asks for is the one that runs. A project's own settings file can turn
+// `--model opus` into Haiku (`modelOverrides`, or `ANTHROPIC_DEFAULT_*_MODEL` in its `env`) or refuse
+// the asked model so Claude Code quietly takes another (`availableModels`). The same keys in the
+// launch's own `--settings` win over the project's (seen on Claude Code 2.1.358, Linux, print mode;
+// app/e2e/real-claude-models.js repeats it). Each full name below stands for itself, every short name
+// Mako offers stays allowed, and the blank variables leave the short names to Claude Code. A pane that
+// asks for no model still follows the project's plain `model` setting: Mako asked for nothing there.
+// Add a new model's full name here when Claude Code's short names move to it: an empty map doesn't help.
+const MODEL_SHORT_NAMES = Object.freeze(['sonnet', 'opus', 'haiku', 'fable']); // main.js VALID_MODELS
+const MODEL_FULL_NAMES = Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2',
+  'claude-opus-5-5', 'claude-sonnet-5-5']); // the last two: an older Claude Code's short names
+const MODEL_ENV_KEYS = Object.freeze(MODEL_SHORT_NAMES.map((name) => `ANTHROPIC_DEFAULT_${name.toUpperCase()}_MODEL`));
 const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
 // Codex's own connected apps ("apps", ChatGPT's connectors in Codex) are off in every Codex launch
 // Mako makes: a Codex pane (app/main.js buildAgentCommand), a Codex review lane
@@ -151,18 +163,31 @@ function addDenyRules(settings, rules) {
   settings.permissions.deny = [...new Set([...existing, ...rules])];
 }
 
+// The model keys above, for a launch's settings. A key the launch's own settings already hold stays:
+// they come from Mako too, and may be narrower.
+function addModelKeys(settings) {
+  if (settings.env === undefined) settings.env = {};
+  if (!isPlainObject(settings.env)) fail('The launch settings have a malformed env entry.');
+  settings.env = { ...Object.fromEntries(MODEL_ENV_KEYS.map((key) => [key, ''])), ...settings.env };
+  if (settings.modelOverrides === undefined) settings.modelOverrides = Object.fromEntries(MODEL_FULL_NAMES.map((name) => [name, name]));
+  if (settings.availableModels === undefined) settings.availableModels = [...MODEL_SHORT_NAMES];
+}
+
 /**
  * The settings, flags and environment for a launch with connected apps off.
  *   settings:  the role's own settings (its fence hook), or none
  *   denyRules: extra deny rules for the same `--settings` (the safe-phrase rules)
+ *   ownModel:  true for a launch in a project's folder: its settings file can't change the model (#1261).
+ *              Claude Video Scout leaves it out: it reads no project settings (`--setting-sources ''`).
  * Returns { flags, env, settings }. Throws if the role's settings already claim an apps key.
  */
-function appsOffLaunch({ settings, denyRules = [] } = {}) {
+function appsOffLaunch({ settings, denyRules = [], ownModel = false } = {}) {
   const merged = cloneSettings(settings);
   for (const key of OWNED_KEYS) {
     if (Object.prototype.hasOwnProperty.call(merged, key)) fail(`The launch settings may not set ${key}.`);
   }
   addDenyRules(merged, checkRules(denyRules, 'The deny rules'));
+  if (ownModel === true) addModelKeys(merged);
   Object.assign(merged, OFF_SETTINGS);
   return { flags: [...OFF_FLAGS], env: { ...OFF_ENV }, settings: merged };
 }
@@ -282,6 +307,9 @@ module.exports = {
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,
+  MODEL_ENV_KEYS,
+  MODEL_FULL_NAMES,
+  MODEL_SHORT_NAMES,
   NOT_LINKED_LINE,
   OFF_ENV,
   OFF_ENV_KEY,
