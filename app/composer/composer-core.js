@@ -94,6 +94,7 @@ function createComposerCore(deps) {
     buildMode: d.buildMode,
     sendPath,
     sleep: d.sleep,
+    openQuestion: d.openQuestion, // optional
     onEvent: d.onEvent,
   };
   for (const n of ['now', 'randomId', 'worktreeOf']) if (typeof d[n] === 'function') coreDeps[n] = d[n];

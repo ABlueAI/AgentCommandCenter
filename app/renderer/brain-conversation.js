@@ -8,7 +8,9 @@
 //     refusals and Pause all / Resume all lines. A record this module can't read is counted and
 //     shown as one "couldn't be read" line, never dropped silently;
 //   * the per-pane marks the stage shows on a node: "receipt unreadable", "no receipt" (V4a) and
-//     "long run" (V4d: working for 90 minutes or more; a warning, it stops nothing);
+//     "long run" (V4d: working for 90 minutes or more; a warning, it stops nothing) and "5 failed
+//     tries" (V7: tool calls failing inside one turn, which the stage's own stall check can't see; it
+//     does show a usage stop, from the usage figures, so that gets no mark here);
 //   * the plan card model from propose_plan's call and answer (V3): one row per lane, the lane
 //     check, the agent count, "runs after" notes, and Blocked lanes with their reason;
 //   * what the card's buttons ask for: start and start all become start_pane calls (never more
@@ -175,13 +177,21 @@
     // Worker C item 6 (2): with `since` (the time this Mako started), only this run's records mark
     // a pane: pane ids restart with every launch, so an earlier run's mark is not this pane's.
     const thisRun = (e) => typeof since !== 'number' || timeOf(e.at) >= since;
+    const isFlag = (state) => state === 'stalled' || state === 'waiting_for_reset';
     const marks = new Map();
-    const get = (id) => { if (!marks.has(id)) marks.set(id, { receipt: null, longRun: false, workingSince: null }); return marks.get(id); };
+    const get = (id) => { if (!marks.has(id)) marks.set(id, { receipt: null, longRun: false, workingSince: null, flag: null }); return marks.get(id); };
     for (const e of events) {
       if (!isId(e.pane_id) || !thisRun(e)) continue;
-      if (e.kind === 'receipt' && ['ok', 'unreadable', 'none'].includes(e.receipt_state)) get(e.pane_id).receipt = e.receipt_state;
+      if (e.kind === 'receipt' && ['ok', 'unreadable', 'none'].includes(e.receipt_state)) {
+        const m = get(e.pane_id);
+        m.receipt = e.receipt_state;
+        if (e.receipt_state !== 'none') m.flag = null; // 'none' is also what a read in mid-turn finds
+      }
       if (e.kind === 'state' && PANE_STATES.includes(e.to)) {
         const m = get(e.pane_id);
+        m.flag = isFlag(e.to) ? e.to : null;
+        // V7: neither a stall nor a usage stop, nor getting past one, ends or starts a working run.
+        if (isFlag(e.to) || (e.to === 'working' && isFlag(e.from))) continue;
         if (e.to === 'starting') m.receipt = null; // a pane that starts has no mark yet
         // A new turn starts: the last turn's receipt no longer describes this one.
         if (e.to === 'working' && m.workingSince === null) m.receipt = null;
@@ -189,7 +199,7 @@
       }
     }
     const t = typeof now === 'number' ? now : Date.now();
-    for (const m of marks.values()) m.longRun = m.workingSince !== null && t - m.workingSince >= LONG_RUN_MS;
+    for (const m of marks.values()) m.longRun = m.workingSince !== null && m.flag !== 'waiting_for_reset' && t - m.workingSince >= LONG_RUN_MS;
     return marks;
   }
 
@@ -197,6 +207,7 @@
   function markWords(mark) {
     if (!mark) return [];
     const out = [];
+    if (mark.flag === 'stalled') out.push('5 failed tries');
     if (mark.receipt === 'unreadable') out.push('Receipt unreadable');
     if (mark.receipt === 'none') out.push('No receipt');
     if (mark.longRun) out.push('Long run');
