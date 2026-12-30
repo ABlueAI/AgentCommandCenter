@@ -149,7 +149,7 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
   try { S.createSharkClock({}); } catch (e) { threw = e.message; }
   eq(threw, 'shark-clock: deps-missing', 'no renderer hooks: refuses to start');
 
-  process.stdout.write('shark-shape: a click on the shark\'s body opens "What Mako knows"; a drag, a double-click and empty water do not\n');
+  process.stdout.write('shark-shape: a click on the shark\'s body is a tap (it opens the star map, S98); a drag, a double-click and empty water do not\n');
   {
     assert(typeof S.createSharkTap === 'function', 'createSharkTap exists');
     if (typeof S.createSharkTap === 'function') {
@@ -197,7 +197,7 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     assert(/canvas\.addEventListener\('pointerup', e => tap\.up\(e\)\)/.test(R) && /tap\.move\(e\)/.test(R) && /canvas\.addEventListener\('click', e => tap\.click\(e\)\)/.test(R) && /canvas\.addEventListener\('dblclick', \(\) => tap\.dblclick\(\)\)/.test(R), 'it hears the canvas\'s release, click and double-click');
     assert(/classList\.toggle\('mk-shark-over'/.test(R), 'it shows a hand over the shark');
     const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
-    assert(/onSharkClick: \(e\) => brainStage\.sharkClicked\(e\)/.test(A), 'app.js hands the click to brain-stage.js\'s sharkClicked (its isBlueClick check)');
+    assert(/onSharkClick: \(e\) => brainStage\.bodyClicked\(e\)/.test(A), 'app.js hands the click to brain-stage.js\'s bodyClicked (its isBlueClick check; S98: the star map)');
     const css = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8');
     assert(/\.mk-shark-canvas\.mk-shark-over \{ cursor: pointer; \}/.test(css), 'the hand cursor is in styles.css');
   }

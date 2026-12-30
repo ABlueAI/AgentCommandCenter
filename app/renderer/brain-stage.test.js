@@ -1378,6 +1378,24 @@ function await_(...fns) { steps.push(...fns); }
       sB.sharkClicked({ isTrusted: true, type: 'click' });
       assert(opened === 2, 'Blue\'s click on the body opens it');
     }
+    // S98: with onMap, a click on the shark's body opens the star map, never "What Mako knows".
+    {
+      const hostM = new Node('div');
+      const loggedM = [];
+      let maps = 0, knows = 0;
+      const sM = B.createBrainStage({ doc, host: hostM, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => loggedM.push(l), onShark: () => { knows += 1; }, onMap: () => { maps += 1; } });
+      sM.bodyClicked({ isTrusted: true, type: 'click' });
+      assert(maps === 1 && knows === 0, 'S98: Blue\'s click on the shark\'s body opens the star map, not the panel');
+      byId(hostM, 'makoShark').userClick();
+      assert(maps === 1 && knows === 1, 'S98: the Mako button still opens "What Mako knows"');
+      byId(hostM, 'makoStageMap').userClick();
+      assert(maps === 2, 'S98: the Star map button opens the map');
+      sM.bodyClicked({ isTrusted: false, type: 'click' });
+      assert(maps === 2 && loggedM.some((l) => /REFUSED: the star map opens only on Blue's own click/.test(l)), 'S98: a click from code is refused and logged');
+      assert(byId(hostB, 'makoStageMap') === null || byId(hostB, 'makoStageMap') === undefined, 'S98: without onMap there is no Star map button');
+      opened = 0; sB.bodyClicked({ isTrusted: true, type: 'click' });
+      assert(opened === 1, 'S98: without onMap a body click opens "What Mako knows", as before');
+    }
     // #779: a refused shark click says so and is logged, like the cards' refusals.
     {
       const hostD = new Node('div');
@@ -1766,6 +1784,16 @@ function await_(...fns) { steps.push(...fns); }
     } finally {
       for (const k of Object.keys(sizes)) delete Node.prototype[k];
     }
+  }
+  {
+    // Mako's state is written about every 5 seconds: it must not take the red off an error that still stands.
+    const host = new Node('div');
+    const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const line = () => { const n = host.all((x) => x.attrs.id === 'makoSharkNote' || x.id === 'makoSharkNote')[0]; return [n.textContent, n.className.includes('mk-shark-error')]; };
+    stage.setShark({ note: 'It stopped', error: true }); stage.setShark({ state: 'Idle' });
+    eq(line(), ['It stopped', true], 'a shark error stays red when only the state changes');
+    stage.setShark({ note: 'Drawing again' });
+    eq(line(), ['Drawing again', false], 'and the next line without an error is not red');
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);

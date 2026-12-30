@@ -2149,6 +2149,7 @@ function brainRefresh(opts) {
   brainStageStale = false;
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
+  if (brainMapView) brainMapView.refreshTasks(); // names its own fault
 }
 function brainRefreshSoon() {
   if (!brainStage) return;
@@ -2230,6 +2231,7 @@ function sharkStateApply() {
     sharkClock.setState(state);
     if (typeof sharkClock.setVoiceLevel === 'function') sharkClock.setVoiceLevel(state === 'speaking' ? SHARK_VOICE_LEVEL : 0);
   }
+  if (brainMapView) brainMapView.setShark({ state, voice: state === 'speaking' ? SHARK_VOICE_LEVEL : 0 });
   if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
 }
 // S81 (S2): Mako's voice status from tts.js. Only 'speaking' is Speaking; synthesizing, loading,
@@ -2466,6 +2468,52 @@ let storedSharkGlow = null;
 // The saved look (uiSharkLook, a shark-renderer.js LOOKS id checked by shell-nav.js's
 // normalizeSharkLook), or null before startShell has read it (the shark then draws Dusk).
 let storedSharkLook = null;
+// S98 part 2: the star map inside the shark (brain-map-open.js), created with the brain stage. Its
+// own code loads on the first opening, so a session that never opens it draws nothing more.
+let brainMapView = null;
+// One picture at a time: under the open map the shark is covered, so its clock is paused. The map holds
+// still while Blue has paused the view, or the window is minimized.
+function brainMapHold() {
+  if (!brainMapView || !brainStage) return;
+  const paused = brainStage.state().paused;
+  brainMapView.setHeld(windowAway || paused);
+  if (sharkClock) { if (paused || brainMapView.isOpen()) sharkClock.pause(); else sharkClock.resume(); }
+}
+function brainMapOpen() {
+  if (!brainMapView) { appendLog('[brain map] REFUSED: the star map did not start (map-module-missing)\n'); if (brainStage) brainStage.setShark({ note: 'The star map can\'t open here (map-module-missing)', error: true }); return; }
+  brainMapHold();
+  brainMapRate();
+  brainMapView.open();
+}
+// The Settings page's frame rate, read when the map opens and whenever the shell comes back to it.
+function brainMapRate() { if (brainMapView && shell) brainMapView.setFrameRate(shell.getState().sharkFrameRate); }
+function startBrainMap() {
+  if (!window.ccBrainMapOpen || !window.ccBrainMapTasks) return; // said at the click (brainMapOpen)
+  let unsaved = false; // the shark's line says so until the map is opened again
+  brainMapView = window.ccBrainMapOpen.createMapView({
+    doc: document, win: window, field: brainStage.field,
+    load: () => import('./brain-map/map.js'),
+    api: { data: cc.brainMapData, save: cc.brainMapSave, file: cc.brainMapFile, addFolder: cc.brainMapAddFolder, relink: cc.brainMapRelink },
+    rings: window.ccBrainMapTasks,
+    getTasks: () => brainStage.state().tasks,
+    onKnows: (e) => brainStage.sharkClicked(e),
+    panel: brainStage.knowsHost,
+    // The stage is taller while the map is open, and the shark's canvas follows its box.
+    onChange: () => {
+      if (sharkRenderer && brainTabShowing()) sharkRenderer.resize();
+      brainMapHold();
+      if (unsaved && brainMapView.isOpen()) { unsaved = false; brainStage.setShark({ note: '' }); }
+    },
+    onUnsaved: () => { unsaved = true; brainStage.setShark({ note: 'Your last change on the star map was not saved. Open the map and make it again.', error: true }); },
+    log: (line) => appendLog(line),
+  });
+  window.addEventListener('mako-shell-change', brainMapRate);
+  const zoomIn = window.ccBrainMapOpen.createZoomIn(() => brainMapOpen());
+  brainStage.sharkHost.addEventListener('wheel', (e) => { if (e.isTrusted) zoomIn.wheel(e.deltaY); }, { passive: true });
+  brainStage.sharkHost.addEventListener('dblclick', () => zoomIn.reset());
+  // Find a task marks nodes, which lie under the map: going to it closes the map.
+  brainStage.root.querySelector('#makoStageFind').addEventListener('focus', () => brainMapView.close());
+}
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
@@ -2521,9 +2569,9 @@ function startShark(shape, opts) {
         onError: (kind) => { if (mine !== null && sharkRenderer !== mine) return; if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onRestored: () => { if (mine !== null && sharkRenderer === mine) sharkRestored(shape); },
         onView: () => { if (sharkClock) sharkClock.start(); },
-        // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
-        // isBlueClick check, the same way the Mako button does.
-        onSharkClick: (e) => brainStage.sharkClicked(e),
+        // S98: a click on the shark's body opens the star map inside it, through brain-stage.js's
+        // isBlueClick check; the Mako button opens "What Mako knows".
+        onSharkClick: (e) => brainStage.bodyClicked(e),
         log: (line) => appendLog(line),
       });
     } catch (e) {
@@ -2563,6 +2611,7 @@ function startShark(shape, opts) {
     // still, also after a graphics reset or a start deferred until the brain tab shows.
     if (brainStage.state().paused) sharkClock.pause();
     sharkClock.start();
+    if (brainMapView && brainMapView.isOpen()) brainMapHold(); // S98: covered by the star map
     if (o.restarted) brainStage.setShark({ note: 'The shark is drawing again' });
     return true;
   };
@@ -2601,7 +2650,9 @@ function startBrainStage() {
     if (note) note.remove();
     brainStage = window.ccBrainStage.createBrainStage({
       doc: document, host, inFocus: window.ccInFocusCard,
-      onViewPaused: (paused) => { if (sharkClock) { if (paused) sharkClock.pause(); else sharkClock.resume(); } },
+      onViewPaused: (paused) => { if (sharkClock) { if (paused) sharkClock.pause(); else sharkClock.resume(); } brainMapHold(); },
+      // S98: a click on the shark's body. Without the map's module it says so; nothing else opens.
+      onMap: () => brainMapOpen(),
       log: (line) => appendLog(line),
       readPane: (id) => brainInput(id),
       onKeys: (id, keys) => {
@@ -2652,6 +2703,7 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  startBrainMap();
   // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
   // stall is time passing, not an event. This first one is the starting point: a pane opened from
   // now on is a change.
@@ -2922,6 +2974,7 @@ async function boot() {
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
   // Issue #906: a minimized window stops the shark, and a restore starts it again.
   cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });
+  cc.onWindowAway(() => brainMapHold()); // S98: the star map holds still with it
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
