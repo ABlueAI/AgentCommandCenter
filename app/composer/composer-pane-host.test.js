@@ -12,6 +12,8 @@ const path = require('node:path');
 const { createComposerPaneHost, FOLDER } = require('./composer-pane-host');
 const { createComposerPane, composerSettings } = require('./composer-pane');
 const { appsOffLaunch, isAppsOff } = require('../connector-launch');
+const { withStopHook } = require('./lane-receipt');
+const { replyHookCommand, replyHookSettings, isReplyFile } = require('./reply-hook');
 
 const queue = [];
 let passed = 0;
@@ -32,7 +34,8 @@ function setup(over = {}) {
   fs.mkdirSync(vault, { recursive: true });
   fs.mkdirSync(composerDir, { recursive: true });
   fs.writeFileSync(path.join(composerDir, 'dispatch-shim.js'), '// shim');
-  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [] };
+  fs.writeFileSync(path.join(composerDir, 'reply-hook.js'), '// reply hook');
+  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [], replyEnded: [] };
   let n = 0;
   let pid = 100;
   const deps = {
@@ -45,6 +48,7 @@ function setup(over = {}) {
     track: (id, child) => calls.tracked.push({ id, child }),
     killTree: (child, isAlive) => { calls.killed.push(child.pid); calls.alive = isAlive; },
     exited: (id, code) => calls.exited.push({ id, code }),
+    replyEnded: (id, file) => calls.replyEnded.push({ id, file, existed: fs.existsSync(path.dirname(file)) }),
     log: (line) => calls.logs.push(line),
     ...over,
   };
@@ -56,7 +60,12 @@ test('prepare writes the locked settings and a copy of the role file in a fresh 
   const prep = await host.prepare();
   assert.equal(path.dirname(path.dirname(prep.settingsFile)), path.join(userData, FOLDER));
   const written = JSON.parse(fs.readFileSync(prep.settingsFile, 'utf8'));
-  assert.deepEqual(written, appsOffLaunch({ settings: composerSettings() }).settings);
+  // S80 part 2c (f): the Composer's own Stop hook, which hands each reply to the brain tab.
+  assert.equal(prep.replyFile, path.join(path.dirname(prep.settingsFile), 'reply.json'));
+  assert.ok(isReplyFile(prep.replyFile));
+  const hookCmd = replyHookCommand('/usr/bin/node', path.join(composerDir, 'reply-hook.js'), prep.replyFile);
+  assert.deepEqual(written, appsOffLaunch({ settings: withStopHook(composerSettings(), replyHookSettings(hookCmd)) }).settings);
+  assert.equal(written.hooks.Stop.length, 1, 'one Stop hook: the reply hook');
   assert.ok(isAppsOff(written), 'connected apps are off in its settings');
   assert.deepEqual(written.permissions, composerSettings().permissions, 'the deny and allow rules are kept whole');
   assert.equal(fs.readFileSync(prep.roleFile, 'utf8'), '# role v3\n');
@@ -83,6 +92,25 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
   const { host, composerDir } = setup();
   fs.rmSync(path.join(composerDir, 'dispatch-shim.js'));
   await assert.rejects(host.prepare(), /dispatch-shim\.js is missing/);
+  const second = setup();
+  fs.rmSync(path.join(second.composerDir, 'reply-hook.js'));
+  await assert.rejects(second.host.prepare(), /reply-hook\.js is missing/);
+  // A user-data path the hook's command line can't quote safely refuses the start, never a pane
+  // whose replies can't arrive.
+  const third = setup({ userDataDir: () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'composer-host-')), '50%off') });
+  await assert.rejects(third.host.prepare(), /not a plain absolute path/);
+});
+
+test('the running pane\'s reply file is named, and read one last time before its folder goes', async () => {
+  const { host, calls } = setup();
+  const prep = await host.prepare();
+  assert.equal(host.replyFile(), null, 'no pane yet');
+  await host.startPane({ paneId: 'pty8', args: [], env: {}, cwd: prep.cwd });
+  assert.equal(host.replyFile(), prep.replyFile);
+  calls.spawn[0].child.exit(0);
+  assert.deepEqual(calls.replyEnded, [{ id: 'pty8', file: prep.replyFile, existed: true }]);
+  assert.ok(!fs.existsSync(path.dirname(prep.replyFile)), 'then the folder is removed');
+  assert.equal(host.replyFile(), null);
 });
 
 test('startPane spawns Claude Code itself, no shell, with the scrubbed env and the dispatch reference', async () => {
