@@ -80,9 +80,11 @@ function buildMcpToolFilter(tools, allowed) {
 
 // ---- Mako's app list ---------------------------------------------------------------------------
 
-// Every Drive name below comes from public pages, not from Blue's PC (not verified on a live
-// connector). Blue's main chat confirms them on his PC before first use; a correction changes only
-// this entry and docs/CONNECTED-APPS.md.
+// The tool names below match Google's own server's answer to `tools/list` (18 tools, read with no
+// sign-in on 2026-12-30). The server name and prefix come from public pages, not from Blue's PC
+// (not verified on a live connector). Blue's main chat confirms them on his PC before first use; a correction changes
+// this entry, the guard's fixed copy (scripts/hooks/connector-guard.js), docs/CONNECTED-APPS.md and
+// their tests.
 const GOOGLE_DRIVE = deepFreeze({
   id: 'google-drive',
   label: 'Google Drive',
@@ -103,6 +105,17 @@ const GOOGLE_DRIVE = deepFreeze({
   draftTools: ['create_file'],
   // Each rule: the argument must be a string exactly equal to the named setting's value.
   argRules: [{ tool: 'create_file', arg: 'parentId', equalsSetting: 'driveFolderId' }],
+  // The only arguments a new file may carry: its folder, title, contents and type (`content` and
+  // `mimeType` are Google's older names for the last two). The guard refuses any other by name.
+  // Google's create_file has three more, all refused: inheritedPermissionsDisabled,
+  // addAppProperties and pregeneratedId (its server's own `tools/list` answer, read with no
+  // sign-in on 2026-12-30).
+  closedArgs: [
+    {
+      tool: 'create_file',
+      args: ['parentId', 'title', 'textContent', 'base64Content', 'content', 'contentMimeType', 'mimeType', 'disableConversionToGoogleType'],
+    },
+  ],
   neverTools: [
     'share_file',
     'request_access',
