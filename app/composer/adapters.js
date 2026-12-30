@@ -411,7 +411,9 @@ function createClaudeAdapter(deps) {
 //                          and answer codex_review: true; any other answer is refused (fail closed)
 //   worktreeState(lane)    #658: the lane's worktree state, claim-check.js readWorktreeState() for
 //                          the folder of { repo, task_id, lane_id } (the same identifiers the launch
-//                          request carries: a repo name alone can't pick one task's worktree)
+//                          request carries: a repo name alone can't pick one task's worktree). A state
+//                          that names its folder (`dir`) gets it back for the read after the review; an
+//                          unreadable one with `gone: true` says that folder is gone for good
 //   now()                  optional clock
 // `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
 // no pane-status hooks, so the state comes from the exit file the launch line writes.
@@ -465,11 +467,11 @@ function createCodexAdapter(deps) {
   // task_id, lane_id }), which the app wires to that lane's own worktree folder) just before the
   // review starts, so receipt() can check that a read-only review left it unchanged. A state that
   // can't be read refuses the start.
-  async function worktreeNow(x) {
+  async function worktreeNow(x, dir) {
     let st;
-    try { st = await deps.worktreeState({ repo: x.repo, task_id: x.task_id, lane_id: x.lane_id }); } catch (e) { return { reason: err(e) }; }
+    try { st = await deps.worktreeState({ repo: x.repo, task_id: x.task_id, lane_id: x.lane_id, ...(dir === undefined ? {} : { dir }) }); } catch (e) { return { reason: err(e) }; }
     if (!st || st.state !== 'ok' || typeof st.fingerprint !== 'string' || typeof st.gitdir !== 'string' || !st.paths || typeof st.paths !== 'object') {
-      return { reason: sliceWhole((st && st.reason) || 'no answer', 200) };
+      return { reason: sliceWhole((st && st.reason) || 'no answer', 200), gone: !!st && st.gone === true };
     }
     return { state: st };
   }
@@ -572,13 +574,14 @@ function createCodexAdapter(deps) {
         // once per run; a worktree Mako can't read now is its own read error, read again next tick.
         if (r.receipt_state !== 'none' && r.why !== 'read_error') {
           if (t.worktree_check === undefined) {
-            const after = await worktreeNow(t);
-            if (after.reason) {
+            const after = await worktreeNow(t, t.worktree_before ? t.worktree_before.dir : undefined);
+            if (after.reason && !after.gone) {
               const reason = `the worktree's state could not be read after the review: ${after.reason}`;
               return { pane_id: paneId, receipt_state: 'unreadable', reason, why: 'read_error',
                 review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: { receipt_state: 'unreadable', reason, why: 'read_error' } }) };
             }
-            t.worktree_check = codexReview.compareWorktree(t.worktree_before, after.state);
+            // A folder that is gone never reads again: the review failed its check, and says why.
+            t.worktree_check = after.gone ? `the worktree could not be checked after the review: ${after.reason}` : codexReview.compareWorktree(t.worktree_before, after.state);
           }
           if (t.worktree_check) {
             // Codex's own failure, if it failed too, stays on the card after the worktree's.

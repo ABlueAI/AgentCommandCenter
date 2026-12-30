@@ -41,7 +41,15 @@ git(shared, 'add', '.');
 git(shared, 'commit', '-q', '-m', 'first');
 const treeA = path.join(tmp, 'lane-a');
 const treeB = path.join(tmp, 'lane-b');
-for (const [dir, b] of [[treeA, 'a'], [treeB, 'b']]) git(shared, 'worktree', 'add', '-q', '-b', b, dir);
+const treeC = path.join(tmp, 'lane-c');
+const treeSettings = path.join(tmp, 'lane-settings');
+for (const [dir, b] of [[treeA, 'a'], [treeB, 'b'], [treeC, 'c'], [treeSettings, 's']]) git(shared, 'worktree', 'add', '-q', '-b', b, dir);
+
+fs.mkdirSync(path.join(treeSettings, '.codex'));
+// Shaped like a submodule: a .git file, but not a linked worktree's.
+const sub = path.join(tmp, 'sub');
+fs.mkdirSync(sub);
+fs.writeFileSync(path.join(sub, '.git'), 'gitdir: ../shared/.git/modules/sub\n');
 
 const LANE = (o) => ({ lane_id: 'a', does: 'Change a', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'its test', tier: 1, context: 'none', ...o });
 const REVIEW = (o) => LANE({ lane_id: 'review', does: 'Second review of a', provider: 'codex', model: 'gpt-5.5', files: [], check: 'findings', after: ['a'], ...o });
@@ -86,12 +94,13 @@ function chain(o) {
   const opened = [];
   const events = [];
   const plans = [];
+  const folders = [opts.tree || treeA];
   let lastReq = null;
   let clock = Date.parse('2026-12-30T08:00:00Z');
   const start = createCodexReviewStart({
     root, readState,
-    plansOf: () => plans,
-    foldersOf: (task, lane) => (lane === 'a' ? [treeA] : []),
+    plansOf: (task) => (task === 'task-a' ? plans : []),
+    foldersOf: (task, lane) => (task === 'task-a' && lane === 'a' ? folders : []),
     open: async (x) => {
       opened.push(x);
       live.set('pane-review', {});
@@ -110,13 +119,18 @@ function chain(o) {
   core = createDispatchCore({ unguardedAdaptersForTests: true, log, adapters: { claude, codex }, repos: () => [REPO], sendPath, sleep: async (ms) => { clock += ms; },
     now: () => new Date(clock), randomId: () => `id${plans.length}`, onEvent: (e) => events.push(e),
     buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
-  return { core, events, opened, plans, tick: () => core.tickWatch() };
+  return { core, events, opened, plans, folders, tick: () => core.tickWatch() };
 }
 
 async function throughTheCore() {
   process.stdout.write('A plan with one worker and its review, on the real core, adapters and git\n');
-  for (const writes of [false, true]) {
-    const c = chain({ writes });
+  const NEW_PLAN = 'another plan and a second folder came while it ran';
+  const GONE = 'the reviewed folder was removed while it ran';
+  for (const what of ['a clean review', 'a review that wrote a file', NEW_PLAN, GONE]) {
+    process.stdout.write(` ${what}\n`);
+    const writes = what === 'a review that wrote a file';
+    const tree = what === GONE ? treeC : treeA;
+    const c = chain({ writes, tree });
     const lanes = [LANE(), REVIEW()];
     const p = await c.core.handle('c1', 'propose_plan', { task_id: 'task-a', title: 'Change a', repo: REPO, lanes });
     assert(!!p.ok, `the plan is taken ${p.ok ? '' : JSON.stringify(p)}`);
@@ -125,12 +139,19 @@ async function throughTheCore() {
     assert(!!a.ok, `the worker starts ${a.ok ? '' : JSON.stringify(a)}`);
     const r = await c.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'review' });
     assert(!!r.ok && r.ok.pane_id === 'pane-review', `the review starts ${r.ok ? '' : JSON.stringify(r)}`);
-    assert(c.opened.length === 1 && c.opened[0].cwd === treeA && c.opened[0].title === cr.CARD_TITLE, 'one pane, in the worker\'s own worktree, named as the review');
-    assert(seen().cwd === treeA && seen().args.slice(0, 3).join(' ') === 'exec --sandbox read-only', 'codex ran there, read-only');
+    assert(c.opened.length === 1 && c.opened[0].cwd === tree && c.opened[0].title === cr.CARD_TITLE, 'one pane, in the worker\'s own worktree, named as the review');
+    assert(seen().cwd === tree && seen().args.slice(0, 3).join(' ') === 'exec --sandbox read-only', 'codex ran there, read-only');
+    if (what === NEW_PLAN) {
+      c.plans.push({ repo: REPO, lanes: [LANE({ lane_id: 'b' }), REVIEW({ after: ['b'] })] });
+      c.folders.push(treeB);
+    }
+    if (what === GONE) git(shared, 'worktree', 'remove', '--force', treeC);
     await c.tick();
     await c.tick();
     const card = c.events.filter((e) => e.type === 'codex_review').pop().card;
-    if (!writes) {
+    if (what === GONE) {
+      assert(card.state === 'failed' && /could not be checked after the review: the reviewed folder could not be opened \(ENOENT\)/.test(card.reason) && card.findings.length === 1, `the card is red, names the reason and keeps the finding (got ${JSON.stringify(card)})`);
+    } else if (!writes) {
       assert(card.state === 'passed' && card.findings.length === 1 && card.findings[0].severity === 'LOW', `the card shows its finding (got ${JSON.stringify(card)})`);
     } else {
       assert(card.state === 'failed' && /worktree changed during a read-only review: planted\.txt/.test(card.reason), `a review that wrote a file in that folder is red (got ${card.reason})`);
@@ -147,8 +168,8 @@ function direct(o) {
   const read = [];
   const s = createCodexReviewStart({
     root,
-    plansOf: opts.plansOf || (() => opts.plans),
-    foldersOf: (task, lane) => opts.folders[lane],
+    plansOf: opts.plansOf || ((task) => (task === 'task-a' ? opts.plans : [])),
+    foldersOf: opts.foldersOf || ((task, lane) => (task === 'task-a' ? opts.folders[lane] : [])),
     readState: async (dir) => { read.push(dir); return opts.state || { state: 'ok' }; },
     open: async (x) => { opened.push(x); return opts.answer ? opts.answer(x) : { ok: true, pane_id: 'pane-1', command: x.command, cwd: x.cwd }; },
     ...(opts.platform ? { platform: opts.platform } : {}),
@@ -178,7 +199,14 @@ async function folders() {
     ['a folder that is gone', { folders: { a: [path.join(tmp, 'gone')] } }, /could not be opened \(ENOENT\)/],
     ['a folder that is no full path', { folders: { a: ['lane-a'] } }, /not a full path/],
     ['the shared checkout', { folders: { a: [shared] } }, /not a worktree of its own/],
-    ['a folder inside the shared checkout', { folders: { a: [path.join(shared, 'app')] } }, /could not be opened \(ENOENT\)/],
+    ['a folder inside the shared checkout', { folders: { a: [path.join(shared, 'app')] } }, /not a worktree of its own/],
+    ['a folder like a submodule', { folders: { a: [sub] } }, /not a worktree of its own/],
+    ['a folder with Codex settings of its own', { folders: { a: [treeSettings] } }, /Codex settings of its own/],
+    ['a folder name with a control character', { folders: { a: [`${treeA}\n`] } }, /not a full path/],
+    ['a plan that can\'t be read', { plans: [{ repo: REPO }] }, /a plan of the task could not be read/],
+    ['a worker missing from the plan', plan(REVIEW()), /lane a, which the review waits for, is not a worker/],
+    ['a plan lookup that throws', { plansOf: () => { throw new Error('plans broke'); } }, /plans broke/],
+    ['a folder lookup that throws', { foldersOf: () => { throw new Error('folders broke'); } }, /folders broke/],
   ];
   for (const [label, o, re] of cases) {
     const x = direct(o);
@@ -196,6 +224,16 @@ async function starts() {
   await good.before();
   const g = await good.s.launch(good.req);
   assert(g.ok && g.pane_id === 'pane-1' && g.codex_review === true, 'the review starts and is confirmed');
+
+  const { cwd, command, ...rest } = good.opened[0];
+  assert(cwd === treeA && command === good.req.codex_review.command && JSON.stringify(rest) === JSON.stringify({ title: cr.CARD_TITLE, task_id: 'task-a', lane_id: 'review', model: 'gpt-5.5', effort: 'high', tier: 1 }), 'the pane\'s start gets every field as asked');
+  const again = await good.s.launch(good.req);
+  assert(!again.ok && /not read before the review/.test(again.reason) && good.opened.length === 1, 'one read counts for one start');
+  const stale = direct();
+  await stale.before();
+  stale.opts.state = { state: 'unreadable', reason: 'x' };
+  await stale.before();
+  assert(!(await stale.s.launch(stale.req)).ok && stale.opened.length === 0, 'a good read before a failed one doesn\'t count');
 
   const unread = direct();
   const u = await unread.s.launch(unread.req);
@@ -251,7 +289,10 @@ async function starts() {
   assert((await no.s.launch(no.req)).reason === 'no window', 'a refused pane gives its reason');
   const silent = direct({ answer: () => undefined });
   await silent.before();
-  assert(/gave no answer/.test((await silent.s.launch(silent.req)).reason), 'a start with no answer is a refusal');
+  assert(/no clear answer: a pane may be running/.test((await silent.s.launch(silent.req)).reason), 'a start with no clear answer says a pane may be running');
+  const half = direct({ answer: () => ({ pane_id: 'pane-9' }) });
+  await half.before();
+  assert(/a pane \(pane-9\) may be running/.test((await half.s.launch(half.req)).reason), 'and names the pane when it can');
 
   const win = direct({ platform: 'win32', answer: (x) => ({ ok: true, pane_id: 'pane-1', command: x.command, cwd: x.cwd.toUpperCase() }) });
   await win.before();

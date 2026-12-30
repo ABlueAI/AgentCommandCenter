@@ -5,7 +5,7 @@
 // `not_built`. The wiring gives the Codex adapter (adapters.js) both halves:
 //
 //   const review = createCodexReviewStart({ root, plansOf, foldersOf, readState, open, fs?, platform? })
-//   review.worktreeState({ repo, task_id, lane_id })   the adapter's `worktreeState`
+//   review.worktreeState({ repo, task_id, lane_id, dir? })   the adapter's `worktreeState`
 //   review.launch(req)                                 the adapter's `launch`
 //
 //   root                       Mako's review folder, the one createReviewFiles({ root }) writes to
@@ -19,11 +19,17 @@
 // Which folder: a review lane reads one worker's branch, in that worker's own worktree. The worker is
 // the one Claude lane the review waits for (`after`). None, several, another Codex lane, or a worker
 // with no folder or two is refused by name, never guessed: a review of the wrong branch would read as a
-// pass for the right one. The folder must be a linked worktree (its .git is a file), so the shared
-// checkout and a folder inside it are refused.
+// pass for the right one. The folder must be a linked worktree (its .git is a file that points into a
+// `worktrees` folder), so the shared checkout, a folder inside it and a submodule are refused. That it
+// is the planned repository's, on the lane's own branch, is for `foldersOf` to know. A folder with
+// Codex settings of its own (.codex) is refused: a review runs on Mako's settings, not the branch's.
 //
 // The two halves must mean the same folder: the adapter compares the folder before and after the
-// review (#658). So `launch` refuses unless the folder is the one `worktreeState` last read for the lane.
+// review (#658). So `launch` refuses unless the folder is the one `worktreeState` last read for the
+// lane, and each read counts for one start. The state read before the review carries its folder
+// (`dir`), which the adapter gives back for the read after it: that one looks nothing up again, so a
+// new plan or a restarted worker can't move it. If that folder is gone by then, the answer says so
+// (`gone: true`), and the card turns red instead of waiting for a read that can't succeed.
 //
 // Which command: the adapter hands over a finished PowerShell line. It is not run as given: `launch`
 // builds the line again with codex-review.js reviewCommand from the request's model and effort and the
@@ -89,6 +95,25 @@ function createCodexReviewStart(deps) {
     return [...workers][0];
   }
 
+  // The real path of a worker's folder, once it is seen to be a worktree of its own.
+  function openFolder(dir, worker) {
+    let real;
+    try { real = fsi.realpathSync.native(dir); } catch (e) { refuse(`the folder of worker ${worker} could not be opened (${why(e)}): ${sliceWhole(dir, 120)}`); }
+    let pointer;
+    try { pointer = fsi.lstatSync(path.join(real, '.git')).isFile() ? fsi.readFileSync(path.join(real, '.git'), 'utf8') : ''; } catch (e) {
+      if (!e || e.code !== 'ENOENT') refuse(`the .git file of worker ${worker}'s folder could not be read (${why(e)})`);
+      pointer = '';
+    }
+    if (!/^gitdir: .*[\\/]worktrees[\\/][^\\/\r\n]+\s*$/.test(pointer)) refuse(`the folder of worker ${worker} is not a worktree of its own: ${sliceWhole(real, 120)}`);
+    let settings = true;
+    try { fsi.lstatSync(path.join(real, '.codex')); } catch (e) {
+      if (!e || e.code !== 'ENOENT') refuse(`Mako could not tell whether worker ${worker}'s folder has Codex settings of its own (${why(e)})`);
+      settings = false;
+    }
+    if (settings) refuse(`the folder of worker ${worker} has Codex settings of its own (.codex), and a review runs only on Mako's`);
+    return real;
+  }
+
   function folderOf(x) {
     const worker = workerOf(x);
     const given = d.foldersOf(x.task_id, worker);
@@ -96,13 +121,7 @@ function createCodexReviewStart(deps) {
     const folders = [];
     for (const dir of given) {
       if (typeof dir !== 'string' || !path.isAbsolute(dir) || /[\x00-\x1f\x7f]/.test(dir)) refuse(`the folder of worker ${worker} is not a full path`);
-      let real;
-      let git;
-      try {
-        real = fsi.realpathSync.native(dir);
-        git = fsi.lstatSync(path.join(real, '.git'));
-      } catch (e) { refuse(`the folder of worker ${worker} could not be opened (${why(e)})`); }
-      if (!git.isFile()) refuse(`the folder of worker ${worker} is not a worktree of its own`);
+      const real = openFolder(dir, worker);
       if (!folders.some((f) => same(f, real))) folders.push(real);
     }
     if (folders.length === 0) refuse(`worker ${worker} has no folder on record`);
@@ -112,12 +131,23 @@ function createCodexReviewStart(deps) {
 
   async function worktreeState(x) {
     if (!isObject(x)) return { state: 'unreadable', reason: 'no lane was named' };
+    if (x.dir !== undefined) return readAfter(x.dir);
     lastRead.delete(key(x));
     let dir;
     try { dir = folderOf(x); } catch (e) { return { state: 'unreadable', reason: why(e) }; }
     const st = await d.readState(dir); // a throw is the adapter's to name
-    if (st && st.state === 'ok') lastRead.set(key(x), dir);
-    return st;
+    if (!isObject(st) || st.state !== 'ok') return st;
+    lastRead.set(key(x), dir);
+    return { ...st, dir };
+  }
+
+  // After the review: the folder it ran in, as the read before it named it.
+  async function readAfter(dir) {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir)) return { state: 'unreadable', reason: 'the reviewed folder is not a full path' };
+    try { fsi.lstatSync(dir); } catch (e) {
+      return { state: 'unreadable', reason: `the reviewed folder could not be opened (${why(e)})`, ...(e && e.code === 'ENOENT' ? { gone: true } : {}) };
+    }
+    return d.readState(dir);
   }
 
   // The line the pane runs, built here from checked parts, or a refusal.
@@ -151,11 +181,14 @@ function createCodexReviewStart(deps) {
       cwd = folderOf(req);
       const read = lastRead.get(key(req));
       if (read === undefined) refuse('the worker\'s folder was not read before the review');
+      lastRead.delete(key(req));
       if (!same(read, cwd)) refuse('the worker\'s folder is not the one Mako read before the review');
     } catch (e) { return { ok: false, reason: `the Codex review was not started: ${why(e)}` }; }
     const res = await d.open({ cwd, command, title: CARD_TITLE, task_id: req.task_id, lane_id: req.lane_id, model: req.model, effort: req.effort, tier: req.tier });
+    if (isObject(res) && res.ok === false && typeof res.reason === 'string' && res.reason) return { ok: false, reason: sliceWhole(res.reason, 300) };
     if (!isObject(res) || res.ok !== true) {
-      return { ok: false, reason: isObject(res) && typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 300) : 'the pane\'s start gave no answer' };
+      const pane = isObject(res) && schemas.Id.safeParse(res.pane_id).success ? ` (${res.pane_id})` : '';
+      return { ok: false, reason: `the pane's start gave no clear answer: a pane${pane} may be running that Mako does not track; check the open panes` };
     }
     return { ok: true, pane_id: res.pane_id, codex_review: res.command === command && typeof res.cwd === 'string' && same(res.cwd, cwd) };
   }
