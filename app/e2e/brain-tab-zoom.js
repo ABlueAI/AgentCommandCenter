@@ -10,8 +10,9 @@
 //   2. a click on a repo's node fans its tasks out on the same stage, and the other repo folds;
 //   3. Ctrl+F, then a word only a pane inside the folded repo printed, opens that repo and marks that
 //      one node; Enter moves the keyboard to it;
-//   4. "Group by kind" folds all nine into one node, and "No grouping" shows nine separate nodes,
-//      inside the stage and each clickable;
+//   4. "Group by kind" folds all nine into one node; a click on it lists them in the right panel, a
+//      click in that list opens the task's card, and "Back to Right now" folds them again; "No
+//      grouping" shows nine separate nodes, inside the stage and each clickable;
 //   5. Pause keeps the stage as it is while a pane closes; Resume takes the closed one off, and the
 //      eight that are left show one by one although "Group by repo" is chosen again.
 // With --artifacts it takes brain-zoom-folded.png, brain-zoom-found.png and brain-zoom-all.png.
@@ -148,6 +149,31 @@ const SCENARIO = {
     const byKind = await drawn(1, 0);
     s = await stage();
     ctx.check('4: Group by kind folds the nine shells into one node', byKind && s.groups[0].text.includes(` · ${TOTAL}`), JSON.stringify(s));
+    if (!byKind) return;
+    // A click on that node fans its tasks out and lists them in the right panel (design brief 4.1,
+    // the panel's "Category" state); a click in the list opens that task's card.
+    // The card from step 2 is still open and hides the list (brain-stage.js drawCategory), so it is
+    // closed first.
+    await m.page.click('#makoBrainRight .mk-infocus [data-action="backToRightNow"]');
+    await m.page.click(`${FIELD} [data-group]`);
+    const kindOut = await drawn(0, TOTAL);
+    const listed = () => m.page.evaluate(() => ({ title: (document.getElementById('makoCategoryTitle') || {}).textContent || '', ids: [...document.querySelectorAll('#makoCategory [data-task]')].map((b) => b.getAttribute('data-task')) }));
+    s = await stage();
+    let cat = await listed();
+    const same = (x, y) => x.length === y.length && new Set(x).size === x.length && x.every((id) => y.includes(id));
+    ctx.check('4: a click on it lists the same nine tasks in the right panel', kindOut && cat.title.endsWith(` · ${TOTAL} tasks`) && same(cat.ids, s.tasks.map((t) => t.id)), JSON.stringify({ cat, tasks: s.tasks }));
+    if (!kindOut || !cat.ids.length) return;
+    // The pane that printed the word: its card is the only one that can show it.
+    await m.page.click(`#makoCategory [data-task="${hitId}"]`);
+    const itsCard = await cardText();
+    ctx.check('4: a click on one in the list opens its own card', itsCard.includes(FIND_WORD) && (await listed()).ids.length === 0, itsCard.slice(0, 300));
+    await m.page.click('#makoBrainRight .mk-infocus [data-action="backToRightNow"]');
+    cat = await listed();
+    ctx.check('4: closing the card brings the list back', cat.ids.length === TOTAL, JSON.stringify(cat));
+    if (cat.ids.length !== TOTAL) return;
+    await m.page.click('#makoBrainRight [data-action="categoryBack"]');
+    const foldedAgain = await drawn(1, 0);
+    ctx.check('4: "Back to Right now" folds the group and closes the list', foldedAgain && (await listed()).ids.length === 0 && await m.page.evaluate(() => !!document.getElementById('makoRightNow')), JSON.stringify(await stage()));
     await m.page.selectOption('#makoStageGroup', 'none');
     const all = await drawn(0, TOTAL);
     ctx.check('4: No grouping shows nine separate nodes', all, JSON.stringify(await stage()));
