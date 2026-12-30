@@ -341,6 +341,9 @@ Describe 'Video Scout Gemini child process boundary (environment, profile, setti
             $r.Gemini.GeminiCliHome | Should Be $geminiHome
             $r.Gemini.SystemSettings | Should Be $settingsPath
             $r.Gemini.SystemDefaults | Should Be $settingsPath
+            # Newer CLIs skip the file named above in a checkout, so the profile holds the same settings.
+            $copy = Join-Path $geminiHome '.gemini\settings.json'
+            [IO.File]::ReadAllText($copy) | Should Be ([IO.File]::ReadAllText($settingsPath))
             $r.Gemini.TrustWorkspace | Should Be 'true'
             $r.Gemini.ApiKey | Should Be 'fixture-gemini-key'
             @($r.Gemini.UnexpectedEnv).Count | Should Be 0
