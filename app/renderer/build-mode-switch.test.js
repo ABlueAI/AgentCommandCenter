@@ -35,6 +35,7 @@ const dec25 = new Date(2026, 11, 25, 12, 0, 0);
     const b = S.chipView(bad);
     assert(b.tone === 'bad' && b.text === 'Build mode: not readable' && /starts no new lane/.test(b.title), `an unreadable answer (${JSON.stringify(bad)}) says so, never a mode`);
   }
+  assert(/\(the disk said no\)/.test(S.chipView({ ok: false, error: 'not-readable', message: 'the disk said no' }).title), "main's own reason is in the tooltip, not only the word for it");
   assert(S.chipView(view({ line: 'x'.repeat(500) })).text.length <= 60, 'the button text is bounded');
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), dec25) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2026-01-02' }), dec25) === 'Off to Jan 2',
     'an end day this year drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
@@ -64,6 +65,7 @@ process.stdout.write('\nthe payload and the result line\n');
   const r = S.resultText({ ok: false, error: 'refused', message: 'Full tilt needs an end date; it drops to steady then.' });
   assert(!r.ok && r.text === 'Not set: Full tilt needs an end date; it drops to steady then.', 'main\'s refusal reason is shown word for word');
   assert(/not on the rail/.test(S.resultText({ ok: false, error: 'unknown-repo' }).text), 'a repository not on the rail is named');
+  assert(S.resultText({ ok: false, error: 'store-failed', message: 'EPERM: no' }).text === 'Not set: EPERM: no.', "a failed write gives main's own reason");
   assert(/the request failed/.test(S.resultText(undefined).text), 'no answer is a failure, never a success');
   assert(S.MODE_IDS.join() === 'steady,full_tilt,off', 'the three modes, steady first');
 }
@@ -124,15 +126,25 @@ async function mounted() {
   assert(dlg.open && select.value === 'full_tilt' && ends.value === '2026-12-16', 'the dialog opens on the mode in force and its end date');
 
   select.value = 'off'; select.fire('change'); ends.value = '';
-  doc.byId.get('makoBuildModeSave').fire('click');
+  doc.byId.get('makoBuildModeForm').fire('submit');
   await tick();
   assert(dlg.open && doc.byId.get('makoBuildModeResult').textContent === 'Not set: Off needs an end date; it drops to steady then.', 'a refusal keeps the dialog open with main\'s reason');
   assert(btn.textContent === 'Full tilt to Dec 16', 'and the button still shows the mode in force');
   assert(logs.some((l) => /refused for Repo/.test(l)), 'and the refusal reaches Logs');
 
   ends.value = '2026-12-20';
-  doc.byId.get('makoBuildModeSave').fire('click');
+  const form = doc.byId.get('makoBuildModeForm');
+  let stopped = 0;
+  const ev = (o) => Object.assign({ preventDefault() { stopped++; } }, o);
+  form.fire('keydown', ev({ key: 'Enter', repeat: false }));
+  form.fire('keydown', ev({ key: '2', repeat: true }));
+  assert(stopped === 0, 'the first Enter and other keys are left to the browser');
+  form.fire('keydown', ev({ key: 'Enter', repeat: true }));
+  btn.fire('keydown', ev({ key: 'Enter', repeat: true }));
+  assert(stopped === 2, 'the repeats of a held Enter do nothing, in the dialog and on the top-bar button');
+  form.fire('submit'); form.fire('submit');
   await tick();
+  assert(calls.filter((c) => c[0] === 'set').length === 2, 'a second submit while saving sends nothing more');
   assert(!dlg.open && btn.textContent === 'Off to Dec 20' && btn.attrs['data-tone'] === 'warn', 'a set mode closes the dialog and shows at once');
   assert(JSON.stringify(calls.filter((c) => c[0] === 'set').pop()[1]) === '{"repo":"Repo","mode":"off","ends":"2026-12-20"}', 'the set carries the repository, the mode and the end date');
 

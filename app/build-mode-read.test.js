@@ -111,6 +111,18 @@ process.stdout.write('\nCan\'t read the mode: no new lane, never the last mode r
   assert(u.json.repos.concat(thrown.repos).every((x) => !/shows steady/.test(x.mergeListLine)), 'no unreadable line claims the mode shows steady');
 }
 
+process.stdout.write('\nNames with other signs in them\n');
+{
+  const file = freshFile();
+  const s = createBuildModeStore({ file, now: () => BEFORE_END });
+  const argv = ['--file', file];
+  const names = ['Café R&D (old)', 'a+b=c;d!'];
+  for (const n of names) { s.set(n, { mode: 'steady' }); argv.push('--repo', n, '--applied', `${n}=steady`); }
+  const r = run(argv, BEFORE_END);
+  assert(r.code === 0 && r.json.repos.map((x) => x.repo).join() === names.join() && r.json.repos.every((x) => x.applied === 'steady' && !x.notReady),
+    'a name with an accent, & or "=" is read and reported as applied');
+}
+
 process.stdout.write('\nA --file that does not exist\n');
 {
   const missing = freshFile();

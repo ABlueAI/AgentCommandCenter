@@ -28,10 +28,13 @@ const crypto = require('crypto');
 const bm = require('./build-mode');
 
 const MAX_BYTES = 64 * 1024;
-// A repository folder's name: letters, digits, _ . - and spaces inside it (Windows folders such as
-// "My Project"), never a space at either end, a path character (/ \ : * ? " < > |) or a control
-// character; at most 100 characters. build-mode-read.js reads through read(), so it takes the same.
-const REPO_NAME = /^(?=.{1,100}$)[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]*[A-Za-z0-9_.-])?$/;
+// A repository folder's name, as Windows allows it ("My App (old)", "Café", "R&D"): never a space at
+// either end, a path character (/ \ : * ? " < > |), a line break, a control or invisible character, or a
+// single quote mark (also the curly ones, which PowerShell reads as one); at most 100 characters. Mako
+// only uses it as a key in the file, but Mako main types it into a shell for build-mode-read.js, where
+// single quotes around it must hold.
+// build-mode-read.js reads through read(), so it takes the same.
+const REPO_NAME = /^(?!\s)(?!.*\s$)[^\\/:*?"<>|'\u2018-\u201b\u2800\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]{1,100}$/u;
 const VERSION = 1;
 
 class BuildModeError extends Error {
@@ -39,8 +42,8 @@ class BuildModeError extends Error {
 }
 
 function checkRepo(repo) {
-  if (typeof repo !== 'string' || !REPO_NAME.test(repo) || repo === '.' || repo === '..') {
-    throw new BuildModeError('build mode: not a repository name');
+  if (typeof repo !== 'string' || !REPO_NAME.test(repo) || repo === '.' || repo === '..' || repo === '__proto__') {
+    throw new BuildModeError('not a repository name Mako can keep a mode for: at most 100 characters, no quote mark, no invisible ones, no space at either end');
   }
 }
 
