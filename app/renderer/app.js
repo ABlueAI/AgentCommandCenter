@@ -2168,6 +2168,49 @@ function brainRefreshSoon() {
   brainRefreshFrame = setTimeout(() => { brainRefreshFrame = null; brainRefresh(); }, 16);
 }
 document.addEventListener('visibilitychange', () => { if (brainStageStale && brainStageOnScreen()) brainRefresh(); });
+// S80 part 2c (d): workers' questions (V2b) as cards above the conversation, from
+// `cc.composerQuestionsRead`, drawn by brain-conversation.js (createQuestionCards). Answered through
+// `cc.composerQuestionAnswer` on Blue's own click only. One read at a time; a failure is shown there
+// and logged once per run of failures.
+let brainQuestions = null;
+let brainQuestionsBusy = false;
+let brainQuestionsLogged = '';
+function brainQuestionsLog(reason, e) { appendLog(`[brain] REFUSED: a worker's question (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`); }
+function brainQuestionsRefresh() {
+  const conv = window.ccBrainConversation;
+  const log = brainStage && brainStage.convoLogHost;
+  if (!conv || !log || !log.parentNode || brainQuestionsBusy) return;
+  if (!brainQuestions) {
+    const host = document.createElement('div');
+    host.id = 'makoWorkerQuestions';
+    host.className = 'mk-convo-cards';
+    log.parentNode.insertBefore(host, log);
+    brainQuestions = conv.createQuestionCards(document, host, { answer: (id, text) => cc.composerQuestionAnswer({ question_id: id, answer: text }), log: brainQuestionsLog });
+  }
+  brainQuestionsBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerQuestionsRead())
+    .then((res) => conv.readQuestions(res), (e) => ({ ok: false, reason: 'read-failed', error: e }))
+    .then((res) => {
+      brainQuestions.show(res);
+      const bad = res.ok ? (res.unreadable ? 'question-unreadable' : '') : res.reason;
+      if (bad && bad !== brainQuestionsLogged) brainQuestionsLog(bad, res.error);
+      brainQuestionsLogged = bad;
+    })
+    .catch((e) => {
+      if (brainQuestionsLogged !== 'draw-failed') brainQuestionsLog('draw-failed', e);
+      brainQuestionsLogged = 'draw-failed';
+      brainQuestions.show({ ok: false, reason: 'draw-failed' });
+    })
+    .catch((e) => brainQuestionsLog('failure-line-not-drawn', e))
+    .finally(() => { brainQuestionsBusy = false; });
+}
+// Once, when the brain tab starts (startBrainStage).
+function brainQuestionsStart() {
+  setInterval(() => { if (brainStageOnScreen()) brainQuestionsRefresh(); }, 5000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainQuestionsRefresh(); });
+  brainQuestionsRefresh();
+}
 // S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
 // `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
 // brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
@@ -2669,6 +2712,7 @@ function startBrainStage() {
   // now on is a change.
   brainActivityNote();
   setInterval(brainActivityNote, 5000);
+  brainQuestionsStart();
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
