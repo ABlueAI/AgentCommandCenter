@@ -22,8 +22,12 @@
 // Name; and a modified font stays under OFL. Mako ships the fonts unmodified and never sells them.
 // It is on this list rather than FILE_EXCEPTIONS because checkNoticeRows only accepts an excepted
 // row that also names a permissive licence, which a font row has no reason to.
+// CC-BY-4.0 (Creative Commons Attribution) joined on 2026-12-24 for S98's nebula photo. It lets the
+// work be changed, shipped and used in business. Its conditions: credit the maker, link the licence
+// and say what was changed. It has none of the limits of its -NC, -ND and -SA relatives, which stay
+// off this list. Here rather than in FILE_EXCEPTIONS for the same reason as OFL-1.1.
 const PERMISSIVE = new Set([
-  '0BSD', 'Apache-2.0', 'BlueOak-1.0.0', 'BSD-2-Clause', 'BSD-3-Clause', 'CC0-1.0', 'ISC',
+  '0BSD', 'Apache-2.0', 'BlueOak-1.0.0', 'BSD-2-Clause', 'BSD-3-Clause', 'CC-BY-4.0', 'CC0-1.0', 'ISC',
   'MIT', 'MIT-0', 'OFL-1.1', 'Unlicense', 'Zlib',
 ]);
 
