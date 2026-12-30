@@ -1551,7 +1551,8 @@
       if (!(W > 0 && H > 0)) return;
       const rows = new Map();
       for (const p of st.placed) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
-      for (const row of rows.values()) {
+      const drawn = [];
+      for (const [y, row] of rows) {
         row.sort((a, b) => a.x - b.x);
         // Issue #873 (the E2E check on #883): a row wider than the stage never overlaps. Each of its
         // nodes is narrowed to an equal share of the stage (fitWidth; the label is cut with an
@@ -1566,20 +1567,39 @@
           sizes = measure();
         }
         const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);
+        const tops = sizes.map(({ h }) => Math.min(Math.max(0, y * H - h / 2), Math.max(0, H - h)));
+        drawn.push({ y, row, sizes, lefts, tops });
+      }
+      // Issue #1212: in a small window a node lay over the Mako button, so a click on the button's
+      // middle opened the agent. Where one would, the rows are packed again above the button, by
+      // the same rule as the nodes of a row (packRow, top to bottom instead of left to right): each
+      // moves only as far as it must, and the most urgent stays on top. offsetLeft leaves out the
+      // button's CSS centring (translateX(-50%)), so half its width comes off here.
+      const bw = shark.offsetWidth || 0;
+      const bl = (shark.offsetLeft || 0) - bw / 2;
+      const room = (shark.offsetTop || 0) - NODE_GAP;
+      const overButton = ({ sizes, lefts, tops }) => sizes.some(({ w, h }, i) => lefts[i] < bl + bw && bl < lefts[i] + w && tops[i] + h > shark.offsetTop);
+      if (bw > 0 && room > 0 && drawn.some(overButton)) {
+        drawn.sort((a, b) => a.y - b.y);
+        const high = drawn.map(({ sizes }) => Math.max(...sizes.map((z) => z.h)));
+        const at = packRow(drawn.map(({ y }, i) => ({ c: y * H, w: high[i] })), room, NODE_GAP);
+        drawn.forEach((d, i) => { d.tops = d.sizes.map(({ h }) => at[i] + (high[i] - h) / 2); });
+      }
+      for (const { row, sizes, lefts, tops } of drawn) {
         row.forEach((p, i) => {
           const { w, h } = sizes[i];
-          const top = Math.min(Math.max(0, p.y * H - h / 2), Math.max(0, H - h));
           p.b.style.left = `${((lefts[i] / W) * 100).toFixed(2)}%`;
-          p.b.style.top = `${((top / H) * 100).toFixed(2)}%`;
+          p.b.style.top = `${((tops[i] / H) * 100).toFixed(2)}%`;
           p.b.style.transform = 'none';
           if (p.line) {
             p.line.setAttribute('x2', ((((lefts[i] + w / 2) / W) * 100).toFixed(2)));
-            p.line.setAttribute('y2', ((((top + h / 2) / H) * 100).toFixed(2)));
+            p.line.setAttribute('y2', ((((tops[i] + h / 2) / H) * 100).toFixed(2)));
           }
         });
       }
     }
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitNodes()).observe(field);
+    // The button too: it grows when the shark's note gets longer, between two draws of the nodes.
+    if (typeof ResizeObserver === 'function') { const again = new ResizeObserver(() => fitNodes()); again.observe(field); again.observe(shark); }
 
     function draw() {
       const t = now();

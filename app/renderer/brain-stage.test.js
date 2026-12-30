@@ -1767,6 +1767,51 @@ function await_(...fns) { steps.push(...fns); }
       for (const k of Object.keys(sizes)) delete Node.prototype[k];
     }
   }
+  process.stdout.write('\nissue #1212: no node lies over the Mako button\n');
+  {
+    // A 400 x 360 stage (a small window) and a button of 110 x 80 at the bottom middle. offsetLeft is
+    // the middle of the stage: the CSS centres the button with translateX(-50%), which it leaves out.
+    let W = 400;
+    let nodeH = 48;
+    let slotW = 110;
+    const cls = (n) => n.className.split(' ')[0];
+    const pick = (field, slot, node) => (n) => (cls(n) === 'mk-stage-field' ? field() : cls(n) === 'mk-shark-slot' ? slot() : cls(n) === 'mk-node' ? node() : 0);
+    const sizes = { clientWidth: pick(() => W, () => 0, () => 0), clientHeight: pick(() => 360, () => 0, () => 0),
+      offsetWidth: pick(() => W, () => slotW, () => 170), offsetHeight: pick(() => 360, () => 80, () => nodeH),
+      offsetLeft: pick(() => 0, () => W / 2, () => 0), offsetTop: pick(() => 0, () => 278, () => 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    const draw = (states) => {
+      const host = new Node('div');
+      const live = {};
+      states.forEach((s, i) => { live[`m${i}`] = pane(`m${i}`, s, { title: `Task ${i}` }); });
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const ends = byId(host, 'makoStageLines').children.map((l) => (parseFloat(l.attrs.y2) / 100) * 360);
+      return host.all((n) => cls(n) === 'mk-node' && n.attrs['data-task'])
+        .map((n) => { const t = (parseFloat(n.style.top) / 100) * 360; return { l: (parseFloat(n.style.left) / 100) * W, t, line: ends.some((e) => Math.abs(e - (t + nodeH / 2)) < 0.1) }; })
+        .sort((a, b) => a.t - b.t);
+    };
+    const over = (n) => n.t + nodeH > 278 && n.l < W / 2 + slotW / 2 && n.l + 170 > W / 2 - slotW / 2;
+    const tops = (ns) => ns.map((n) => Math.round(n.t));
+    try {
+      const two = draw(['attention', 'working']);
+      eq(tops(two), [19, 222], 'the working node ends 8 pixels above the button (it was at 293, over it); the waiting one stays where it was');
+      assert(two.every((n) => !over(n) && n.line), 'neither lies over the button, and each line still ends on its node\'s middle');
+      const four = draw(['attention', 'working', 'turn ended', 'idle']);
+      assert(four.length === 4 && four.every((n, i) => !over(n) && n.t >= -0.1 && (!i || n.t >= four[i - 1].t + nodeH + B.NODE_GAP - 0.1)), `four rows fit above it, 8 pixels apart (${tops(four)})`);
+      nodeH = 90;
+      const tall = draw(['attention', 'working', 'turn ended', 'idle']);
+      assert(tall.length === 4 && tall.every((n, i) => !over(n) && n.t >= -0.1 && (!i || n.t > tall[i - 1].t + 1)), `rows too tall to fit still leave the button free, each starting below the one before (${tops(tall)})`);
+      nodeH = 48;
+      W = 1100;
+      eq(tops(draw(['attention', 'working'])), [19, 293], 'on a wide stage no node is near the button, so nothing moves');
+      W = 400;
+      slotW = 0;
+      eq(tops(draw(['attention', 'working'])), [19, 293], 'and a button with no size (not drawn) moves nothing');
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
