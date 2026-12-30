@@ -5,8 +5,9 @@
 // its model bundled; prompt-injection.js) as a command, for text the scheduled cloud routines and
 // builder sessions read from GitHub (a PR body, an issue, a comment) where the Composer's guard
 // doesn't run. Defender's model ships inside the package, so it needs no download: it runs in a
-// cloud session once `npm ci` has run in app/ (verified 2026-12-24 in a cloud session: the 60 LLM
-// Guard cases in defender-cases.test.js agree 53 of 60, the same as on Windows).
+// cloud session once `npm ci` has run in app/ (verified 2026-12-26 in a cloud session, with the High
+// preset Blue picked on issue #854: the 60 LLM Guard cases in defender-cases.test.js agree 52 of 60,
+// the same as on Windows).
 //
 //   node app/composer/llm-guard/scan-cli.js [file]      reads the file, or stdin when no file
 //
