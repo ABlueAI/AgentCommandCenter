@@ -92,7 +92,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `not_built` | the stand-in server doesn't do this; S77 will |
 | `build_mode_limit` | (S95) the repository's build mode doesn't allow it: one lane more than its count (off 0, steady 2, full tilt 6, in that repository), a build-ahead deeper than it allows (0, 1, 2 levels), or a bundle (only full tilt, up to 5 issues) |
 | `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
-| `brief_changed` | (S80 part 3) Blue's "start" named a brief that is no longer the one waiting; app-only, from `approveBrief` |
+| `brief_changed` | (S80 part 3) Blue's "start" named a brief that is no longer the one waiting; app-only, from `approveBrief` and `sendApproved` |
+| `brief_already_given` | (S80 part 3) Blue approved this very text and the app gave it to the worker itself; until another brief goes to that pane, the Composer's repeat of it is refused |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
@@ -366,8 +367,11 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   held words that go in with it, opened, their unseen characters written out ("[U+200B]"). One that no longer
   waits, or whose worker ended or was stopped, is dropped. `renderer/brain-brief-cards.js` draws them above
   the conversation; Blue's click sends `composer-approve` with the fingerprint, or his phrase goes through
-  `safe-phrase-approve`. The approval types nothing: the Composer sends the same text again, and nothing
-  tells it yet that he approved.
+  `safe-phrase-approve`. Either way the app then sends that text itself, through the core's app-only
+  `sendApproved(caller, args)`: every check of `send_brief`, only while that text still waits, and once. While
+  Pause all is on, or the worker's report is still landing, it waits (`holds`: `paused` or `receipt`) and
+  goes in at a later 5-second look; any other refusal is on the card (`refused`) and isn't tried again unasked.
+  The Composer is told in the refusal it got that Mako sends the text; nothing tells it yet that it went in.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
   Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
   `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long

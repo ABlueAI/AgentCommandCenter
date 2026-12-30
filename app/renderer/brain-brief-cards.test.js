@@ -31,7 +31,7 @@ class Node {
 const doc = { createElement: (t) => new Node(t) };
 const CLICK = { isTrusted: true, type: 'click' };
 const ID = 'a'.repeat(64);
-const BRIEF = (o) => ({ caller_id: 'composer-1', pane_id: 'pty1', plan_id: 'plan-1', lane_id: 'build', task_id: 'login-page', tier: 2, code: 'tier_needs_start', brief_id: ID, approved: false, asked: 1,
+const BRIEF = (o) => ({ caller_id: 'composer-1', pane_id: 'pty1', plan_id: 'plan-1', lane_id: 'build', task_id: 'login-page', tier: 2, code: 'tier_needs_start', brief_id: ID, approved: false, asked: 1, holds: null, refused: null,
   text: { brief: 'Fix the <b>login</b> page', done_checks: ['tests pass', 'no new files'], blue_words: 'please fix it', evidence: 'the log says 500' },
   attached: [{ id: 'var_0123456789abcdef', what: 'report', source: 'receipt', text: 'I could not finish' }], ...o });
 const settle = () => new Promise((r) => setImmediate(r));
@@ -71,10 +71,16 @@ async function main() {
     b.on.click(CLICK); b.on.click(CLICK);
     await settle();
     assert(JSON.stringify(r.sent) === JSON.stringify([{ caller_id: 'composer-1', plan_id: 'plan-1', lane_id: 'build', brief_id: ID }]), 'his click approves that text by its fingerprint, once');
-    assert(/^Approved: this text only/.test(r.status()) && r.button() === null, 'and the card says so, with no button left');
+    assert(/^Approved, this text only\. Mako is giving it to the worker now/.test(r.status()) && r.button() === null, 'and the card says so, with no button left');
     const el = r.card();
     r.show(BRIEF({ approved: true }));
     assert(r.card() === el, 'the next read leaves the card as it is');
+    r.show(BRIEF({ approved: true, holds: 'paused' }));
+    assert(r.card() === el && /after you press Resume all/.test(r.status()), 'paused: the same card says it waits for Resume all');
+    r.show(BRIEF({ approved: true, holds: 'receipt' }));
+    assert(/once Mako has read the worker's last report/.test(r.status()), 'a report on its way is said');
+    r.show(BRIEF({ approved: true, refused: 'the lane is held.' }));
+    assert(r.status() === 'Approved, but it did not go in: the lane is held. Ask Mako to send it again.', 'a refusal is said with its reason');
     r.show(BRIEF({ asked: 2 }));
     assert(r.card() !== el && r.button() !== null, 'the same text asked for again: a new card with its button');
     r.show();

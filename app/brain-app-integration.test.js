@@ -239,7 +239,7 @@ process.stdout.write('\nS80 part 3: a brief that waits for Blue\n');
   eq([W.reportBefore, W.reportAfter], [false, true], 'the worker\'s own report opens on a real click');
   eq(W.afterCodeClick, 0, 'a click from code approves nothing');
   eq(W.approved, [{ caller_id: 'composer-1', plan_id: 'plan-1', lane_id: 'build', kind: 'start', brief_id: 'a'.repeat(64) }], 'his real click approves that text, once');
-  eq([W.buttonsLeft, W.gone], [0, true], 'the button goes, and the card once the text went in');
+  eq([W.buttonsLeft, W.paused, W.gone], [0, true, true], 'the button goes; the card says when Pause all holds the text, and goes once it went in');
 }
 
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');

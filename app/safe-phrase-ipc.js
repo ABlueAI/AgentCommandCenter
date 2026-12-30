@@ -14,13 +14,14 @@
 //   safe-phrase-approve (scope, p) -> one lane's approval: scope { kind: 'start', plan_id, lane_id }
 //                                  or { kind: 'restart', task_id, lane_id }, or for a failed
 //                                  lane's re-brief { kind: 'rebrief', plan_id, lane_id, brief_id },
-//                                  only while that text is the one the lane waits with
+//                                  only while that text is the one the lane waits with; briefApproved
+//                                  then has the app send it
 
 const MAX_INPUT_CHARS = 1024;
 
 function createSafePhraseIpc(deps) {
   const d = deps || {};
-  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal', 'briefWaits']) {
+  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal', 'briefWaits', 'briefApproved']) {
     if (typeof d[name] !== 'function') throw new Error(`safe-phrase-ipc: ${name} must be a function.`);
   }
 
@@ -89,7 +90,8 @@ function createSafePhraseIpc(deps) {
       const changed = () => ({ ...refuse('approval', 'the brief that waits is not the one that was shown'), code: 'brief_changed' });
       if (d.briefWaits(clean) !== true) return changed();
       const r = await c.s.approve(clean, phrase);
-      if (!r.ok || d.briefWaits(clean) === true) return r;
+      if (!r.ok) return r;
+      if (d.briefWaits(clean) === true) { d.briefApproved({ plan_id: clean.plan_id, lane_id: clean.lane_id, brief_id: clean.brief_id }); return r; }
       c.s.use(clean);
       return changed();
     });

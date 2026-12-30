@@ -30,6 +30,8 @@
 //                        core's approve (with a brief_id, approveBrief); answers { ok: true } or { ok: false, code, reason }, never throws
 //   composer.waitingBriefs()   the briefs that wait for his "start", with every word that goes in, for his
 //                        card (waiting-briefs.js); { ok: false, reason } when they can't be read, never throws
+//   composer.briefApproved({ plan_id, lane_id, brief_id })   his phrase approved a waiting brief (safe-phrase-ipc.js):
+//                        the app sends that text now, as approve does after his click; never rejects
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
@@ -108,8 +110,15 @@ function createComposerApp(deps) {
       const st = d.paneCalls.status(id);
       return { task_id: p ? p.task_id : null, gone: !p || !st || st.state === 'gone' };
     },
+    send: (caller, args) => built.composer.core.sendApproved(caller, args),
+    isPaused: () => built.composer.core.isPaused(),
     log,
   });
+  // Blue approved a waiting brief (approve below, or his phrase in safe-phrase-ipc.js): the app sends it.
+  function briefApproved(scope) {
+    if (!built) return Promise.resolve();
+    return Promise.resolve().then(() => briefs.approved(scope)).catch((e) => log(`[composer] an approved brief could not be sent (${(e && e.name) || 'Error'})`));
+  }
   function tellBriefs(event) {
     try { briefs.note(event); } catch (e) {
       log(`[composer] a waiting brief could not be kept for its card (${(e && e.name) || 'Error'})`);
@@ -187,6 +196,7 @@ function createComposerApp(deps) {
   let watchHandle = null;
   let ticking = null;
   function tick() {
+    if (built) briefs.tick().catch((e) => log(`[composer] the approved briefs could not be sent (${(e && e.name) || 'Error'})`)); // not waited for: a send can take a while
     if (ticking || !built) return ticking;
     ticking = Promise.resolve()
       .then(() => built.composer.core.tickWatch())
@@ -271,8 +281,10 @@ function createComposerApp(deps) {
     if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
     if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
     try {
-      if (brief !== undefined) built.composer.core.approveBrief({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
-      else built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
+      if (brief !== undefined) {
+        built.composer.core.approveBrief({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
+        briefApproved({ plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
+      } else built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
     } catch (e) {
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'approve_failed', why(e));
     }
@@ -328,6 +340,7 @@ function createComposerApp(deps) {
     onPaneState,
     approve,
     waitingBriefs,
+    briefApproved,
     briefWaits: (scope) => !!built && built.composer.core.briefWaits(scope),
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),

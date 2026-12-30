@@ -18,7 +18,7 @@
 //
 // What only Blue does never has a tool: approving "start", approving Opus 5.5 at max, the safe
 // phrase (S79), Resume all, answering a permission prompt, ending a process. Those are the core's
-// app-only methods (approve, approveBrief, resumeAll), called from the app's own UI, never from a pane.
+// app-only methods (approve, approveBrief, sendApproved, resumeAll), called from the app's own UI, never from a pane.
 //
 // deps for createDispatchCore:
 //   log                 the event log (event-log.js): { append }
@@ -207,6 +207,7 @@ function createDispatchCore(deps) {
   // `start` and `max` cover a lane's launch; `brief` covers one brief, by its fingerprint.
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick, brief?: { id, tick } }
   const waitingBriefs = new Map(); // `${plan}\0${lane}` -> fingerprint of the brief that waits for Blue
+  const givenByApp = new Map(); // pane_id -> the text the app sent on Blue's approval, until another brief goes in
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
@@ -246,6 +247,7 @@ function createDispatchCore(deps) {
   }
   // Runs a brief's checks that wait for Blue. A refusal by one of them makes this brief the lane's
   // waiting one and shows Blue its text, so the "start" he gives next names what he read.
+  const APP_SENDS = 'once he approves this text, Mako sends it itself: do not send it again';
   const BRIEF_WAITS = ['tier_needs_start', 'tier_needs_phrase', 'runtime_mode_escalation_denied', 'untrusted_needs_blue'];
   function orWait(caller, p, args, id, reportId, fn) {
     try { return fn(); } catch (e) {
@@ -260,7 +262,7 @@ function createDispatchCore(deps) {
       if (!told) throw new Refused(e.code, `${e.message}; the brief could not be shown to Blue, so he can't approve it yet`);
       const a = approvals.get(key);
       if (a && a.brief && a.brief.id !== id) throw new Refused(e.code, `${e.message}; Blue approved another text for this lane, so this one waits for its own approval`);
-      throw e;
+      throw new Refused(e.code, e.message === contracts.REFUSAL_CODES[e.code] ? APP_SENDS : `${e.message}; ${APP_SENDS}`);
     }
   }
   // S92: the label of everything in a caller's context: untrusted from the first untrusted input
@@ -480,7 +482,8 @@ function createDispatchCore(deps) {
       return run;
     },
 
-    async send_brief(caller, args) {
+    // viaApp: the app sends the text Blue approved (sendApproved), never a call from a pane.
+    async send_brief(caller, args, viaApp) {
       const p = ownPane(caller, args.pane_id);
       if (p.provider === 'codex') throw new Refused('lane_runs_once', 'a Codex review lane runs once with the brief it started with; propose a new review lane for another brief');
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
@@ -507,6 +510,10 @@ function createDispatchCore(deps) {
       const briefId = briefApproval.briefId(p.pane_id, args, reportId, rebrief ? failTicks.get(p.pane_id) || 0 : undefined);
       const given = (approvals.get(key) || {}).brief;
       const approvedAt = given && given.id === briefId ? given.tick : undefined;
+      // Looked at after the awaits above, so the app and the Composer never both send one approved text.
+      const text = briefApproval.briefId(p.pane_id, args);
+      if (viaApp && waitingBriefs.get(key) !== briefId) throw new Refused('brief_changed');
+      if (!viaApp && givenByApp.get(p.pane_id) === text) throw new Refused('brief_already_given');
       const gate = (fn) => orWait(caller, p, args, briefId, reportId, fn);
       // S92: any stored untrusted value the brief names. First, so a brief that can never go in is
       // refused before Blue is asked to read it.
@@ -521,6 +528,7 @@ function createDispatchCore(deps) {
       // S92: a brief is written now, so the caller's context label judges it, with those values.
       const usedTrust = gate(() => trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick), approvedAt, p.briefCover));
       waitingBriefs.delete(key);
+      if (!viaApp) givenByApp.delete(p.pane_id);
       p.briefCover = null; // the launching "start" covers the first brief only, used or not
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((x) => `- ${x}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
@@ -967,13 +975,14 @@ function createDispatchCore(deps) {
   }
 
   // handle(caller, name, args) -> { ok: output } | { refusal: { code, message } }
-  async function handle(caller, name, args) {
+  const handle = (caller, name, args) => call(caller, name, args, false);
+  async function call(caller, name, args, viaApp) {
     const tool = contracts.TOOLS[name];
     if (!tool || !tools[name]) return { refusal: { code: 'invalid_arguments', message: `no tool ${sliceWhole(String(name), 60)}` } };
     const parsed = tool.input.safeParse(args === undefined ? {} : args);
     if (!parsed.success) return refusalOf(name, args, 'invalid_arguments', contracts.describeIssues(parsed.error));
     try {
-      const out = await tools[name](caller, parsed.data);
+      const out = await tools[name](caller, parsed.data, viaApp);
       const checked = tool.output.safeParse(out);
       if (!checked.success) throw new Error(`the ${name} answer did not fit its contract: ${contracts.describeIssues(checked.error)}`);
       return { ok: checked.data };
@@ -1051,6 +1060,16 @@ function createDispatchCore(deps) {
       if (typeof briefId !== 'string' || waitingBriefs.get(key) !== briefId) throw new Refused('brief_changed');
       approvals.set(key, { ...(approvals.get(key) || {}), brief: { id: briefId, tick: ++tick } });
       onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: [laneId], kind: 'brief', brief_id: briefId });
+    },
+    // The app gives the worker the text Blue approved, with every check send_brief makes; answers as
+    // handle does. The Composer's own repeat of it is refused from here on (brief_already_given).
+    async sendApproved(caller, args) {
+      const was = givenByApp.get(args.pane_id);
+      givenByApp.set(args.pane_id, briefApproval.briefId(args.pane_id, args));
+      let r = null;
+      try { r = await call(caller, 'send_brief', args, true); return r; } finally {
+        if (!r || !r.ok) { if (was === undefined) givenByApp.delete(args.pane_id); else givenByApp.set(args.pane_id, was); }
+      }
     },
     pauseAll: (by) => pauseAll(by === 'phrase' ? 'phrase' : 'button'),
     // Resume all also delivers the briefs held during the pause: a pane whose turn ended while

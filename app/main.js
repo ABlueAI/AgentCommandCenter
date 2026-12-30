@@ -1644,6 +1644,7 @@ const safePhraseIpc = createSafePhraseIpc({
   getSafePhrase,
   logRefusal: (line) => tlog(line, 'error'),
   briefWaits: (scope) => composerApp.briefWaits(scope),
+  briefApproved: (scope) => composerApp.briefApproved(scope),
 });
 ipcMain.handle('safe-phrase-status', (e) => safePhraseIpc.handleStatus(e));
 ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSet(e, phrase, confirm));

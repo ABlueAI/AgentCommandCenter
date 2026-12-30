@@ -9,6 +9,7 @@
 //                                      now() (optional). show(readBriefs' answer)
 //   start(deps)                        the app's: reads now, every 5 seconds and when the tab is shown
 //
+// Once approved, the app sends the text (waiting-briefs.js) and the card goes; until then it says why not.
 // Only Blue's own click approves (isBlueClick), and not in the first half second after the cards moved. A
 // brief with a part that can't be shown has no button. All of it is drawn as text, never as HTML.
 (function (root, factory) {
@@ -28,7 +29,13 @@
     runtime_mode_escalation_denied: OUTSIDE,
     untrusted_needs_blue: OUTSIDE,
   });
-  const APPROVED = 'Approved: this text only, once. It goes in when Mako sends it again; if Mako changes a word, you are asked again.';
+  const APPROVED = 'Approved, this text only. Mako is giving it to the worker now.';
+  const HOLDS = Object.freeze({
+    paused: 'Approved, this text only. Pause all is on: it goes in after you press Resume all.',
+    receipt: 'Approved, this text only. It goes in once Mako has read the worker\'s last report.',
+  });
+  // Where an approved text stands (waiting-briefs.js `holds` and `refused`).
+  const standing = (b) => (b.refused ? `Approved, but it did not go in: ${b.refused} Ask Mako to send it again.` : (b.holds ? HOLDS[b.holds] : APPROVED));
   const isId = (v) => typeof v === 'string' && ID_RE.test(v);
   const isText = (v) => typeof v === 'string';
   const optional = (v) => v === undefined || isText(v);
@@ -36,6 +43,7 @@
   function fits(b) {
     return !!b && isId(b.caller_id) && isId(b.plan_id) && isId(b.lane_id) && isText(b.brief_id) && BRIEF_ID_RE.test(b.brief_id)
       && Object.hasOwn(WHY, b.code) && Number.isInteger(b.tier) && Number.isInteger(b.asked) && typeof b.approved === 'boolean'
+      && (b.holds === null || Object.hasOwn(HOLDS, b.holds)) && (b.refused === null || isText(b.refused))
       && !!b.text && isText(b.text.brief) && Array.isArray(b.text.done_checks) && b.text.done_checks.every(isText)
       && optional(b.text.blue_words) && optional(b.text.evidence)
       && Array.isArray(b.attached) && b.attached.every((a) => !!a && isText(a.id) && (a.unreadable === true || (isText(a.text) && isText(a.source))));
@@ -93,9 +101,9 @@
       }
       const acts = h('div', 'mk-card-actions');
       const status = h('p', 'mk-meta', '', { 'aria-live': 'polite', 'data-brief-status': '' });
-      const c = { el, id: b.brief_id, code: b.code, asked: b.asked, busy: false, done: b.approved };
+      const c = { el, status, id: b.brief_id, code: b.code, asked: b.asked, busy: false, done: b.approved };
       const approved = () => { c.done = true; acts.replaceChildren(); status.textContent = APPROVED; movedAt = now(); };
-      if (b.approved) status.textContent = APPROVED;
+      if (b.approved) status.textContent = standing(b);
       else if (b.attached.some((a) => a.unreadable)) status.textContent = 'You can\'t approve what Mako can\'t show you. Nothing goes in; ask Mako to write it again.';
       else {
         const phrase = b.code === 'tier_needs_phrase';
@@ -142,6 +150,7 @@
         if (!b) { c.el.remove(); cards.delete(key); movedAt = now(); continue; }
         // The same text asked for again after an approval: that approval was used up or no longer counts.
         if (b.brief_id !== c.id || b.code !== c.code || (c.done ? b.asked !== c.asked : b.approved)) place(key, b);
+        else if (c.done && b.approved && c.status.textContent !== standing(b)) { c.status.textContent = standing(b); movedAt = now(); }
       }
       for (const [key, b] of listed) if (!cards.has(key)) place(key, b);
       note(res.unreadable ? `${res.unreadable} waiting brief${res.unreadable === 1 ? '' : 's'} couldn't be shown, so nothing of it goes in.` : '');

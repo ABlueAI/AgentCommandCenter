@@ -106,7 +106,7 @@ async function open(name, settings) {
 const waiting = { briefs: [], approved: [] };
 async function scenarioBriefs() {
   const id = 'a'.repeat(64);
-  waiting.briefs = [{ caller_id: 'composer-1', pane_id: 'pty1', plan_id: 'plan-1', lane_id: 'build', task_id: 'login-page', tier: 2, code: 'tier_needs_start', brief_id: id, approved: false, asked: 1,
+  waiting.briefs = [{ caller_id: 'composer-1', pane_id: 'pty1', plan_id: 'plan-1', lane_id: 'build', task_id: 'login-page', tier: 2, code: 'tier_needs_start', brief_id: id, approved: false, asked: 1, holds: null, refused: null,
     text: { brief: 'Fix the login page <img src=x onerror="window.__briefXss=1">. The last try left the old button in place; remove it, and keep the page working with the keyboard alone.', done_checks: ['the tests pass', 'the old button is gone'] },
     attached: [{ id: 'var_0123456789abcdef', what: 'report', source: 'receipt', text: 'I could not finish: the button is used in two places.' }] }];
   await open('briefs', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
@@ -127,9 +127,11 @@ async function scenarioBriefs() {
   await shot('waiting-brief');
   // The page can shift between measuring the button and the click landing: made again, as a person would.
   for (let i = 0; i < 5 && !waiting.approved.length; i++) { await realClick(button); for (let t = 0; t < 30 && !waiting.approved.length; t++) await sleep(50); }
-  await run(`window.__t.waitFor(() => /Approved: this text only/.test(document.querySelector(${JSON.stringify(card)}).textContent))`);
+  await run(`window.__t.waitFor(() => /Approved, this text only/.test(document.querySelector(${JSON.stringify(card)}).textContent))`);
   out.approved = waiting.approved;
   out.buttonsLeft = await run(`document.querySelectorAll(${JSON.stringify(button)}).length`);
+  waiting.briefs[0].holds = 'paused';
+  out.paused = await run(`window.__t.waitFor(() => /after you press Resume all/.test(document.querySelector(${JSON.stringify(card)}).textContent))`);
   waiting.briefs = []; // it went in
   out.gone = await run(`window.__t.waitFor(() => !document.querySelector(${JSON.stringify(card)}))`);
   out.xss = await run(`window.__briefXss === 1`);
