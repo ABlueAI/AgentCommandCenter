@@ -49,6 +49,9 @@ start. Delete or fix the file to start recording again.
   know about.
 - Claude Code deletes old transcripts after `cleanupPeriodDays` (30 days by default), so an old
   record may no longer resume. "Transcript retention" below says more.
+- Agents started in a second copy (or in one opened while the last one was still closing) can't be
+  resumed later, and Pause all there stops only its own agents. A line across the top of that window
+  says so for as long as it is open (S74; `app/opened-twice-app-integration.test.js` opens two).
 
 ## Resume or Start fresh (S09)
 

@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld('cc', {
   onClaudeVideoScoutEvent: (cb) => ipcRenderer.on('claude-video-scout-event', (_e, p) => cb(p)),
   // S09 Resume or Start fresh: what main offers to resume, and "don't offer this one again".
   sessionResumeOffer: () => ipcRenderer.invoke('session-resume-offer'),
+  profileInUse: () => ipcRenderer.invoke('profile-in-use'),
   sessionResumeDismiss: (sessionId) => ipcRenderer.invoke('session-resume-dismiss', sessionId),
   // S46 session hygiene: every recorded session's owner, state, done-when and idle time, and setting a
   // session's done-when.

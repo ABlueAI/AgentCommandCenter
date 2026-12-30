@@ -1712,6 +1712,25 @@ function openResumeOffer() {
   appendLog(waiting ? '[resume] a pane is still starting\n' : '[resume] nothing left to resume\n');
   return false;
 }
+// S74: Mako opened twice. This window works, but it keeps no sessions and Pause all reaches only its own
+// panes. That stays true for this window's whole life, so it gets a line of its own among the banners:
+// the shell's short notices (Pause all, push to talk) take each other's place and would wipe it.
+const PROFILE_IN_USE = 'Mako is already open, or was still closing. Agents started in this window can\'t be resumed later, and Pause all here stops only this window\'s agents. Close this window and use the other one; if there is none, open Mako again.';
+async function sayProfileInUse() {
+  let inUse;
+  try { inUse = await cc.profileInUse(); }
+  catch (e) { appendLog(`[resume] could not ask whether another Mako is open: ${(e && e.name) || 'ipc-rejected'}\n`); return; }
+  if (inUse !== true) return;
+  appendLog(`[resume] ${PROFILE_IN_USE}\n`);
+  const host = $('#makoBanners');
+  if (!host || $('#makoProfileInUse')) return;
+  const line = document.createElement('div');
+  line.id = 'makoProfileInUse';
+  line.className = 'mk-banner mk-banner-paused';
+  line.setAttribute('role', 'status');
+  line.textContent = PROFILE_IN_USE;
+  host.prepend(line);
+}
 async function offerResume() {
   const host = $('#resumeHost');
   if (!host || !window.ccSessionResumeView) return;
@@ -1779,6 +1798,7 @@ async function offerResume() {
   try { offer = await cc.sessionResumeOffer(); } catch { offer = null; }
   if (!offer || offer.ok !== true) {
     appendLog(`[resume] could not read what to offer: ${(offer && offer.error) || 'ipc-rejected'}\n`);
+    await sayProfileInUse();
     return;
   }
   if (offer.rows.length) appendLog(`[resume] ${offer.rows.length} Claude pane(s) were open when Mako last closed; offering Resume or Start fresh\n`);
