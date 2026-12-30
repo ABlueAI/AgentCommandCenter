@@ -3568,6 +3568,8 @@ const lanePaneCalls = createLanePaneCalls({
     return res;
   },
   viewFor: (paneId) => (paneStatus.registry ? paneStatus.registry.viewFor(paneId) : null),
+  eventAt: (paneId) => { const s = paneStatus.registry && paneStatus.registry.stats().panes.find((x) => x.paneId === paneId); return s ? s.lastEventAt : null; },
+  log: tlog,
 });
 const lanePtyStart = createLanePtyStart({
   lanes,
