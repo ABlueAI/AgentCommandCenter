@@ -8,7 +8,9 @@
 // call (adapters.js) uses it as its readReceipt dependency.
 //
 // Every answer is one of the contract's three states, and every problem is named:
-//   ok          a receipt that fits its schema; certainty labels exactly as the worker gave them (V4b)
+//   ok          a receipt that fits its schema; certainty labels exactly as the worker gave them
+//               (V4b), except `brain`: "fallback" when the hook noted that reading the brief failed in
+//               this pane's run, whatever the worker wrote (V14 item 2)
 //   unreadable  with the reason: the record or the receipt didn't fit, was too large, wasn't text,
 //               or the file couldn't be read (never read as "no receipt"; that last one, Mako's own
 //               read error, also carries why: 'read_error')
@@ -25,7 +27,7 @@
 const { sliceWhole } = require('../slice-whole');
 const path = require('path');
 const { parseReceiptMessage, RECEIPT_MAX_BYTES } = require('./contracts');
-const { isReceiptFile, RECORD_VERSION, RECEIPT_MAX_BYTES: HOOK_MAX } = require('./receipt-hook');
+const { isReceiptFile, brainFileFor, RECORD_VERSION, RECEIPT_MAX_BYTES: HOOK_MAX } = require('./receipt-hook');
 
 if (HOOK_MAX !== RECEIPT_MAX_BYTES) throw new Error('receipt-hook.js and contracts.js disagree on the receipt size cap');
 
@@ -55,6 +57,14 @@ function createReceiptStore(deps) {
       return readError(`the receipts folder can't be read (${(e && e.code) || 'error'})`);
     }
     return { state: 'none', why: 'not_received' };
+  }
+
+  // V14 item 2: did reading the brief fail in this pane's run? The hook writes its note only then, and
+  // the app removes an old one when it starts the pane (main.js laneReceiptPart), so the note being
+  // there is the answer; its content isn't read. It counts for every receipt of the run, since the
+  // brief is read once, at the start. A folder Mako can't look at counts as a failure, not as none.
+  function brainFailed(file) {
+    try { d.fs.statSync(brainFileFor(file)); return true; } catch (e) { return !(e && e.code === 'ENOENT'); }
   }
 
   // read(paneId, since) -> { state, receipt?, reason?, at?, why? }
@@ -97,7 +107,7 @@ function createReceiptStore(deps) {
     }
     if (typeof rec.message !== 'string') return unreadable('the receipt record\'s message is not text', at);
     const r = parseReceiptMessage(rec.message);
-    if (r.state === 'ok') return { state: 'ok', receipt: r.receipt, at };
+    if (r.state === 'ok') return { state: 'ok', receipt: brainFailed(file) ? { ...r.receipt, brain: 'fallback' } : r.receipt, at };
     if (r.state === 'unreadable') return unreadable(r.reason, at);
     return { state: 'none', why: 'no_receipt', at };
   }
