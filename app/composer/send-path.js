@@ -32,6 +32,7 @@
 // answer.
 
 const { sliceWhole } = require('../slice-whole');
+const { MAX_SEND_CHARS } = require('./adapters');
 const CONFIRM_MS = 8000; // "re-check within about 8 seconds"
 const POLL_MS = 250;
 const MAX_RETRIES = 2; // "at most 2 retries"
@@ -141,15 +142,18 @@ function createSendPath(deps) {
   }
 
   // send(adapter, pane_id, text) -> { pane_id, delivery } or throws SendError(code)
-  async function send(adapter, paneId, text) {
+  // opts.joins: when it has to wait, a later brief may join it (Resume all's "go on"), once.
+  async function send(adapter, paneId, text, opts) {
     // Claimed before the first await, so two sends to one pane never both pass this check.
     if (sending.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already being sent to this pane');
     sending.add(paneId);
     try {
       const s = await stateOf(adapter, paneId);
       if (QUEUE.has(s)) {
-        if (queued.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
-        queued.set(paneId, { adapter, text });
+        const q = queued.get(paneId);
+        const both = q && q.joins ? `${q.text}\n\n${text}` : null;
+        if (q && (!both || both.length > MAX_SEND_CHARS)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
+        queued.set(paneId, both ? { adapter, text: both } : { adapter, text, joins: !!(opts && opts.joins) });
         return { pane_id: paneId, delivery: 'queued_waiting_on_you' };
       }
       if (!SENDABLE.has(s)) throw new SendError('thread_not_sendable', `the pane is ${s}; nothing is typed into it`);
@@ -157,7 +161,7 @@ function createSendPath(deps) {
       if (isPaused()) throw new SendError('paused', 'Pause all is on: nothing is typed');
       const out = await deliverNow(adapter, paneId, text);
       if (out.hold === 'busy') {
-        queued.set(paneId, { adapter, text }); // `sending` is held, so nothing queued for it meanwhile
+        queued.set(paneId, { adapter, text, joins: !!(opts && opts.joins) }); // `sending` is held, so nothing queued for it meanwhile
         return { pane_id: paneId, delivery: 'queued_waiting_on_you' };
       }
       if (out.hold === 'paused') throw new SendError('paused', 'Pause all came on before the paste: nothing is typed');
@@ -174,6 +178,17 @@ function createSendPath(deps) {
     queued.delete(paneId);
     notDelivered(paneId, 'thread_not_sendable', `brief not delivered: ${why}`, 'none');
     return { pane_id: paneId, delivery: 'dropped' };
+  }
+
+  // Puts `text` before a pane's queued brief (Resume all's "go on"). False when they don't fit in one paste.
+  function prefixQueued(paneId, text) {
+    const q = queued.get(paneId);
+    if (!q) return false;
+    if (q.text.startsWith(text)) return true;
+    const both = `${text}\n\n${q.text}`;
+    if (both.length > MAX_SEND_CHARS) return false;
+    q.text = both;
+    return true;
   }
 
   // Called when a pane's state changes. Delivers its queued brief once its turn has ended.
@@ -208,7 +223,7 @@ function createSendPath(deps) {
     }
   }
 
-  return { send, deliverQueued, dropQueued, isQueued: (id) => queued.has(id), queuedPanes: () => [...queued.keys()] };
+  return { send, deliverQueued, dropQueued, prefixQueued, isQueued: (id) => queued.has(id), queuedPanes: () => [...queued.keys()] };
 }
 
 module.exports = { createSendPath, SendError, CONFIRM_MS, POLL_MS, MAX_RETRIES };

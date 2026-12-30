@@ -85,6 +85,7 @@ const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
+const { createGoOn, GO_ON } = require('./lane-go-on');
 const heldWords = require('./held-words');
 const { isGuarded } = require('./llm-guard/guard');
 
@@ -206,6 +207,7 @@ function createDispatchCore(deps) {
   let pausedSince = paused ? (d.startPaused.since || iso()) : null;
   let pauseTurn = 0; // grows at each pause and resume, so a pause overtaken by either sends no late Esc
   const pauseEscs = new Set(); // panes this pause sent an Esc: a second pause call sends them no other
+  const goOn = createGoOn(); // V10: lanes the pause stopped mid-work, told to go on at Resume all
   const callers = new Map(); // caller_id -> { plans: Map, panes: Set, taint: { source, tick } | null }
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
@@ -596,6 +598,37 @@ function createDispatchCore(deps) {
     return last === null || last === 'unknown' ? 'unknown' : st;
   }
 
+  // After Resume all: each lane the pause stopped mid-work goes on (lane-go-on.js). One that has reported,
+  // waits for Blue or is gone gets nothing; one that can't be told is named to Blue.
+  async function tellGoOn() {
+    const one = async (id) => {
+      const p = panes.get(id);
+      if (!p || stopped.has(id)) return null;
+      try {
+        await settle(p); // a turn that had ended with a report counts as finished
+        const st = await liveState(p);
+        if (paused || !goOn.claim(id)) return null; // paused again: the next Resume all tells it
+        if (d.sendPath.isQueued(id)) { // a brief waited for the turn the pause cut off: it carries the word
+          if (!d.sendPath.prefixQueued(id, GO_ON)) throw new Error('its next brief is too long to carry the word');
+          return null;
+        }
+        if (st === 'gone' || st === 'needs_you') return null;
+        if (heldLanes.has(id)) throw new Error(`the lane is held for you: ${heldLanes.get(id)}`);
+        const at = now();
+        const since = watch.mark();
+        const out = shown(id, await d.sendPath.send(adapterFor(p.provider), id, GO_ON, { joins: true }));
+        if (out && out.delivery === 'delivered') watch.onBriefSent(id, at, since);
+        if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(id, failTicks.get(id) || 0);
+        return out;
+      } catch (e) {
+        if (e && e.code === 'paused') { goOn.note(id, true); return null; } // nothing was typed; as above
+        onEvent({ type: 'warning', pane_id: id, warnings: [sliceWhole(`${id} was not told to go on after Resume all (${e && e.message ? e.message : String(e)}); open the pane and type "go on"`, 300)] });
+        return null;
+      }
+    };
+    return (await Promise.all(goOn.owed().map(one))).filter(Boolean);
+  }
+
   async function pauseAll(by) {
     let unrecorded = null;
     if (!paused) {
@@ -618,11 +651,15 @@ function createDispatchCore(deps) {
       // A turn Pause all ends is not a failed turn (V3a); a Codex review's isn't excused (see interrupt).
       const codex = p.provider === 'codex';
       const was = codex ? null : watch.onInterrupt(p.pane_id);
-      try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) {
+      try {
+        await adapterFor(p.provider).interrupt(p.pane_id);
+        if (!codex) goOn.note(p.pane_id);
+      } catch (e) {
         pauseEscs.delete(p.pane_id); // another pause call may try it again
         if (!codex) watch.undoInterrupt(p.pane_id, was); // no Esc went in: the turn runs on and still counts
         failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`);
       }
+      if (!paused) await tellGoOn(); // Blue resumed while this Esc went in: Resume all didn't know of it
     }
     return [unrecorded, failures.length ? `Esc not sent to ${failures.join('; ')}` : null].filter(Boolean).join('; ') || null;
   }
@@ -827,6 +864,7 @@ function createDispatchCore(deps) {
       }
       if (read) rememberRetry(p, r, read.facts);
     }
+    if (r.receipt_state === 'ok') goOn.finished(p.pane_id);
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
@@ -1038,8 +1076,8 @@ function createDispatchCore(deps) {
       pauseTurn += 1;
       pauseEscs.clear();
       const problem = record({ kind: 'resume', by: by === 'phrase' ? 'phrase' : 'button' });
-      const delivered = [];
       const held = typeof d.sendPath.queuedPanes === 'function' ? d.sendPath.queuedPanes() : [];
+      const delivered = await tellGoOn();
       for (const paneId of held) {
         const p = panes.get(paneId);
         if (!p || stopped.has(paneId)) continue;
@@ -1055,6 +1093,7 @@ function createDispatchCore(deps) {
     onPaneState(paneId, state) {
       if (panes.has(paneId)) watch.onState(paneId, state);
       if (stopped.has(paneId)) return Promise.resolve(null);
+      goOn.onState(paneId, state);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
       if (!p) return Promise.resolve(d.sendPath.deliverQueued(paneId, state));

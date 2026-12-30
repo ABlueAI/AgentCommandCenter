@@ -385,6 +385,10 @@ and `renderer/pause-all.js` does the window's half:
   since when, Blue's working panes get their Esc, nothing new starts, and Resume all lifts it. A lane
   gets one Esc per pause, however many pause calls come. Only
   Blue's click resumes.
+- **Resume all tells each lane it stopped to go on** (`composer/lane-go-on.js`): one fixed text, once per
+  pause, under the lane's own tier. A lane that has reported, waits for Blue, closed or was typed into by
+  him since gets nothing; a brief that waits for the stopped turn goes in with the text before it; a lane
+  that can't be told is named to Blue.
 - **After a restart** the core starts as the event log's last `pause` or `resume` says, or paused when
   Blue's button was left on. A log that can't be read, or a damaged line after that last record, starts
   it paused, and the window says why. The window reads the real state as it opens
