@@ -464,8 +464,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .lib-outcome-error { color: var(--danger); }
 .lib-outcome-incomplete { color: var(--muted); }
 .lib-report-flag { margin-left: auto; font-size: 10px; color: var(--muted); }
-.lib-reader { display: flex; flex-direction: column; min-height: 0; background: #06090d; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.lib-reader-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12px; }
+/* The reader scrolls as a whole when a report, its facts and the Ask box don't fit (S74): the report
+   keeps about eight lines, and the answer under it can always be reached. */
+.lib-reader { display: flex; flex-direction: column; min-height: 0; background: #06090d; border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; }
+.lib-reader > * { flex-shrink: 0; }
+.lib-reader-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12px; }
 .lib-reader-head .name { font-weight: 600; }
 .lib-btn { color: var(--muted); border: none; background: none; padding: 2px 6px; font-size: 13px; cursor: pointer; }
 .lib-btn:hover { color: var(--accent); }
@@ -475,7 +478,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .lib-meta-k { color: var(--muted); }
 .lib-meta-v { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-status-msg { padding: 16px; color: var(--muted); font-style: italic; }
-.lib-report-text { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: 'Cascadia Code','Consolas',monospace; font-size: 12.5px; line-height: 1.5; color: var(--text); }
+.lib-report-text { flex: 1 0 0; min-height: 160px; overflow: auto; margin: 0; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: 'Cascadia Code','Consolas',monospace; font-size: 12.5px; line-height: 1.5; color: var(--text); }
 .term-pane .term-head .open-report { color: var(--muted); border: none; background: none; padding: 2px 6px; font-size: 12px; }
 .term-pane .term-head .open-report:hover { color: var(--accent); }
 /* V3b follow-up Q&A (compact section under the report text; hidden unless a report is shown) */

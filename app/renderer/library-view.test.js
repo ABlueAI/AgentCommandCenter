@@ -170,6 +170,19 @@ function entry(o) {
     'a failed scan still shows its own error first');
   assert(LV.emptyListMessage({ scanError: '', entryCount: 0 }) === 'No Video Scout runs found yet.',
     'before any answer from main (rootExists not known) nothing is claimed missing');
+  const left = LV.emptyListMessage({ entryCount: 0, rootExists: true, unreadable: 2 });
+  assert(/^Nothing to list\. 2 runs not shown: /.test(left) && !/No Video Scout runs found yet/.test(left),
+    'a folder with only unreadable runs is not called empty');
+}
+
+console.log('\nWhat a scan left out (S74)');
+{
+  const invalid = [{ reason: 'manifest-missing' }, { reason: 'run-id-shape' }, { reason: 'manifest-schema-invalid' }];
+  assert(LV.countUnreadable(invalid) === 2, 'a folder that is not named like a run is not counted as a run');
+  assert(LV.countUnreadable(undefined) === 0 && LV.leftOutNote({ unreadable: 0, capExceeded: false }) === '', 'nothing left out says nothing');
+  assert(/^1 run not shown: /.test(LV.leftOutNote({ unreadable: 1 })), 'one run is "1 run"');
+  const both = LV.leftOutNote({ unreadable: 3, capExceeded: true });
+  assert(/^3 runs not shown: .* · .*some runs are not shown$/.test(both), 'the folder limit is named too', both);
 }
 
 process.stdout.write(`\nlibrary-view: ${passed} passed, ${failed} failed\n`);
