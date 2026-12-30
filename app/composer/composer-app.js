@@ -28,6 +28,8 @@
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind, brief_id? } checked here, then the
 //                        core's approve (with a brief_id, approveBrief); answers { ok: true } or { ok: false, code, reason }, never throws
+//   composer.waitingBriefs()   the briefs that wait for his "start", with every word that goes in, for his
+//                        card (waiting-briefs.js); { ok: false, reason } when they can't be read, never throws
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
@@ -59,6 +61,7 @@ const { createWorkerWiring } = require('./worker-wiring');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
 const { BRIEF_ID_RE } = require('./brief-approval');
+const { createWaitingBriefs } = require('./waiting-briefs');
 
 const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
 const REASONS = Object.freeze({
@@ -93,6 +96,33 @@ function createComposerApp(deps) {
     reason = detail ? `${REASONS[code]}: ${detail}` : REASONS[code];
     log(`[composer] not started: ${reason}`);
     return { ok: false, reason: code, detail: reason };
+  }
+
+  // S80 part 3: a waiting brief is kept for Blue's card before anything else hears of it. Only that one
+  // may stop the event: the core then says the brief could not be shown (orWait).
+  const briefs = createWaitingBriefs({
+    waits: (scope) => built.composer.core.briefWaits(scope),
+    openHeld: (caller, id) => built.composer.core.openHeld(caller, id),
+    paneOf: (id) => {
+      const p = built.composer.core.snapshot().panes.find((x) => x.pane_id === id);
+      const st = d.paneCalls.status(id);
+      return { task_id: p ? p.task_id : null, gone: !p || !st || st.state === 'gone' };
+    },
+    log,
+  });
+  function tellBriefs(event) {
+    try { briefs.note(event); } catch (e) {
+      log(`[composer] a waiting brief could not be kept for its card (${(e && e.name) || 'Error'})`);
+      if (event && event.type === 'brief_waiting') throw e;
+    }
+    d.onEvent(event);
+  }
+  function waitingBriefs() {
+    if (!built) return { ok: true, briefs: [] };
+    try { return briefs.read(); } catch (e) {
+      log(`[composer] the waiting briefs could not be read (${(e && e.name) || 'Error'})`);
+      return { ok: false, reason: 'read-failed' };
+    }
   }
 
   function build() {
@@ -130,7 +160,7 @@ function createComposerApp(deps) {
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
       for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
-      const composer = createComposerCore(coreDeps);
+      const composer = createComposerCore({ ...coreDeps, onEvent: tellBriefs });
       const wiring = createComposerWiring({
         net: d.net,
         serve: (caller) => createDispatchMcpServer(composer.core, caller),
@@ -297,6 +327,7 @@ function createComposerApp(deps) {
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,
+    waitingBriefs,
     briefWaits: (scope) => !!built && built.composer.core.briefWaits(scope),
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),

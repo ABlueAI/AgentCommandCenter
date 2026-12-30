@@ -3616,6 +3616,9 @@ handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).
 handleTrustedIpc('composer-questions-read', () => composerApp.workers.questions());
 handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answer(input));
+// S80 part 3: the briefs that wait for Blue's "start", for brain-brief-cards.js; no argument. His click on
+// one goes through composer-approve with its fingerprint, his safe phrase through safe-phrase-approve.
+handleTrustedIpc('composer-briefs-read', () => composerApp.waitingBriefs());
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:

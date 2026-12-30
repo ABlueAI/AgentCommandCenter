@@ -2687,6 +2687,17 @@ function startBrainStage() {
   brainConvoRefresh();
   brainDailyRefresh();
   brainRightRefresh();
+  // S80 part 3: the briefs that wait for Blue's "start", as cards above the conversation (brain-brief-cards.js).
+  const briefLog = (reason, e) => appendLog(`[brain] REFUSED: a waiting brief's card (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`);
+  try {
+    window.ccBrainBriefCards.start({
+      doc: document, logHost: brainStage.convoLogHost, isBlueClick: window.ccBrainConversation.isBlueClick,
+      read: () => cc.composerBriefsRead(), approve: (names) => cc.composerApprove({ ...names, kind: 'start' }),
+      askPhrase: (scope, label) => window.ccSafePhraseView.askForLane(document, cc, scope, label),
+      onScreen: brainStageOnScreen, every: (fn, ms) => setInterval(fn, ms), log: briefLog,
+      onShown: (fn) => window.addEventListener('mako-shell-change', fn),
+    });
+  } catch (e) { briefLog('not-started', e); }
 }
 // S84: the morning brief's and evening summary's states in "Right now", from knows-read('daily')
 // (main's daily-notes.js status), worded by knows-panel.js's dailyLines. A failed read is an error

@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld('cc', {
   // fields are sent.
   composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
   composerQuestionAnswer: (a) => ipcRenderer.invoke('composer-question-answer', { question_id: a && a.question_id, answer: a && a.answer }),
+  // S80 part 3: the briefs that wait for Blue's "start"; no argument. Their text is data: never markup.
+  composerBriefsRead: () => ipcRenderer.invoke('composer-briefs-read'),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),

@@ -14,6 +14,7 @@
 //   storedIds(args)         the stored values the text names, which the card opens (openHeld)
 //   hidden(args)            the first character Blue can't see, as "the brief, U+200B", or null: such a brief never waits
 //                           for his approval, since he couldn't read what he approves
+//   showHidden(text)        a worker's or a page's text for the card, each such character written out ("[U+200B]")
 
 const crypto = require('crypto');
 const { stripHidden } = require('../spotlight');
@@ -32,18 +33,21 @@ const storedIds = (args) => [...new Set(texts(args).join('\n').match(/var_[0-9a-
 // stripHidden's classes, and every other character Unicode says to draw as nothing.
 const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}]/u;
 const NAMES = { brief: 'the brief', done_checks: 'the done checks', blue_words: 'Blue\'s words', evidence: 'the evidence' };
+const isUnseen = (ch) => UNSEEN.test(ch) || stripHidden(ch).total > 0;
+const codeOf = (c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
 function hidden(args) {
   for (const f of FIELDS) {
     const text = args[f] === undefined ? '' : [].concat(args[f]).join('\n');
-    const c = [...text].find((ch) => UNSEEN.test(ch) || stripHidden(ch).total > 0);
-    if (c) return `${NAMES[f]}, U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    const c = [...text].find(isUnseen);
+    if (c) return `${NAMES[f]}, ${codeOf(c)}`;
   }
   return null;
 }
+const showHidden = (text) => [...text].map((c) => (isUnseen(c) ? `[${codeOf(c)}]` : c)).join('');
 
 function briefId(paneId, args, reportId, failure) {
   const parts = [paneId, reportId === undefined ? null : reportId, failure === undefined ? null : failure, ...FIELDS.map((f) => (args[f] === undefined ? null : args[f]))];
   return crypto.createHash('sha256').update(JSON.stringify(parts), 'utf8').digest('hex');
 }
 
-module.exports = { briefId, shown, storedIds, hidden, BRIEF_ID_RE, FIELDS };
+module.exports = { briefId, shown, storedIds, hidden, showHidden, BRIEF_ID_RE, FIELDS };

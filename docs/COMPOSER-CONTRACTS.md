@@ -360,6 +360,14 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   A "start" for a lane, or "start all", covers a launch and the first brief of a lane whose plan was
   untrusted (V4; at Tier 2 and 3 only once Blue has spoken since); never another brief. Any other first brief waits only when one of the four
   codes applies, and then needs an approval of its own text.
+- `waiting-briefs.js` (S80 part 3): `composer-app.js` keeps each `brief_waiting` event there before main hears
+  of it, and the window reads them with `composer-briefs-read` (no argument): `{ ok: true, briefs }`, each
+  with its text, `task_id`, `approved`, `asked` (goes up each time the core makes it wait) and `attached`, the
+  held words that go in with it, opened, their unseen characters written out ("[U+200B]"). One that no longer
+  waits, or whose worker ended or was stopped, is dropped. `renderer/brain-brief-cards.js` draws them above
+  the conversation; Blue's click sends `composer-approve` with the fingerprint, or his phrase goes through
+  `safe-phrase-approve`. The approval types nothing: the Composer sends the same text again, and nothing
+  tells it yet that he approved.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
   Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
   `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long

@@ -231,6 +231,17 @@ process.stdout.write('\nthe Activity list: changes made while Blue is on the con
   assert((A.lines || []).length === 4 && /: Working$/.test(A.lines[0]) && /: New$/.test(A.lines[3]), `and drawn newest first (got ${JSON.stringify(A.lines)})`);
 }
 
+process.stdout.write('\nS80 part 3: a brief that waits for Blue\n');
+{
+  const W = (report.scenarios || {}).briefs || {};
+  assert(W.shown === true && /build \(a worker on login-page, tier 2\).*Fix the login page <img src=x.*the old button is gone/s.test(W.text || ''), 'its card is on the brain tab with the whole text, as text only');
+  eq(W.xss, false, 'no script ran from it');
+  eq([W.reportBefore, W.reportAfter], [false, true], 'the worker\'s own report opens on a real click');
+  eq(W.afterCodeClick, 0, 'a click from code approves nothing');
+  eq(W.approved, [{ caller_id: 'composer-1', plan_id: 'plan-1', lane_id: 'build', kind: 'start', brief_id: 'a'.repeat(64) }], 'his real click approves that text, once');
+  eq([W.buttonsLeft, W.gone], [0, true], 'the button goes, and the card once the text went in');
+}
+
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');
