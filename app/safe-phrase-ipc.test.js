@@ -123,7 +123,7 @@ async function main() {
       assert(main.includes(`ipcMain.handle('${ch}', (e`) && main.includes(`safePhraseIpc.handle`), `main.js answers ${ch} through safe-phrase-ipc.js`);
     }
     assert(/assessSender: \(e\) => launcherGate\.assess\(e\),\s*getSafePhrase,/.test(main), 'with the shared trusted-sender gate');
-    assert(/laneEdits: \(planId, laneId\) => composerApp\.laneEdits\(planId, laneId\),\n\}\);/.test(main), 'and the Composer\'s own count of a lane\'s edits');
+    assert(/laneEdits: \(planId, laneId\) => composerApp\.laneEdits\(planId, laneId\),\s*\}\);/.test(main), 'and the Composer\'s own count of a lane\'s edits');
     assert(main.indexOf('safePhrase = createAppSafePhrase()') > main.indexOf('loadStoredCredentials(); // decrypt stored credentials before any PTY can launch'), 'the safe phrase opens at start-up, after the credential store');
     assert(/decrypt: \(buf\) => safeStorage\.decryptString\(buf\)/.test(main) && /encrypt: \(text\) => safeStorage\.encryptString\(text\)/.test(main), 'the hash is encrypted with safeStorage');
     assert(/s\.safePhraseDigest = digest; saveSecure\(s\)/.test(main), 'the digest on record lives in secure.json');
