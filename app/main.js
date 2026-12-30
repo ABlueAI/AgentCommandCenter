@@ -23,7 +23,7 @@ const ptyCwds = new WeakMap();
 const ptyModule = require('@lydell/node-pty');
 const pty = Object.freeze({
   spawn(file, args, options) {
-    const p = ptyModule.spawn(file, args, options);
+    const p = paneEnds.track(ptyModule.spawn(file, args, options)); // #1256: a quit waits for its end
     if (p && typeof p === 'object' && options && typeof options.cwd === 'string') ptyCwds.set(p, options.cwd);
     return p;
   },
@@ -1364,6 +1364,9 @@ app.on('will-quit', () => {
   }
   webScoutFenceLog?.close();
 });
+// #1256: the last step of a quit. A pane's end that arrives while Electron shuts down aborts Mako.
+const paneEnds = require('./pane-ends').createPaneEnds({ platform: process.platform, log: tlog });
+app.on('will-quit', (e) => { paneEnds.hold(e, () => app.quit()); });
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
   killPaneTreesOnShutdown();
