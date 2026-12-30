@@ -46,7 +46,7 @@
     return { column: first % cols, row: Math.floor(first / cols), length: last - first + 1 };
   }
 
-  function installMouseTrackingSelectionFallback({ term, element, remember, onCapture, onKeptPress }) {
+  function installMouseTrackingSelectionFallback({ term, element, remember, onCapture }) {
     if (!term || !element || typeof element.addEventListener !== 'function') {
       throw new Error('TTS mouse-selection fallback requires a terminal and element');
     }
@@ -66,21 +66,19 @@
 
     // S74: xterm reports the mouse to a program that asked for it (Claude Code does), and every report
     // clears xterm's selection. So while text is selected, a hover and a right press stay in Mako: the
-    // text can be copied with Ctrl+C or a right-click. A left press, the wheel or a key ends the selection.
+    // text can be copied with Ctrl+C or a right-click. A left press, the wheel or typing ends the selection.
+    // Not Shift+Enter or a paste, which Mako sends itself.
     const keepsSelection = (event) => {
       const mode = term.modes && term.modes.mouseTrackingMode;
-      return !!mode && mode !== 'none' && !!event && !!term.getSelection()
+      return !!mode && mode !== 'none' && !!event && term.hasSelection()
         && (event.type === 'mousemove' ? event.buttons === 0 : event.button === 2);
     };
     const onMouseMove = (event) => { if (keepsSelection(event)) event.stopPropagation(); };
 
     const onMouseDown = (event) => {
-      if (keepsSelection(event)) {
-        event.stopPropagation();
-        // The pane's own mousedown handler, which makes it the active pane, no longer sees this press.
-        if (typeof onKeptPress === 'function') onKeptPress();
-        return;
-      }
+      // preventDefault, as xterm does for this press: the pane keeps the keyboard. If another pane had it,
+      // xterm takes it on the contextmenu that follows.
+      if (keepsSelection(event)) { event.stopPropagation(); event.preventDefault(); return; }
       dragStart = null;
       const mode = term.modes && term.modes.mouseTrackingMode;
       if (!event || event.button !== 0 || event.shiftKey || !mode || mode === 'none') return;
@@ -100,10 +98,11 @@
       if (!range) return; // same-cell click: preserve normal agent-TUI interaction
       const take = () => { term.select(range.column, range.row, range.length); return term.getSelection(); };
       const text = take();
+      if (!text) { term.clearSelection(); return; } // blank cells only: no marking stays for text that can't be copied
       if (typeof remember === 'function') remember(text);
       if (typeof onCapture === 'function') onCapture(text.length);
       // This listener runs before xterm's, which reports the same release and so clears the selection.
-      setTimeout(() => { if (!disposed && !dragStart && !term.getSelection()) take(); }, 0);
+      setTimeout(() => { if (!disposed && !dragStart && !term.hasSelection()) take(); }, 0);
     };
 
     element.addEventListener('mousedown', onMouseDown, true);

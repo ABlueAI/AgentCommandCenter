@@ -55,7 +55,16 @@ async function openPane(m, planted) {
   // The program now waits, so it draws nothing over the text.
   if (isWindows) await page.keyboard.type('while ($true) { Start-Sleep 60 }');
   await page.keyboard.press('Enter');
-  await sleep(500);
+  const shown = () => page.evaluate((n) => { const b = [...terms.values()][n].term.buffer.active; return `${b.cursorX},${b.cursorY} ${Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join('\n')}`; }, before);
+  // Written over too early, the shell's echo would land in the frame: wait until it has been still for a second.
+  let last = await shown();
+  for (let still = 0, tries = 0; still < 5; tries++) {
+    if (tries > 100) throw new Error('the pane never came to rest');
+    await sleep(200);
+    const now = await shown();
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
   await page.evaluate(([n, frame]) => new Promise((done) => {
     const { term } = window.makoPane = [...terms.values()][n];
     window.makoSent = '';
@@ -92,6 +101,7 @@ function toolsFor(m) {
       return t.selected();
     },
     async click(word, along, button) { const p = await at(word, along); await page.mouse.click(p.x, p.y, { button }); await sleep(300); },
+    async wheel(word) { const p = await at(word, 1); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, 240); await sleep(300); },
     async key(k) { await page.keyboard.press(k); await sleep(300); },
   };
   return t;
@@ -141,16 +151,45 @@ async function run(ctx) {
     assert(!(await t.sent()).includes('\x03'), `${name}: and the program gets no Ctrl+C`);
   }
 
+  // A right press alone, not yet let go, must not take the keyboard from the pane.
+  await t.drag(false);
+  await t.hover(WORDS, 3);
+  await m.page.mouse.down({ button: 'right' });
+  assert(await t.active(), 'a right press on the selection leaves the pane the keyboard');
+  await m.page.mouse.up({ button: 'right' });
+  await sleep(300);
+
   // The program still gets the mouse whenever nothing is selected.
   await t.sent();
   await t.hover('last line', 4);
   assert(REPORT.test(await t.sent()), 'with nothing selected, a movement reaches the program');
   await t.click('last line', 1, 'left');
   assert(REPORT.test(await t.sent()) && await t.selected() === '', 'a plain click reaches the program and selects nothing');
-  await t.drag(true);
+  // The program redraws, and the marked words are gone: a marking is still no reason to paste or interrupt.
+  for (const [name, act] of [['a right-click', () => t.click('last line', 2, 'right')], ['Ctrl+C', () => t.key('Control+c')]]) {
+    const was = await t.drag(true);
+    await m.page.evaluate(() => new Promise((done) => window.makoPane.term.write('\x1b[2;1H\x1b[2K', done)));
+    await t.setClipboard(MARK);
+    await t.sent();
+    await act();
+    const got = await t.sent();
+    assert(was.length >= 6 && got === '' && await t.clipboard() === MARK, `redrawn away: ${name} sends nothing and leaves the clipboard (${JSON.stringify(got)})`);
+    assert(await m.page.evaluate(() => !window.makoPane.term.hasSelection()), `redrawn away: and ${name} ends the marking`);
+    await m.page.evaluate((w) => new Promise((done) => window.makoPane.term.write(`\x1b[2;1H${w} tail`, done)), WORDS);
+  }
+
+  assert((await t.drag(true)).length >= 6, 'text is selected again');
   await t.sent();
   await t.click('last line', 1, 'left');
   assert(REPORT.test(await t.sent()) && await t.selected() === '', 'with text selected, a left click ends the selection and reaches the program');
+  assert((await t.drag(true)).length >= 6, 'and again');
+  await t.sent();
+  await t.wheel(WORDS);
+  assert(REPORT.test(await t.sent()) && await t.selected() === '', 'with text selected, the wheel ends the selection and reaches the program');
+  assert((await t.drag(true)).length >= 6, 'and once more');
+  await t.sent();
+  await t.key('k');
+  assert((await t.sent()).includes('k') && await t.selected() === '', 'with text selected, a key ends the selection and reaches the program');
   await t.setClipboard('one line');
   await t.sent();
   await t.click('last line', 1, 'right');

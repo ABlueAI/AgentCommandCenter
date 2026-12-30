@@ -107,6 +107,7 @@ function assert(condition, label) {
   };
   const selections = [];
   let selection = '';
+  let blankMarked = false; // a marking whose text the program has redrawn away
   let cleared = 0;
   let remembered = '';
   let capturedChars = -1;
@@ -118,6 +119,7 @@ function assert(condition, label) {
     element: { querySelector: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 400 }) }) },
     clearSelection: () => { cleared++; selection = ''; },
     getSelection: () => selection,
+    hasSelection: () => selection !== '' || blankMarked,
     select: (column, row, length) => { selections.push({ column, row, length }); selection = 'Agent text selected by fallback.'; },
   };
   const bridge = installMouseTrackingSelectionFallback({
@@ -144,8 +146,48 @@ function assert(condition, label) {
   documentHandlers.mouseup({ clientX: 300, clientY: 140 });
   assert(selections.length === before, 'PowerShell/non-mouse terminals keep xterm native selection behavior');
 
-  bridge.dispose();
-  assert(!elementHandlers.mousedown && !documentHandlers.mouseup, 'the per-pane mouse bridge disposes both listeners');
+  // S74: while text is selected, a hover and a right press stay in Mako; everything else goes on.
+  const stopped = (type, event) => { let n = 0; elementHandlers[type]({ type, stopPropagation: () => { n++; }, preventDefault() {}, ...event }); return n; };
+  selection = 'kept';
+  assert(stopped('mousemove', { buttons: 0 }) === 0 && stopped('mousedown', { button: 2 }) === 0, 'a program that has not taken the mouse: nothing is held back');
+  term.modes.mouseTrackingMode = 'any';
+  assert(stopped('mousemove', { buttons: 0 }) === 1 && stopped('mousedown', { button: 2 }) === 1, 'with text selected a hover and a right press are held back');
+  assert(selection === 'kept', 'and the selection is still there');
+  assert(stopped('mousemove', { buttons: 1 }) === 0 && stopped('mousedown', { button: 0, clientX: 0, clientY: 0 }) === 0, 'a drag and a left press go on');
+  selection = ''; blankMarked = true;
+  assert(stopped('mousemove', { buttons: 0 }) === 1 && stopped('mousedown', { button: 2 }) === 1, 'also when the marked cells have become blank');
+  blankMarked = false;
+  assert(stopped('mousemove', { buttons: 0 }) === 0 && stopped('mousedown', { button: 2 }) === 0, 'with nothing selected both go on');
+
+  // xterm clears the selection right after the release; it is taken again, unless the pane is gone.
+  const drag = () => {
+    elementHandlers.mousedown({ button: 0, shiftKey: false, clientX: 100, clientY: 100 });
+    documentHandlers.mouseup({ clientX: 300, clientY: 140 });
+    selection = '';
+  };
+  const timers = [];
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => { timers.push(fn); };
+  try {
+    drag();
+    let n = selections.length;
+    timers.pop()();
+    assert(selections.length === n + 1 && selection !== '', 'a plain drag takes its selection again after the report');
+
+    const realSelect = term.select;
+    term.select = () => {};
+    const clears = cleared, told = capturedChars = -1;
+    drag();
+    assert(cleared === clears + 2 && capturedChars === told && timers.length === 0, 'a drag over blank cells leaves no marking and captures nothing');
+    term.select = realSelect;
+
+    drag();
+    n = selections.length;
+    bridge.dispose();
+    timers.pop()();
+    assert(selections.length === n, 'a pane closed right after a drag selects nothing more');
+  } finally { globalThis.setTimeout = realTimeout; }
+  assert(!elementHandlers.mousedown && !elementHandlers.mousemove && !documentHandlers.mouseup, 'the per-pane mouse bridge disposes its listeners');
 }
 
 // S31 item 7: 🔊 reads the pane's last selection again after the speed menu took focus.

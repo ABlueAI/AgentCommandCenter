@@ -768,8 +768,10 @@ async function openInAppTerminal(opts = {}) {
     const isC = e.code === 'KeyC' || (e.key && e.key.toLowerCase() === 'c');
     if (isC) {
       const sel = term.getSelection();
-      appendLog(`[copy ${id}] Ctrl+${e.shiftKey ? 'Shift+' : ''}C: ${sel ? sel.length + ' chars selected' : 'no selection → SIGINT'}\n`);
+      const gone = !sel && term.hasSelection();
+      appendLog(`[copy ${id}] Ctrl+${e.shiftKey ? 'Shift+' : ''}C: ${sel ? sel.length + ' chars selected' : (gone ? 'the marked text is no longer on the screen; nothing copied or sent' : 'no selection → SIGINT')}\n`);
       if (sel) { clip.writeClip(sel).catch(clipboardFailed); term.clearSelection(); return false; } // copy
+      if (gone) { term.clearSelection(); return false; }     // redrawn away: end the marking, never interrupt
       if (e.shiftKey) return false;                          // Ctrl+Shift+C, nothing selected: swallow
       return true;                                           // plain Ctrl+C, nothing selected: SIGINT
     }
@@ -780,6 +782,7 @@ async function openInAppTerminal(opts = {}) {
     e.preventDefault();
     const s = term.getSelection();
     if (s) { clip.writeClip(s).catch(clipboardFailed); term.clearSelection(); }
+    else if (term.hasSelection()) { term.clearSelection(); appendLog(`[copy ${id}] right-click: the marked text is no longer on the screen; nothing copied or pasted\n`); }
     else pasteFromClipboard();
   });
   // Intercept native paste (e.g. Shift+Insert or an Edit menu) before xterm's own listeners.
@@ -828,13 +831,11 @@ async function openInAppTerminal(opts = {}) {
   // PowerShell and agent panes now use the same pane-local handoff.
   const selectionDisposable = term.onSelectionChange(rememberSpeakSelection);
   termBody.addEventListener('pointerdown', () => speakSelectionMemory.clear(), true);
-  const makeActivePane = () => { activeTermId = id; term.focus(); if (controlFocus) controlFocus.select(id); };
   const mouseSelectionFallback = window.ccTTSSelection.installMouseTrackingSelectionFallback({
     term,
     element: termBody,
     remember: (text) => speakSelectionMemory.remember(text),
     onCapture: (charCount) => appendLog(`[tts] mouse-mode selection captured: pane=${id} role=${role || 'shell'} chars=${charCount}\n`),
-    onKeptPress: makeActivePane,
   });
   pane.addEventListener('mouseup', rememberSpeakSelection);
   speakBtn.addEventListener('pointerdown', (event) => {
@@ -1052,7 +1053,8 @@ async function openInAppTerminal(opts = {}) {
   pane.querySelector('.x').onclick = closeThisPane;
   pane.addEventListener('mousedown', (event) => {
     if (event.target.closest('.spk, .copy-out, .max')) return;
-    makeActivePane();
+    activeTermId = id; term.focus();
+    if (controlFocus) controlFocus.select(id);
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
