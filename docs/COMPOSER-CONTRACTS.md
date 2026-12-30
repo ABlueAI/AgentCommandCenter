@@ -542,6 +542,7 @@ line is S80's next PR; the replay's planner already uses the same lock-down
 |---|---|---|
 | `--restricted` | Removes Bash, PowerShell, the other code-running tools and WebFetch. It ignores user, project and local settings files: a project `.claude/settings.json` hook did not run. It confines the file tools to the working folders: a Read of a file outside was refused ("--restricted confines the file tools to the working directories"). It also refuses bypassPermissions | As specified |
 | `--tools Read,Grep,Glob,Agent` | The init record lists exactly `Task`, `Glob`, `Grep`, `Read` and the MCP server's tools. Edit, Write, Bash, WebFetch and WebSearch are absent. The subagent tool is called `Agent` in a call and `Task` in the init list | The allowlist; `Agent` carries the Sonnet triage helper |
+| `--agents <JSON>` | Checked on 2.1.358 (2026-12-30, "The triage helper" below): it defines a helper under `--restricted`, with its own model, effort and tools | Defines `triage`, the one helper the pane may start |
 | `--strict-mcp-config` with `--mcp-config` | Only the named server connects. A server in the folder's `.mcp.json` did not start | As specified |
 | `--settings <file>` | Applied under `--restricted`: its deny rule refused a Read. In print mode a settings file that fails validation is silently ignored (the help text), so the app must write valid JSON and check that it took effect | Carries the deny rules, the status hooks and the allow rules below |
 | `permissions.denyInsteadOfPrompting` | A key 2.1.355 knows (its program's own text: "where prompts are switched off (denyInsteadOfPrompting) or the host app cannot answer, it is refused"). A `--settings` file carrying it still applied its deny rule, so it rides in `--settings`. Its effect in an interactive pane is not verified: print mode refuses every prompt anyway | Checked in a live pane when the line is wired |
@@ -558,19 +559,52 @@ Found along the way:
   WebSearch attempts never ran, and no file appeared. The `web-fetch` agent was refused ("every
   tool it may use is denied"). The user-level agents in `~/.claude/agents` were not offered at all
   ("Agent type 'builder' not found"). Subagents also see the dispatch tools, so a subagent's
-  dispatch call is the Composer's own: the same token and the same checks.
+  dispatch call is the Composer's own: the same token and the same checks. The pane therefore allows
+  only its triage helper, which doesn't get them (below).
 - **The dispatch tools need allow rules.** With no one to answer a prompt, a dispatch tool call was
   refused as needing approval. So the pane's `--settings` must allow `mcp__mako-dispatch__*`.
 - **`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` forces the permission mode to default** ("Permission mode
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
 
+### The projects' names (S80, V1)
+
+At each start the pane's copy of `composer.md` ends with a `<rail>` block, and the triage helper's
+instructions with a sentence, both naming the projects on the rail (`app/composer/rail-names.js`, from
+main's `railRepoNames`, the list `propose_plan` checks). Only names that `RepoName` takes are shown, quoted
+and called names, never instructions. A list that can't be read is said in both and in Logs. A project
+added later isn't in the text, so an `unknown_repo` refusal lists the names as they are at that moment.
+Checked on 2.1.358 (2026-12-30, Linux): the name reaches the Composer's requests and the helper's.
+
+### The triage helper (S80, V1)
+
+`composer/triage-helper.js` defines the Sonnet helper that `composer.md` sends small asks to:
+`--agents` names it `triage`, with Read, Grep and Glob only, medium effort, and the Sonnet of the same
+version as the Composer's own Opus. The pane's deny rules refuse every other helper Claude Code brings
+and any call that picks its own model, effort or isolation.
+
+`node app/e2e/real-claude-triage.js` runs the installed Claude Code with this launch line against a
+stand-in for Anthropic's service on this PC (no account, nothing spent). On 2.1.358 (Linux,
+2026-12-30, print mode) it showed:
+
+- without the definition, "Agent type 'triage' not found", and a call for another helper could start
+  Fable (`model: "fable"`) or a helper that holds the dispatch tools;
+- with it, `triage` runs on `claude-sonnet-5-5` with three read tools and no dispatch tool, and each
+  refused call starts no model. `claude-code-guide` and `web-fetch` are not there in this launch, so
+  their two rules were not seen at work.
+
+The deny rules name the helpers Claude Code brings today. A newer version with another one would offer
+it, so the check also compares the list Claude Code gives with `triage` alone. Not checked: Windows,
+an interactive pane, and the start through node-pty (the check uses Node's own spawn, and turns
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` off).
+
 ### The Composer pane's start (S80 part 2c (a))
 
 `composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
-is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--agents` (the triage helper), `--strict-mcp-config` with an `--mcp-config` that
 names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
-Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch, every helper but `triage` and the
+safe-phrase file,
 `denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
 turn state from this pane until a later part adds them),
 `--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and

@@ -37,7 +37,7 @@ function setup(over = {}) {
   let pid = 100;
   const deps = {
     fs, composerDir, roleSource: Buffer.from('# role v3\n'), roleSourceError: null,
-    userDataDir: () => userData, makoDir: () => root, vaultDir: () => vault,
+    userDataDir: () => userData, makoDir: () => root, vaultDir: () => vault, projects: () => ['AgentCommandCenter', 'My notes!', 'mako-vault'],
     resolveNode: () => ({ ok: true, exe: '/usr/bin/node' }), resolveClaude: () => ({ ok: true, exe: '/usr/bin/claude' }),
     randomHex: () => `r${++n}`, reserveId: () => `pty${900 + n}`,
     buildEnv: (dispatchEnv) => { calls.env.push(dispatchEnv); return { SCRUBBED: '1', ...dispatchEnv }; },
@@ -59,7 +59,10 @@ test('prepare writes the locked settings and a copy of the role file in a fresh 
   assert.deepEqual(written, appsOffLaunch({ settings: composerSettings() }).settings);
   assert.ok(isAppsOff(written), 'connected apps are off in its settings');
   assert.deepEqual(written.permissions, composerSettings().permissions, 'the deny and allow rules are kept whole');
-  assert.equal(fs.readFileSync(prep.roleFile, 'utf8'), '# role v3\n');
+  const role = fs.readFileSync(prep.roleFile, 'utf8');
+  assert.ok(role.startsWith('# role v3\n\n<rail>\n') && role.endsWith('</rail>\n'), 'the role file whole, then the projects');
+  assert.match(role, /by name: "AgentCommandCenter", "mako-vault"\./, 'a folder no plan could name is left out');
+  assert.deepEqual(prep.projects, ['AgentCommandCenter', 'My notes!', 'mako-vault']);
   assert.equal(path.dirname(prep.roleFile), path.dirname(prep.settingsFile));
   assert.equal(prep.vault, vault);
   assert.equal(prep.cwd, root);
@@ -83,6 +86,22 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
   const { host, composerDir } = setup();
   fs.rmSync(path.join(composerDir, 'dispatch-shim.js'));
   await assert.rejects(host.prepare(), /dispatch-shim\.js is missing/);
+});
+
+test('the projects are read again at each start, and a list that can\'t be read is said, not hidden', async () => {
+  let names = ['one'];
+  const { host, calls } = setup({ projects: () => { if (!names) throw Object.assign(new Error('x'), { code: 'ENOENT' }); return names; } });
+  assert.match(fs.readFileSync((await host.prepare()).roleFile, 'utf8'), /by name: "one"\./);
+  names = ['one', 'two'];
+  assert.match(fs.readFileSync((await host.prepare()).roleFile, 'utf8'), /by name: "one", "two"\./);
+  names = null;
+  const prep = await host.prepare();
+  assert.equal(prep.projects, null);
+  assert.match(fs.readFileSync(prep.roleFile, 'utf8'), /could not read the list of projects/);
+  assert.ok(calls.logs.some((l) => /without the names of your projects.*ENOENT/.test(l)), 'and Logs say it');
+  const none = setup({ projects: undefined });
+  assert.equal((await none.host.prepare()).projects, null);
+  assert.equal(none.calls.logs.length, 1, 'a host given no list says so too');
 });
 
 test('startPane spawns Claude Code itself, no shell, with the scrubbed env and the dispatch reference', async () => {
@@ -225,6 +244,7 @@ test('main.js wires it: one host, one pane, started with Mako, stopped before qu
   assert.ok(!/ptys\.set/.test(block), 'the Composer pane is never put in ptys, so no pty-write reaches it');
   assert.match(block, /composerDispatch: dispatchEnv/);
   assert.match(block, /fencedRole: false/);
+  assert.match(block, /projects: railRepoNames,/, 'the names are the ones propose_plan checks against');
 });
 
 (async () => {

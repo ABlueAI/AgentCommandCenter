@@ -142,7 +142,7 @@ test('a topic survives a Composer pane crash and restart: same vault, the role f
   assert.notEqual(m.arg(1, '--session-id'), m.arg(0, '--session-id'), 'a new conversation, so it must read the vault to know the topics');
   assert.equal(m.arg(1, '--add-dir'), m.vault, 'the restarted pane may read the same vault');
   assert.notEqual(m.arg(1, '--append-system-prompt-file'), m.arg(0, '--append-system-prompt-file'), 'a fresh copy of the role file');
-  assert.equal(fs.readFileSync(m.arg(1, '--append-system-prompt-file'), 'utf8'), ROLE.toString('utf8'), 'the copy is composer.md as Mako read it');
+  assert.equal(fs.readFileSync(m.arg(1, '--append-system-prompt-file'), 'utf8').split('\n<rail>\n')[0], ROLE.toString('utf8'), 'the copy is composer.md as Mako read it, before the projects\' names');
 
   const after = indexSeenBy(m, 1);
   assert.match(after, /\[\[Mako\/Topics\/video-scout-captions\|Video Scout captions\]\] · working · AgentCommandCenter · next: check the captions file · held by mako · 1 session/,

@@ -7,7 +7,8 @@
 //
 //   prepare()     writes this start's --settings file (composer-pane.js composerSettings, with the
 //                 connected-apps off switches of connector-launch.js appsOffLaunch) and a copy
-//                 of the role file read at Mako's start-up, both in a fresh folder in user data,
+//                 of the role file read at Mako's start-up with the projects' names after it
+//                 (rail-names.js), both in a fresh folder in user data,
 //                 and resolves Node, Claude Code, the dispatch shim and the vault. Anything missing
 //                 throws with the reason, so composer-pane.js refuses the start visibly.
 //   startPane()   spawns Claude Code itself, with no shell in between (the Composer has none), in
@@ -23,6 +24,7 @@
 
 const path = require('path');
 const { composerSettings } = require('./composer-pane');
+const { railBlock } = require('./rail-names');
 const { appsOffLaunch } = require('../connector-launch');
 
 const FOLDER = 'mako-composer-pane';
@@ -33,13 +35,15 @@ const ROWS = 32;
 
 /**
  * deps:
- *   fs                      node's fs (mkdirSync, writeFileSync, existsSync, rmSync)
+ *   fs                      node's fs (mkdirSync, writeFileSync, appendFileSync, existsSync, rmSync)
  *   userDataDir()           Electron's userData folder
  *   composerDir             the folder holding dispatch-shim.js (app/composer)
  *   roleSource              composer.md's bytes, read at start-up (null or empty: every start refuses)
  *   roleSourceError         why it couldn't be read, for the refusal
  *   makoDir()               the folder the pane runs in (the Mako repo folder)
  *   vaultDir()              Blue's vault folder (the vaultDir setting); empty refuses the start
+ *   projects()              the names on the rail (main's railRepoNames); a throw, or no such
+ *                           function, is logged and the Composer is told the list could not be read
  *   resolveNode(), resolveClaude()   helpers.resolve: { ok, exe } or { ok: false, reason }
  *   randomHex()             a short random name for this start's folder
  *   reserveId()             a new pane id from main's counter
@@ -88,7 +92,7 @@ function createComposerPaneHost(deps) {
     }
   }
 
-  async function prepare() {
+  async function prepareFiles() {
     if (!d.roleSource || !d.roleSource.length) throw new Error(`composer.md could not be read at start-up (${d.roleSourceError || 'empty'})`);
     const vault = d.vaultDir();
     if (typeof vault !== 'string' || !vault) throw new Error('no vault folder is set (choose it in the brain tab first)');
@@ -115,6 +119,15 @@ function createComposerPaneHost(deps) {
       removeFolder(dir);
       throw e;
     }
+  }
+
+  // The projects as they are at this start, after the role text and for the triage helper.
+  async function prepare() {
+    const prep = await prepareFiles();
+    let projects = null;
+    try { projects = d.projects(); } catch (e) { d.log(`[composer] the Composer starts without the names of your projects: they could not be read (${(e && e.code) || (e && e.name) || 'error'})`); }
+    fs.appendFileSync(prep.roleFile, `\n${railBlock(projects)}\n`);
+    return { ...prep, projects };
   }
 
   // composer-pane.js passes { paneId, args, env (openPane's), cwd }. Answers { ok } or a reason.

@@ -3626,7 +3626,7 @@ catch (error) { composerRoleError = (error && error.code) || 'error'; }
 const composerPaneHost = createComposerPaneHost({
   fs, composerDir: path.join(__dirname, 'composer'), roleSource: composerRoleSource, roleSourceError: composerRoleError,
   userDataDir: () => app.getPath('userData'), makoDir: () => path.join(__dirname, '..'),
-  vaultDir: () => loadSettings().vaultDir || '',
+  vaultDir: () => loadSettings().vaultDir || '', projects: railRepoNames,
   resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'),
   randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
   buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),

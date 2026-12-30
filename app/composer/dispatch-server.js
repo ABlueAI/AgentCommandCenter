@@ -81,6 +81,7 @@ const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
+const { nameList } = require('./rail-names');
 const { receiptMark } = require('./claim-check');
 const heldWords = require('./held-words');
 const { isGuarded } = require('./llm-guard/guard');
@@ -433,7 +434,7 @@ function createDispatchCore(deps) {
   const tools = {
     async propose_plan(caller, args) {
       const rail = new Set(d.repos() || []);
-      if (!rail.has(args.repo)) throw new Refused('unknown_repo', `${args.repo} is not on the rail`);
+      if (!rail.has(args.repo)) throw new Refused('unknown_repo', `${args.repo} is not on the rail; it has ${nameList([...rail], 300) || 'no project a plan can name'}`);
       check(policy.planShape(args.lanes));
       for (const lane of args.lanes) {
         check(policy.modelRule(lane, { max: true })); // refuse Haiku, Fable and unknown models now; max asks at start
