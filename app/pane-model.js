@@ -11,7 +11,7 @@
 // text, no path, no session id. It takes nothing from the renderer and writes nothing.
 //
 // Checked on Claude Code's records of 2026-12-30 (not a documented format):
-//   <projectsDir>/<folder>/<session id>.jsonl   one JSON object a line; a reply is type "assistant" with
+//   <projects folder>/<folder>/<session id>.jsonl   one JSON object a line; a reply is type "assistant" with
 //                                               message.model, and `effort` beside it
 // The folder is not worked out from the pane's own (the id is unique, so every folder is looked in once).
 
@@ -23,6 +23,7 @@ const MAX_READ = 4 * 1024 * 1024;      // looked at when the end is one large to
 const SEARCH_EVERY_MS = 15 * 1000;     // a pane with no record yet (nothing sent to it): don't look at every refresh
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MODEL_ID = /^[a-z0-9][a-z0-9.:-]{0,79}$/i;
+const FAILS_BEFORE_UNKNOWN = 3;        // reads in a row that fail before a known model is no longer trusted
 const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 const NEWLINE = 10;
 
@@ -41,14 +42,17 @@ function modelLabel(id) {
 }
 
 // The model of one record line, or null for a line that is no reply of the pane's own agent. A helper's
-// reply (isSidechain) and Claude Code's own notices (model "<synthetic>") say nothing about the pane.
+// reply (isSidechain) and Claude Code's own notices (model "<synthetic>") say nothing about the pane. A reply
+// that names no model Mako can read is UNREAD: Claude Code changed its record, and that is said, not hidden.
+const UNREAD = Object.freeze({ unreadable: true });
 function replyModel(line) {
   if (!line.includes('"assistant"')) return null;
   let r;
   try { r = JSON.parse(line.toString('utf8')); } catch { return null; }
-  if (!r || r.type !== 'assistant' || r.isSidechain === true || !r.message) return null;
-  const label = modelLabel(r.message.model);
-  return label ? { label, effort: EFFORTS.includes(r.effort) ? r.effort : '' } : null;
+  if (!r || r.type !== 'assistant' || r.isSidechain === true) return null;
+  if (r.message && r.message.model === '<synthetic>') return null;
+  const label = modelLabel(r.message && r.message.model);
+  return label ? { label, effort: EFFORTS.includes(r.effort) ? r.effort : '' } : UNREAD;
 }
 
 // The newest reply in `buf`, looked for from its end.
@@ -64,31 +68,39 @@ function newestReply(buf) {
 }
 
 /**
- * deps: { projectsDir, panes(): iterable of [paneId, sessionId], assessSender(e) -> { ok, reason? },
+ * deps: { projectsDirs: [folder], panes(): iterable of [paneId, sessionId], assessSender(e) -> { ok, reason? },
  *         logRefusal(line), now?, fsp? }
  * handleRead(e) -> { ok: true, panes: { <paneId>: { label, effort } | { unreadable: true } } }
  *                  (a pane with no reply yet is left out) or { ok: false, reason }.
  */
 function createPaneModels(deps) {
   const d = deps || {};
-  if (typeof d.projectsDir !== 'string' || !path.isAbsolute(d.projectsDir)) throw new TypeError('pane-model needs projectsDir, an absolute path');
+  if (!Array.isArray(d.projectsDirs) || !d.projectsDirs.length || !d.projectsDirs.every((p) => typeof p === 'string' && path.isAbsolute(p))) throw new TypeError('pane-model needs projectsDirs, absolute paths');
   const fsp = d.fsp || nodeFsp;
   const now = d.now || Date.now;
-  const sessions = new Map(); // session id -> { file, searchedAt, size, next, shown, logged }
+  const sessions = new Map(); // session id -> { file, searchedAt, searchFault, size, next, shown, logged, fails }
 
   async function find(sessionId, s) {
     const t = now();
-    if (s.searchedAt !== null && t - s.searchedAt < SEARCH_EVERY_MS) return;
-    s.searchedAt = t;
-    let folders;
-    try { folders = await fsp.readdir(d.projectsDir, { withFileTypes: true }); }
-    catch (e) { if (gone(e)) return; throw e; }
-    for (const f of folders) {
-      if (!f.isDirectory()) continue;
-      const file = path.join(d.projectsDir, f.name, `${sessionId}.jsonl`);
-      try { if ((await fsp.stat(file)).isFile()) { s.file = file; return; } }
-      catch (e) { if (!gone(e)) throw e; }
+    if (s.searchedAt !== null && t - s.searchedAt < SEARCH_EVERY_MS) {
+      if (s.searchFault) throw s.searchFault; // the last search failed: still so until the next one
+      return;
     }
+    s.searchedAt = t;
+    s.searchFault = null;
+    let fault = null; // a folder that can't be read doesn't hide a record in another one
+    for (const dir of d.projectsDirs) {
+      let folders = [];
+      try { folders = await fsp.readdir(dir, { withFileTypes: true }); }
+      catch (e) { if (!gone(e)) fault = fault || e; }
+      for (const f of folders) {
+        if (!f.isDirectory()) continue;
+        const file = path.join(dir, f.name, `${sessionId}.jsonl`);
+        try { if ((await fsp.stat(file)).isFile()) { s.file = file; return; } }
+        catch (e) { if (!gone(e)) fault = fault || e; }
+      }
+    }
+    if (fault) { s.searchFault = fault; throw fault; }
   }
 
   async function readRange(file, start, end) {
@@ -126,27 +138,34 @@ function createPaneModels(deps) {
     }
   }
 
+  // One Logs line for a run of the same failure.
+  function logOnce(s, code) {
+    if (s.logged === code) return;
+    s.logged = code;
+    d.logRefusal(`[brain] the model of a pane could not be read from Claude Code's session record (${code})`);
+  }
+
   async function readOne(sessionId) {
     let s = sessions.get(sessionId);
-    if (!s) { s = { file: null, searchedAt: null, size: -1, next: 0, shown: null, logged: '' }; sessions.set(sessionId, s); }
+    if (!s) { s = { file: null, searchedAt: null, searchFault: null, size: -1, next: 0, shown: null, logged: '', fails: 0 }; sessions.set(sessionId, s); }
     try {
       if (!s.file) await find(sessionId, s);
       if (s.file) await refresh(s);
-      s.logged = '';
+      s.fails = 0;
+      if (s.shown === UNREAD) logOnce(s, 'unknown-form');
+      else s.logged = '';
     } catch (e) {
       if (gone(e)) { s.file = null; s.searchedAt = null; s.size = -1; s.next = 0; return s.shown; }
-      const code = codeOf(e);
-      if (s.logged !== code) {
-        s.logged = code;
-        d.logRefusal(`[brain] the model of a pane could not be read from Claude Code's session record (${code})`);
-      }
-      // Windows can hold a file for a moment: what was read before still stands.
-      return s.shown || { unreadable: true };
+      logOnce(s, codeOf(e));
+      s.fails += 1;
+      // Windows can hold a file for a moment: what was read before still stands, but not for long.
+      return s.fails < FAILS_BEFORE_UNKNOWN && s.shown ? s.shown : UNREAD;
     }
     return s.shown;
   }
 
   let running = null;
+  let refused = ''; // the last refusal logged, so a run of them is one line
   async function readAll() {
     const live = new Set();
     const panes = {};
@@ -163,9 +182,11 @@ function createPaneModels(deps) {
   function handleRead(e) {
     const sender = d.assessSender(e);
     if (!sender || sender.ok !== true) {
-      d.logRefusal(`[brain] REFUSED: pane-models (${(sender && sender.reason) || 'untrusted-sender'})`);
+      const why = (sender && sender.reason) || 'untrusted-sender';
+      if (refused !== why) { refused = why; d.logRefusal(`[brain] REFUSED: pane-models (${why})`); }
       return Promise.resolve({ ok: false, reason: 'untrusted-sender' });
     }
+    refused = '';
     // One pass at a time: a second call while a slow disk answers waits for the same pass.
     if (!running) running = readAll().finally(() => { running = null; });
     return running;
@@ -174,9 +195,11 @@ function createPaneModels(deps) {
   return { handleRead };
 }
 
-// Claude Code's own `projects` folder, as a pane started by Mako sees it.
-function claudeProjectsDir({ env, home }) {
-  return path.resolve(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || home, '.claude'), 'projects');
+// Where a pane's Claude Code keeps its records: under CLAUDE_CONFIG_DIR when Mako was started with it, and
+// under Blue's own folder, which fenced panes always use (pty-env.js doesn't pass that variable to them).
+function claudeProjectsDirs({ env, home }) {
+  const own = path.resolve(env.USERPROFILE || home, '.claude', 'projects');
+  return [...new Set(env.CLAUDE_CONFIG_DIR ? [path.resolve(env.CLAUDE_CONFIG_DIR, 'projects'), own] : [own])];
 }
 
-module.exports = { createPaneModels, claudeProjectsDir, modelLabel, FIRST_TAIL, MAX_READ, SEARCH_EVERY_MS };
+module.exports = { createPaneModels, claudeProjectsDirs, modelLabel, FIRST_TAIL, MAX_READ, SEARCH_EVERY_MS };

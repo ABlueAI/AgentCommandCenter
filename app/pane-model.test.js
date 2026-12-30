@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const fsp = require('fs/promises');
-const { createPaneModels, claudeProjectsDir, modelLabel, FIRST_TAIL, MAX_READ, SEARCH_EVERY_MS } = require('./pane-model');
+const { createPaneModels, claudeProjectsDirs, modelLabel, FIRST_TAIL, MAX_READ, SEARCH_EVERY_MS } = require('./pane-model');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -27,13 +27,14 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   let panes = [['pty1', A]];
   let trusted = true;
   let fault = null;
+  let faultAt = null; // a folder whose lookups fail, instead of the pane's own file
   const logs = [];
   const reads = [];
   const spy = { ...fsp,
-    stat: (p) => (fault && p === file ? Promise.reject(Object.assign(new Error(`no ${p}`), { code: fault })) : fsp.stat(p)),
+    stat: (p) => (fault && (faultAt ? p.startsWith(faultAt) : p === file) ? Promise.reject(Object.assign(new Error(`no ${p}`), { code: fault })) : fsp.stat(p)),
     open: async (p, m) => { const fh = await fsp.open(p, m); return { read: (b, o, l, at) => { reads.push(l); return fh.read(b, o, l, at); }, close: () => fh.close() }; },
   };
-  const models = createPaneModels({ projectsDir, panes: () => panes, assessSender: () => (trusted ? { ok: true } : { ok: false, reason: 'not-main-frame' }), logRefusal: (l) => logs.push(l), now: () => clock, fsp: spy });
+  const models = createPaneModels({ projectsDirs: [path.join(root, 'none'), projectsDir], panes: () => panes, assessSender: () => (trusted ? { ok: true } : { ok: false, reason: 'not-main-frame' }), logRefusal: (l) => logs.push(l), now: () => clock, fsp: spy });
   const read = async () => (await models.handleRead({})).panes;
 
   process.stdout.write('\nnames\n');
@@ -66,6 +67,18 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   fs.appendFileSync(file, reply('claude-sonnet-5-6', 'ultra; rm'));
   eq((await read()).pty1, { label: 'Sonnet 5.6', effort: '' }, 'an effort word not on the list is dropped');
 
+  fs.appendFileSync(file, reply('claude-sonnet-5-6', 'high'));
+  reads.length = 0;
+  const both = await Promise.all([models.handleRead({}), models.handleRead({})]);
+  eq([both[0].panes.pty1.effort, both[1].panes.pty1.effort, reads.length], ['high', 'high', 1], 'two askers at once share one read');
+  fs.appendFileSync(file, reply(undefined, 'high'));
+  eq((await read()).pty1, { unreadable: true }, 'a reply that names no model (a changed record): unknown, not the old one');
+  await read();
+  eq(logs, ["[brain] the model of a pane could not be read from Claude Code's session record (unknown-form)"], 'said once in Logs');
+  logs.length = 0;
+  fs.appendFileSync(file, reply('claude-sonnet-5-6', ''));
+  eq((await read()).pty1.label, 'Sonnet 5.6', 'the next readable reply counts again');
+
   process.stdout.write('\nlarge records\n');
   const big = path.join(projectsDir, 'other', `${B}.jsonl`);
   fs.writeFileSync(big, tool(MAX_READ) + reply('claude-opus-5-6', 'max') + tool(FIRST_TAIL * 2));
@@ -87,11 +100,24 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   eq((await read()).pty1.label, 'Sonnet 5.6', 'a file Windows holds for a moment keeps what is known');
   await read();
   eq(logs, ["[brain] the model of a pane could not be read from Claude Code's session record (EBUSY)"], 'one Logs line for the run of failures, with no path');
+  eq((await read()).pty1, { unreadable: true }, 'after three failures in a row the old name is no longer shown');
   panes = [];
   await read();
   panes = [['pty9', A]];
   clock += SEARCH_EVERY_MS;
-  eq(await read(), { pty9: { unreadable: true } }, 'never read before: said to be unreadable, not left out');
+  logs.length = 0;
+  const seen = [await read(), await read()];
+  clock += SEARCH_EVERY_MS;
+  seen.push(await read());
+  eq(seen, [1, 2, 3].map(() => ({ pty9: { unreadable: true } })), 'never found because the search fails: unreadable each time, between searches too');
+  eq(logs.length, 1, 'with one Logs line');
+  faultAt = path.join(projectsDir, 'AAA');
+  fs.mkdirSync(faultAt);
+  clock += SEARCH_EVERY_MS;
+  eq((await read()).pty9.label, 'Sonnet 5.6', "another project's folder that can't be read doesn't hide the record");
+  panes = [];
+  await read();
+  panes = [['pty9', A]];
   fault = null;
   clock += SEARCH_EVERY_MS;
   eq((await read()).pty9.label, 'Sonnet 5.6', 'and read once it can be');
@@ -102,7 +128,8 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   trusted = false;
   logs.length = 0;
   eq(await models.handleRead({}), { ok: false, reason: 'untrusted-sender' }, 'another page is refused');
-  eq(logs, ['[brain] REFUSED: pane-models (not-main-frame)'], 'and that is logged');
+  await models.handleRead({});
+  eq(logs, ['[brain] REFUSED: pane-models (not-main-frame)'], 'and that is logged once');
 
   process.stdout.write('\nthe words on the brain tab\n');
   const { modelWords, hoverLine } = require('./renderer/brain-stage');
@@ -114,9 +141,9 @@ const tool = (n) => `${JSON.stringify({ type: 'user', message: { role: 'user', c
   eq(hoverLine(task), 'Fix login · needs you · waiting 6 min · asks Adapter or port?', 'and is as before without one');
 
   process.stdout.write("\nClaude Code's folder\n");
-  eq(claudeProjectsDir({ env: {}, home: path.resolve('/h') }), path.resolve('/h/.claude/projects'), "Blue's own folder");
-  eq(claudeProjectsDir({ env: { USERPROFILE: path.resolve('/u') }, home: path.resolve('/h') }), path.resolve('/u/.claude/projects'), 'USERPROFILE first');
-  eq(claudeProjectsDir({ env: { CLAUDE_CONFIG_DIR: path.resolve('/c'), USERPROFILE: path.resolve('/u') }, home: path.resolve('/h') }), path.resolve('/c/projects'), 'CLAUDE_CONFIG_DIR before both');
+  eq(claudeProjectsDirs({ env: {}, home: path.resolve('/h') }), [path.resolve('/h/.claude/projects')], "Blue's own folder");
+  eq(claudeProjectsDirs({ env: { USERPROFILE: path.resolve('/u') }, home: path.resolve('/h') }), [path.resolve('/u/.claude/projects')], 'USERPROFILE first');
+  eq(claudeProjectsDirs({ env: { CLAUDE_CONFIG_DIR: path.resolve('/c'), USERPROFILE: path.resolve('/u') }, home: path.resolve('/h') }), [path.resolve('/c/projects'), path.resolve('/u/.claude/projects')], "CLAUDE_CONFIG_DIR, and Blue's own folder for fenced panes");
 })().catch((e) => { failed++; process.stderr.write(`  ✗ FAIL: ${e && e.stack}\n`); }).finally(() => {
   fs.rmSync(root, { recursive: true, force: true });
   process.stdout.write(`\npane-model: ${passed} passed, ${failed} failed\n`);

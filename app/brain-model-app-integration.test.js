@@ -49,6 +49,7 @@ eq(node(A.nodes, ids.a).lines, ['Working · waiting 0 min', 'Opus 5.6 high'], 'o
 eq(node(A.nodes, ids.d).lines, ['Working · waiting 0 min'], 'and no empty line where there is none');
 assert(/ · Opus 5\.6 high$/.test(node(A.nodes, ids.a).title), `in the hover line (got ${node(A.nodes, ids.a).title})`);
 assert(/ · waiting 0 min · Sonnet 5\.6 medium$/.test(A.permission || ''), `on the permission card (got ${A.permission})`);
+eq([A.marked, node(A.nodes, ids.c).lines.length, node(A.nodes, ids.c).lines[2]], [true, 3, 'Haiku 4.5'], 'a node with a mark ("No receipt") keeps the model on its own line');
 eq(A.cards, { a: 'Opus 5.6 high', d: '–' }, 'in the In-focus card, where the row was always empty');
 const hit = (p, q) => p.box[0] < q.box[2] - 0.5 && q.box[0] < p.box[2] - 0.5 && p.box[1] < q.box[3] - 0.5 && q.box[1] < p.box[3] - 0.5;
 for (const [what, list] of [['in a large window', A.nodes || []], [`in a window ${(A.small || {}).width} pixels wide`, (A.small || {}).nodes || []]]) {
@@ -61,11 +62,15 @@ eq(S.switched, { followed: true, card: 'Haiku 4.5 low' }, 'the node and the card
 
 process.stdout.write('\nhow often it is asked\n');
 const P = S.pace || {};
-assert(P.burst <= 1, `50 redraws ask at most once (got ${P.burst})`);
-eq(P.hidden, 0, 'never while another tab shows');
+eq([P.burst, P.again], [0, true], 'eight redraws within 4 seconds of an answer ask no more; later it asks again');
+eq(P.hidden, 0, 'never while another tab shows, not even when an agent is opened');
+
+process.stdout.write('\nan agent whose process ended\n');
+eq(S.ended, { model: 'Sonnet 5.6 medium' }, 'keeps the model it had');
 
 process.stdout.write('\na refusal\n');
-eq(S.refused, { logged: true, lines: 1, kept: 'Sonnet 5.6 medium' }, 'one Logs line for the run of failures, and what was known stays');
+eq(S.refused, { logged: true, asked: true, lines: 1, kept: 'Sonnet 5.6 medium', recovered: true }, 'one Logs line for a run of failures, what was known stays, and it recovers');
+eq(report && report.refusals, ['[brain] REFUSED: pane-models (harness)'], "main's own line comes once too");
 
 process.stdout.write('\nthe run itself\n');
 eq(report && report.remote, [], 'nothing asked the network');

@@ -800,7 +800,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-node-sub { font: 400 12.5px/18px var(--mk-sans); color: var(--mk-ink-muted); }
 /* S18: the agent's model, on a line of its own under the state, always in the quiet colour. */
 .mk-node-model { grid-column: 2; font: 400 12.5px/16px var(--mk-sans); color: var(--mk-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mk-node-mark { font: 500 12px/16px var(--mk-sans); color: var(--mk-status-needs); }
+.mk-node-mark { grid-column: 2; font: 500 12px/16px var(--mk-sans); color: var(--mk-status-needs); }
 .mk-node-preview { font: 400 12px/16px var(--mk-sans); color: var(--mk-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .mk-node-needs .mk-node-dot { width: 12px; height: 12px; background: var(--mk-status-needs); box-shadow: 0 0 0 4px rgba(242, 96, 107, 0.25); }
 .mk-node-needs .mk-node-sub { color: var(--mk-status-needs); }

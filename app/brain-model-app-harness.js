@@ -26,7 +26,8 @@ const panes = new Map(); // pane id -> session id
 const refusals = [];
 let trusted = true;
 let calls = 0;
-const models = createPaneModels({ projectsDir, panes: () => panes.entries(), assessSender: () => ({ ok: trusted, reason: 'harness' }), logRefusal: (l) => refusals.push(l) });
+let records = [];
+const models = createPaneModels({ projectsDirs: [projectsDir], panes: () => panes.entries(), assessSender: () => ({ ok: trusted, reason: 'harness' }), logRefusal: (l) => refusals.push(l) });
 const reply = (n, model, effort) => fs.appendFileSync(path.join(projectsDir, 'D--Workspace-Repo', `${sid(n)}.jsonl`), `${JSON.stringify({ type: 'assistant', isSidechain: false, effort, message: { model, content: [] } })}\n`);
 
 let paneSequence = 0;
@@ -75,6 +76,9 @@ const scenarios = {
     reply(2, 'claude-sonnet-5-6', 'medium');
     reply(3, 'claude-haiku-4-5-20251001');
     await showBrain();
+    // Two marks from the Composer's log on one node: the model still has its own line under them.
+    records = [{ v: 1, seq: 1, at: new Date().toISOString(), kind: 'receipt', pane_id: c, receipt_state: 'none' }];
+    out.marked = await until(async () => (await nodeOf(c)).lines.length === 3, 12000);
     out.arrived = await until(async () => (await nodeOf(a)).model !== '', 12000);
     out.ids = { a, b, c, d };
     out.nodes = await run(NODES);
@@ -99,25 +103,43 @@ const scenarios = {
   },
   // Asked for only while the tab is on screen, and at most about every 4 seconds.
   async pace(out) {
+    // Right after an answered call: eight redraws over 1.6 seconds ask no more. Then one more call comes.
     calls = 0;
-    await run(`for (let i = 0; i < 50; i++) brainRefresh(); true`);
-    await sleep(300);
+    await until(() => calls > 0, 12000);
+    calls = 0;
+    for (let i = 0; i < 8; i++) { await run('brainRefresh(); true'); await sleep(200); }
     out.burst = calls;
+    out.again = await until(() => calls > 0, 12000);
     await run(`document.getElementById('makoTab-control').click(); true`);
     await sleep(200);
     calls = 0;
-    await sleep(6000);
+    // Opening an agent redraws the hidden stage; it must not read the records either.
+    await sleep(4200);
+    await openPane('working');
+    await sleep(300);
     out.hidden = calls;
     await run(`document.getElementById('makoTab-brain').click(); true`);
+  },
+  // Its process ends, its pane stays open: main leaves it out, and the last known model stays on it.
+  async ended(out) {
+    const id = started[1];
+    panes.delete(id);
+    calls = 0;
+    await until(() => calls > 1, 15000);
+    await sleep(200);
+    out.model = (await nodeOf(id)).model;
   },
   async refused(out) {
     trusted = false;
     const text = `document.getElementById('logView').textContent`;
-    out.logged = await until(() => run(`/agents' models could not be read \\(models-failed\\)/.test(${text})`), 15000);
-    await sleep(5500);
+    out.logged = await until(() => run(`/agents' models could not be read \\(models-failed: untrusted-sender\\)/.test(${text})`), 15000);
+    calls = 0;
+    out.asked = await until(() => calls > 1, 15000);
     out.lines = await run(`${text}.split('models-failed').length - 1`);
     out.kept = (await nodeOf(started[1])).model;
     trusted = true;
+    reply(1, 'claude-fable-5-2', 'high');
+    out.recovered = await until(async () => (await nodeOf(started[0])).model === 'Fable 5.2 high', 15000);
   },
 };
 
@@ -141,7 +163,7 @@ app.whenReady().then(async () => {
     'pty-start': (_e, _o, id) => { started.push(id); return { ok: true, id }; },
     'library-list': () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }),
     'open-external': () => ({ ok: true }),
-    'composer-log-read': () => ({ ok: true, unreadable: 0, truncated: false, records: [] }),
+    'composer-log-read': () => ({ ok: true, unreadable: 0, truncated: false, records }),
     'pane-models': (e) => { calls += 1; return models.handleRead(e); },
   };
   for (const [channel, fn] of Object.entries(handlers)) ipcMain.handle(channel, fn);

@@ -2106,21 +2106,24 @@ let brainModelsAt = 0;
 let brainModelsBusy = false;
 let brainModelsLogged = false;
 async function brainModelsRefresh() {
-  if (brainModelsBusy || Date.now() - brainModelsAt < 4000) return;
+  // Never for a hidden tab: opening or closing a pane elsewhere redraws the stage too (force).
+  if (!brainStageOnScreen() || brainModelsBusy || Date.now() - brainModelsAt < 4000) return;
   brainModelsBusy = true;
   brainModelsAt = Date.now();
   let changed = false;
   try {
     const r = await cc.paneModels();
-    if (!r || r.ok !== true || !r.panes) throw new Error('refused');
+    if (!r || r.ok !== true || !r.panes) throw Object.assign(new Error('refused'), { why: r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'bad-answer' });
     for (const id of terms.keys()) {
+      if (!r.panes[id]) continue; // an ended agent keeps the model it had, until its pane is closed
+
       const words = window.ccBrainStage.modelWords(r.panes[id]);
       if ((brainModels.get(id) || '') !== words) { brainModels.set(id, words); changed = true; }
     }
     for (const id of [...brainModels.keys()]) if (!terms.has(id)) brainModels.delete(id);
     brainModelsLogged = false;
-  } catch {
-    if (!brainModelsLogged) { brainModelsLogged = true; appendLog('[brain] REFUSED: the agents\' models could not be read (models-failed)\n'); }
+  } catch (e) {
+    if (!brainModelsLogged) { brainModelsLogged = true; appendLog(`[brain] REFUSED: the agents' models could not be read (models-failed: ${(e && e.why) || brainConvoErrorKind(e)})\n`); }
   } finally { brainModelsBusy = false; }
   if (changed) brainRefreshSoon();
 }
