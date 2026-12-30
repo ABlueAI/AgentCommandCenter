@@ -214,6 +214,20 @@ function type(input, value) {
   }
   {
     const doc = fakeDoc(); let n = 0;
+    const p = v.askForLane(doc, { safePhraseApprove: async () => { n++; return { ok: false, code: 'lane_moved_on', reason: 'the lane changed' }; } }, { session: 's1', lane: 'l1', action: 'start' }, 'Lane one');
+    const dlg = doc.find('makoSafePhraseAsk'); const input = doc.find('makoSafePhraseAskInput');
+    const [ok, cancel] = doc.all('button', dlg);
+    type(input, 'fixture-three'); ok.dispatch('click');
+    await tick(); await tick();
+    assert(ok.disabled === true && /the lane changed/.test(dlg.children[dlg.children.length - 1].textContent), 'a lane that changed meanwhile: the reason is shown and Approve stays disabled');
+    type(input, 'fixture-three'); input.dispatch('keydown', { key: 'Enter' });
+    await tick(); await tick();
+    assert(n === 1 && input.value === '', 'Enter can\'t send the phrase again from the window that names the old lane');
+    cancel.dispatch('click');
+    assert((await p).code === 'cancelled', 'Cancel closes it');
+  }
+  {
+    const doc = fakeDoc(); let n = 0;
     const p = v.askForLane(doc, { safePhraseApprove: async () => { n++; return n === 1 ? { ok: false, code: 'wrong_phrase', reason: 'wrong', triesLeft: 2 } : { ok: true }; } }, { session: 's1', lane: 'l1', action: 'start' }, 'Lane one');
     const dlg = doc.find('makoSafePhraseAsk'); const input = doc.find('makoSafePhraseAskInput');
     const [ok] = doc.all('button', dlg);

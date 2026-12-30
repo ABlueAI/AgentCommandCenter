@@ -489,6 +489,8 @@ Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
     another lane, or a restart of the same lane. Three wrong tries lock it for 15 minutes; the lock
     and the count of wrong tries are kept in the file, so a restart of Mako clears neither. A reset
     after Hello clears both and drops approvals given under the old phrase.
+    A phrase whose check is still running when `use` is called for its scope approves nothing
+    (`lane_moved_on`).
   - `dispatchHooks(sp)` gives S77's `phraseGate` and `phraseUsed` (the dispatch core calls
     `phraseUsed` once a Tier 3 start went through, and as a Tier 3 re-brief is sent, before the
     send, so two re-briefs in flight can't share one approval) and S76's adapter hooks

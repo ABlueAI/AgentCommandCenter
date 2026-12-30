@@ -148,6 +148,7 @@
       dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); close({ ok: false, code: 'cancelled', reason: 'cancelled' }); });
       async function go() {
         const p = input.value; input.clearPhrase();
+        if (ok.disabled) return; // Enter does no more than the button
         if (!p) { input.focus(); return; }
         ok.disabled = true;
         let r;
@@ -156,7 +157,7 @@
         const t = resultText(r, 'approve');
         if (r && r.ok === true) { close(r); return; }
         msg.textContent = t.text;
-        if (r && (r.code === 'locked' || r.code === 'phrase_check_unavailable' || r.code === 'invalid_scope')) { ok.disabled = true; }
+        if (r && (r.code === 'locked' || r.code === 'phrase_check_unavailable' || r.code === 'invalid_scope' || r.code === 'lane_moved_on')) { ok.disabled = true; } // lane_moved_on: this window still names the old lane
         else input.focus();
       }
       ok.addEventListener('click', go);
