@@ -180,6 +180,39 @@ section('Failure path is visible, not silent (both devices fail)');
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+section('No usable graphics card: the bundle is never asked for WebGPU, so WASM can still load');
+// ══════════════════════════════════════════════════════════════════════════════
+
+// The bundle keeps its first ONNX session promise for good, a failed one included (S74, seen on
+// GitHub's Windows machines): one refused WebGPU session would make the WASM load fail too.
+{
+  const kokoro = await import('./vendor/kokoro.web.js');
+  const original = kokoro.KokoroTTS.from_pretrained;
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const asked = [];
+  kokoro.KokoroTTS.from_pretrained = async (_id, opts) => { asked.push(opts.device); throw new Error(`simulated ${opts.device} failure`); };
+  const load = async (adapter) => {
+    asked.length = 0;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu: { requestAdapter: async () => adapter } } });
+    const events = [];
+    window.ccTTS.onStatus((e) => events.push(e));
+    await window.ccTTS.speak('hello.');
+    return events;
+  };
+  try {
+    const none = await load(null);
+    assert(asked.join() === 'wasm', `with no graphics card only WASM is loaded (asked: ${asked.join()})`);
+    assert(none.some((e) => e.state === 'loading' && /webgpu unavailable — using wasm/.test(e.detail)), 'the change to WASM is still said');
+    assert(none.some((e) => e.state === 'error' && /no graphics card/.test(e.detail)), 'and a failure names the missing graphics card');
+    await load({});
+    assert(asked.join() === 'webgpu,wasm', 'with a graphics card WebGPU is still tried first');
+  } finally {
+    kokoro.KokoroTTS.from_pretrained = original;
+    if (nav) Object.defineProperty(globalThis, 'navigator', nav); else delete globalThis.navigator;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 section('#274: a local ONNX Runtime path that does not stick is refused, never a CDN fallback');
 // ══════════════════════════════════════════════════════════════════════════════
 
