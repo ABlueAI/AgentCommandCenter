@@ -750,6 +750,8 @@ async function openInAppTerminal(opts = {}) {
   const clipboardFailed = () => appendLog(`[clipboard ${id}] Clipboard operation failed\n`);
   // #510: a paste is Blue's input, so it stops the switch to auto mode (Ctrl+V and right-click).
   const pasteFromClipboard = () => { noteBlueInput(); clip.pasteIntoPty().catch(clipboardFailed); };
+  // Blank cells give spaces or line ends: a marking with only those in it has nothing to copy.
+  const markedText = () => { const s = term.getSelection(); return s.trim() ? s : ''; };
   term.attachCustomKeyEventHandler((e) => {
     // Shift+Enter -> newline in Claude Code panes (term-keys.js). preventDefault stops the browser
     // keypress that would otherwise make xterm also send a submitting CR.
@@ -767,9 +769,11 @@ async function openInAppTerminal(opts = {}) {
     if (e.type !== 'keydown' || !e.ctrlKey) return true;
     const isC = e.code === 'KeyC' || (e.key && e.key.toLowerCase() === 'c');
     if (isC) {
-      const sel = term.getSelection();
-      appendLog(`[copy ${id}] Ctrl+${e.shiftKey ? 'Shift+' : ''}C: ${sel ? sel.length + ' chars selected' : 'no selection → SIGINT'}\n`);
+      const sel = markedText();
+      const gone = !sel && term.hasSelection();
+      appendLog(`[copy ${id}] Ctrl+${e.shiftKey ? 'Shift+' : ''}C: ${sel ? sel.length + ' chars selected' : (gone ? 'the marked text is no longer on the screen; nothing copied or sent' : 'no selection → SIGINT')}\n`);
       if (sel) { clip.writeClip(sel).catch(clipboardFailed); term.clearSelection(); return false; } // copy
+      if (gone) { term.clearSelection(); return false; }     // redrawn away: end the marking, never interrupt
       if (e.shiftKey) return false;                          // Ctrl+Shift+C, nothing selected: swallow
       return true;                                           // plain Ctrl+C, nothing selected: SIGINT
     }
@@ -778,8 +782,9 @@ async function openInAppTerminal(opts = {}) {
   appendLog(`[copy ${id}] key handler registered\n`);
   termBody.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    const s = term.getSelection();
+    const s = markedText();
     if (s) { clip.writeClip(s).catch(clipboardFailed); term.clearSelection(); }
+    else if (term.hasSelection()) { term.clearSelection(); appendLog(`[copy ${id}] right-click: the marked text is no longer on the screen; nothing copied or pasted\n`); }
     else pasteFromClipboard();
   });
   // Intercept native paste (e.g. Shift+Insert or an Edit menu) before xterm's own listeners.
