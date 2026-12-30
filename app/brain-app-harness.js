@@ -204,10 +204,13 @@ async function scenarioSharkRestart() {
       const want = i <= 3 ? '/The shark is drawing again/' : '/stays off until Mako restarts/';
       const r = await run(`window.__shark.reset(${want})`);
       const line = i <= 3 ? `the shark started again \\(${i} of 3\\)` : 'already started again 3 times; it stays stopped until Mako restarts';
-      r.logLine = await run(`new RegExp(${JSON.stringify(line)}).test(window.__t.log())`);
+      // Logs are drawn on the next frame (app.js appendLog), after the stage's note: wait, don't read once.
+      r.logLine = await run(`window.__t.waitFor(() => new RegExp(${JSON.stringify(line)}).test(window.__t.log()), 5000)`);
       out.rounds.push(r);
     }
     out.errorColour = await run(`getComputedStyle(document.getElementById('makoSharkNote')).color`);
+    // The shark's state is read again every 5 seconds; that must not take the error colour off the note.
+    out.afterStateRead = await run(`(() => { sharkStateApply(); return { ...window.__shark.note(), colour: getComputedStyle(document.getElementById('makoSharkNote')).color }; })()`);
   }
   await park();
   // A fresh session: one reset, then the canvas it let go sends "lost" and "restored" itself.
@@ -240,6 +243,8 @@ async function openPanes(n) {
   for (let i = 0; i < n; i++) {
     await run(`document.getElementById('makoTab-control').click(); true`);
     await sleep(50);
+    // The page draws the button before app.js gives it its click (wireUi); a click before that is lost.
+    if (!(await run(`window.__t.waitFor(() => typeof document.getElementById('newTermShell').onclick === 'function')`))) throw new Error('openPanes: + Shell was never wired');
     await run(`document.getElementById('newTermShell').click(); true`);
     const want = before + i + 1;
     const until = Date.now() + 5000;
@@ -576,7 +581,9 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[1], state: 'attention' });
   await sleep(300);
   // The window hidden (document.hidden): a change marks the stage out of date and the window coming
-  // back (visibilitychange) redraws it once.
+  // back (visibilitychange) redraws it once. The page's own 5-second timer redraws too: started just
+  // after one of its redraws, this step (well under a second) is over before the next.
+  await run(`window.__redraws = { n: 0, rows: 0 }; window.__t.waitFor(() => window.__redraws.n >= 1, 8000)`);
   await run(`window.__redraws = { n: 0, rows: 0 }; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); true`);
   send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
   await sleep(200);

@@ -293,6 +293,7 @@ process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
   eq(last.newRenderer, false, 'reset 4: and no new renderer starts');
   eq(last.logLine, true, 'reset 4: and Logs say it was refused at the limit');
   assert(typeof R.errorColour === 'string' && typeof R.plainColour === 'string' && R.errorColour !== R.plainColour, `the error colour differs from the plain note's colour (got ${JSON.stringify([R.errorColour, R.plainColour])})`);
+  eq(R.afterStateRead, { text: (last.note || {}).text, error: true, colour: R.errorColour }, 'reset 4: the note keeps its words and the error colour when the shark\'s state is read again (every 5 seconds)');
   const O = R.oldCanvas || {};
   eq(O.started, true, 'old canvas: a fresh session\'s shark starts');
   eq(O.firstNote, 'The shark is drawing again', 'old canvas: the first reset starts the shark again');
