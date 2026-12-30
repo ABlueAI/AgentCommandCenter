@@ -249,7 +249,9 @@ const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
 const cardRuns = runs.filter((r) => r.includes('e2e/brain-card-answer.js'));
 // Worker D item 3b adds its Quiet hours step (app/quiet-hours-switch.test.js pins it); it has its own timeout too.
 const quietRuns = runs.filter((r) => r.includes('e2e/quiet-hours.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length + cardRuns.length + quietRuns.length, 'every smoke step has its own timeout');
+// S74 adds its terminal paste step (app/e2e-terminal-paste.test.js pins it); it has its own timeout too.
+const pasteRuns = runs.filter((r) => r.includes('e2e/terminal-paste.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length + cardRuns.length + quietRuns.length + pasteRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
