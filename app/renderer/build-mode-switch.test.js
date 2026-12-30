@@ -35,6 +35,7 @@ const dec25 = new Date(2026, 11, 25, 12, 0, 0);
     const b = S.chipView(bad);
     assert(b.tone === 'bad' && b.text === 'Build mode: not readable' && /starts no new lane/.test(b.title), `an unreadable answer (${JSON.stringify(bad)}) says so, never a mode`);
   }
+  assert(/\(the disk said no\)/.test(S.chipView({ ok: false, error: 'not-readable', message: 'the disk said no' }).title), "main's own reason is in the tooltip, not only the word for it");
   assert(S.chipView(view({ line: 'x'.repeat(500) })).text.length <= 60, 'the button text is bounded');
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), dec25) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2026-01-02' }), dec25) === 'Off to Jan 2',
     'an end day this year drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
@@ -131,8 +132,14 @@ async function mounted() {
   assert(logs.some((l) => /refused for Repo/.test(l)), 'and the refusal reaches Logs');
 
   ends.value = '2026-12-20';
-  doc.byId.get('makoBuildModeSave').fire('click');
+  let stopped = 0;
+  ends.fire('keydown', { key: '2', preventDefault() { stopped++; } });
   await tick();
+  assert(dlg.open && stopped === 0, 'a digit typed in the date saves nothing');
+  ends.fire('keydown', { key: 'Enter', preventDefault() { stopped++; } });
+  ends.fire('keydown', { key: 'Enter', preventDefault() { stopped++; } });
+  await tick();
+  assert(calls.filter((c) => c[0] === 'set').length === 2, 'Enter in the date saves, and a second Enter while saving sends nothing more');
   assert(!dlg.open && btn.textContent === 'Off to Dec 20' && btn.attrs['data-tone'] === 'warn', 'a set mode closes the dialog and shows at once');
   assert(JSON.stringify(calls.filter((c) => c[0] === 'set').pop()[1]) === '{"repo":"Repo","mode":"off","ends":"2026-12-20"}', 'the set carries the repository, the mode and the end date');
 

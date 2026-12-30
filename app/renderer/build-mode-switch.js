@@ -46,7 +46,7 @@
 
   function chipView(r, now) {
     if (!r || r.ok !== true || typeof r.line !== 'string') {
-      const why = r && typeof r.error === 'string' ? r.error : 'no answer';
+      const why = r && typeof r.message === 'string' ? r.message : (r && typeof r.error === 'string' ? r.error : 'no answer');
       return { text: 'Build mode: not readable', tone: 'bad', title: `The build mode could not be read (${cut(why, 80)}). Dispatch starts no new lane until it can.` };
     }
     if (r.notice) {
@@ -160,6 +160,11 @@
     button.addEventListener('click', open);
     select.addEventListener('change', syncEnds);
     save.addEventListener('click', submit);
+    ends.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      if (!save.disabled) submit();
+    });
     cancel.addEventListener('click', close);
     dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); close(); });
     refresh();

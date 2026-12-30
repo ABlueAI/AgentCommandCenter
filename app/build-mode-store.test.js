@@ -66,6 +66,20 @@ process.stdout.write('\nA repository folder with a space in its name\n');
   assert(throwsWith(() => s.read('x'.repeat(101)), /not a repository name/) && s.read('x'.repeat(100)) === undefined, 'still at most 100 characters');
 }
 
+process.stdout.write('\nThe other names Windows lets a project folder have\n');
+{
+  const s = createBuildModeStore({ file: freshFile(), now: () => new Date('2026-12-11T02:00:00Z') });
+  const names = ['Café', 'My App (old)', "R&D, Tom's #1", '日本語', 'a+b=c;d!', '100% done', '[draft]', '🦈 shark'];
+  for (const name of names) {
+    s.set(name, { mode: 'off', ends: '2026-12-16' });
+    assert(s.effective(name).mode === 'off' && s.effective(name).ends === '2026-12-16', `saved and read back: ${name}`);
+  }
+  assert(JSON.stringify(s.names()) === JSON.stringify([...names].sort()), 'and names() lists each as written');
+  for (const bad of ['a\u0000b', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ud800b', '\u00a0a', 'a\u00a0', 'é'.repeat(101)]) {
+    assert(throwsWith(() => s.set(bad, { mode: 'steady' }), /not a repository name/), `refused: ${JSON.stringify(bad).slice(0, 30)}`);
+  }
+}
+
 process.stdout.write('\nA damaged file shows steady and is never overwritten\n');
 {
   const cases = [
