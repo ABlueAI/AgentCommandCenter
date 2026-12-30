@@ -110,6 +110,12 @@ Install-VideoScoutNativeStub (Join-Path $commonBin 'yt-dlp.ps1')
 # gemini.ps1: the CLI fallback executable.
 $geminiShim = @'
 $mode = $env:VS_STUB_MODE
+if ($mode -like 'answered-by:*') {
+    # The line a real Gemini CLI writes into its own profile once a model has answered.
+    $chats = Join-Path $env:GEMINI_CLI_HOME '.gemini\tmp\run\chats'
+    New-Item -ItemType Directory -Path $chats -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $chats 'session-answer.jsonl') -Encoding ASCII -Value ('{"type":"gemini","content":"x","model":"' + $mode.Substring(12) + '"}')
+}
 $code = if ($env:VS_STUB_EXIT) { [int]$env:VS_STUB_EXIT } else { 0 }
 if ($mode -ne 'empty') {
     Write-Output 'CLI-FALLBACK-ANALYSIS-MARKER: TLDR first.'
@@ -344,6 +350,44 @@ Describe 'V5b1 CLI route report lifecycle' {
         $r.Manifest.outcome | Should Be 'error'
         $r.Manifest.reason | Should Match 'produced no analysis output'
         $r.Failure | Should Match 'produced no analysis output'
+    }
+
+    It 'another model than the chosen one answered: no report, and both are named (issue #1187)' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; Model = 'gemini-2.5-flash'; RunId = (New-RunId) } -StubMode 'answered-by:gemini-3.5-flash'
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.reportFile | Should Be $null
+        $r.Failure | Should Match '^The Gemini CLI asked gemini-3\.5-flash, not gemini-2\.5-flash as you chose'
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+    }
+
+    It 'the chosen model answered: the report is saved without a note about the model' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; Model = 'gemini-2.5-flash'; RunId = (New-RunId) } -StubMode 'answered-by:gemini-2.5-flash'
+        $r.Manifest.outcome | Should Be 'completed'
+        $r.Manifest.model | Should Be 'gemini-2.5-flash'
+        $r.Output | Should Not Match 'could not check that gemini'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Not Match 'could not check that gemini'
+    }
+
+    It 'nothing shows which model answered: the pane says so, and the report ends with it' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; Model = 'gemini-2.5-flash'; RunId = (New-RunId) } -StubMode success
+        $r.Manifest.outcome | Should Be 'completed'
+        $r.Output | Should Match 'Mako could not check that gemini-2\.5-flash wrote this whole answer'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match 'analysis\.\r?\n\r?\nMako could not check that gemini-2\.5-flash wrote this whole answer[^\r\n]*\s*$'
+    }
+
+    It 'a Gemini CLI version known to swap the model: refused before the download' {
+        $oldBin = Join-Path $stubRoot 'old-cli'
+        Copy-Item -LiteralPath $directBin -Destination $oldBin -Recurse
+        Set-Content -LiteralPath (Join-Path $oldBin 'node_modules\@google\gemini-cli\package.json') -Value '{"version":"0.49.0"}' -Encoding ASCII
+        $r = Invoke-Feed -ExtraPathBins @($oldBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; Model = 'gemini-2.5-flash'; RunId = (New-RunId) } -StubMode success
+        $r.Manifest.outcome | Should Be 'refused'
+        $r.Failure | Should Match '^Refusing: Gemini CLI 0\.49\.0 asks gemini-3\.5-flash when gemini-2\.5-flash is chosen'
+        $r.Output | Should Not Match 'ANALYSIS-MARKER'
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Test_Video.en.srt') | Should Be $false
+        # A download without an analysis asks no model, so it still works with that version.
+        $r = Invoke-Feed -ExtraPathBins @($oldBin) -Params @{ Url = $YT; Mode = 'transcript'; Model = 'gemini-2.5-flash'; NoFeed = $true }
+        $r.Failure | Should Be $null
+        $r.Manifest.outcome | Should Be 'completed'
     }
 
     It 'allows a download exactly at the preflight duration cap' {

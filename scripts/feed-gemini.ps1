@@ -193,6 +193,8 @@ $ProbeTimeoutSec = 60   # (?) hard cap on the metadata probe; a hung/slow probe 
 . (Join-Path $PSScriptRoot 'lib\write-video-scout-report.ps1')
 # The fixed, repository-owned policy denies model tools on both Gemini CLI launch paths.
 . (Join-Path $PSScriptRoot 'lib\get-video-scout-gemini-policy.ps1')
+# Whether the Gemini CLI asks the model Blue chose: checked by version first, then in its own record.
+. (Join-Path $PSScriptRoot 'lib\get-gemini-answer-model.ps1')
 # V5c2a: automatic successful-run media cleanup. ONLY after a run is durably completed with a persisted
 # report does this delete that run's OWN manifest-owned media (from the validated manifest, never a
 # scan). It is TOTAL (never throws) and non-destructive to reports/manifests/directories/history.
@@ -539,6 +541,7 @@ $outTemplate = Join-Path $runDir "%(title)s.%(ext)s"
 # failure into a silent continue).
 try {
     if (-not $NoFeed) { $policyPath = Get-VideoScoutGeminiPolicyPath }
+    if ($gemini -and -not $NoFeed) { Assert-GeminiCliKeepsModel -Gemini $gemini -Model $Model }
     # --- Duration guard (download/CLI path) ----------------------------------------
     # Reached only for transcript / audio / non-YouTube video / -NoFeed (the SDK route returned above).
     # A range NEVER reaches here (it always routes to SDK), so HasRange:$false. This runs BEFORE the
@@ -830,7 +833,10 @@ try {
         }
         # Clean exit only past here: finalize the bounded text, write + rename the report, and ONLY
         # THEN complete the manifest pointing at it (atomic report-before-manifest ordering).
-        $report = Complete-BoundedReport -Collector $reportCollector
+        # An answer by another model than the chosen one is refused here, never saved as a report.
+        $modelNote = Assert-GeminiAnswerModel -GeminiHome $geminiHome -Model $Model
+        if ($modelNote) { Write-Host $modelNote -ForegroundColor Yellow }
+        $report = Complete-ModelCheckedReport -Collector $reportCollector -Note $modelNote
         if ([string]::IsNullOrWhiteSpace($report.Text)) {
             Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'error' `
                 -Reason 'The Gemini CLI exited cleanly but produced no analysis output; no report was persisted.' -VideoTitle $videoTitle
