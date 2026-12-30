@@ -514,11 +514,12 @@ function createClaimCheck({ run, laneOf, getJson, env }) {
 
 // claim: { id, source, text, certainty? }. source: where Blue sees it (SOURCES). certainty, when the
 // worker gave one, is kept as given (V4b).
+const isBlank = (text) => oneLine(text, CLAIM_MAX_CHARS) === '';
 function checkClaim(c) {
   if (!c || typeof c !== 'object') throw new ClaimCheckError('a claim is not an object');
   if (typeof c.id !== 'string' || !ID_RE.test(c.id)) throw new ClaimCheckError('a claim has no usable id');
   if (!SOURCES.includes(c.source)) throw new ClaimCheckError(`claim ${c.id} has an unknown source`);
-  if (typeof c.text !== 'string' || oneLine(c.text, CLAIM_MAX_CHARS) === '') throw new ClaimCheckError(`claim ${c.id} has no text`);
+  if (typeof c.text !== 'string' || isBlank(c.text)) throw new ClaimCheckError(`claim ${c.id} has no text`);
   if (c.text.length > CLAIM_MAX_CHARS) throw new ClaimCheckError(`claim ${c.id} is longer than ${CLAIM_MAX_CHARS} characters`);
   if (c.certainty !== undefined && !CERTAINTY_LABELS.includes(c.certainty)) throw new ClaimCheckError(`claim ${c.id} has an unknown certainty label`);
 }
@@ -792,7 +793,7 @@ function createSampleStore({ fs, dir }) {
 }
 
 module.exports = {
-  SAMPLE_SIZE, SOURCES, VERDICT_WORDS, ClaimCheckError,
+  SAMPLE_SIZE, MAX_CLAIMS, isBlank, SOURCES, VERDICT_WORDS, ClaimCheckError,
   readGitChanges, readWorktreeState, hashBatches, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
   crossCheckBriefs, crossCheckVerdicts, claimsForBlue,
   weekOf, drawWeeklySample, scoreSample, sampleSummaryLine, createSampleStore,

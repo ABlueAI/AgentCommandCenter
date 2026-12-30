@@ -29,9 +29,15 @@ app/brain-right.js, the latest brief's own first lines with the rest one click a
 
 S91 says every claim that reaches Blue, these two notes included, shows Codex's verdict or a visible
 "not cross-checked (reason)", and that the weekly sample's score (BLUE-CHECKLIST.md step 107) shows
-in the evening summary. Its live wiring is issue #666. Until then, each note ends with "Not
-cross-checked (Codex's cross-check of these lines is wired by issue #666)", and the summary's "Claim
-sample" section says "not scored". Issue #666 replaces both lines.
+in the evening summary. The cross-check's live wiring is issue #666; until then, each note ends with
+"Not cross-checked (Codex's cross-check of these lines is wired by issue #666)".
+
+The summary's "Claim sample" line is live (`app/composer/claim-sample.js`). The first summary after a
+week ends (Monday to Sunday, UTC) draws 20 claims at random from that week's worker receipts in the
+Composer's event log and keeps them in Mako's data folder (`composer/claim-samples/<week>.json`). The
+line gives the score, "not scored", how many were drawn when there were fewer than 20, or why nothing
+could be drawn, and names reports that couldn't be read. A week that couldn't be drawn on any evening
+of the week after it stays undrawn. It never carries a claim's words. The screen where Blue scores them is not built yet.
 
 ## D-113's two evening sections
 
