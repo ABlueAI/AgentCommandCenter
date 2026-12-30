@@ -2674,7 +2674,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
   }, worktrees);
 });
 
-// Build a review diff for a worktree (this branch vs main, including uncommitted work) and
+// Build a review diff for a worktree (what this branch changed since it left main, including uncommitted work) and
 // write it to .agent-review.diff in that worktree so the read-only Reviewer can Read it —
 // the Reviewer has no shell, so the launcher produces the diff for it (Blue Helm spec §2).
 ipcMain.handle('review-diff', async (e, req) => {
@@ -2724,10 +2724,34 @@ ipcMain.handle('review-diff', async (e, req) => {
       JSON.stringify(name.length > 120 ? sliceWhole(name, 120) + '…' : name)).join(', ');
     return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
   }
+  // The diff starts at the newest commit this checkout shares with the base branch, here or on origin
+  // as last fetched, not at the base's tip: work merged there after the agent started would otherwise
+  // show as undone by the agent, and a base this PC hasn't pulled yet as the agent's own work.
+  const gitRead = (args) => runHelper('git', ['-C', dir.dir, ...args], { env: gitEnv, windowsHide: true });
+  // In the middle of a merge, HEAD doesn't hold what the files already do, so the merged work would
+  // show as the agent's own. Git answers 1 when there is no merge.
+  try {
+    await gitRead(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
+    return refuse('This agent is in the middle of a merge. Let it finish, then press Review again.');
+  } catch (error) {
+    if (!error || error.code !== 1) return refuse('git-merge-check-failed', helperError(error) + helperDetail(error));
+  }
+  let start;
+  try {
+    const known = [`refs/heads/${base}`, `refs/remotes/origin/${base}`];
+    const refs = (await gitRead(['for-each-ref', '--format=%(refname)', ...known])).split(/\r?\n/).filter((name) => known.includes(name));
+    if (!refs.length) return refuse('git-diff-failed', `no branch ${base}`);
+    start = (await gitRead(['merge-base', '--end-of-options', 'HEAD', ...refs])).trim();
+  } catch (error) {
+    // merge-base answers 1, with no words, when the two share no commit.
+    if (error && error.code === 1) return refuse('git-diff-failed', `no commit shared with ${base}`);
+    return refuse('git-diff-failed', `start of the change set: ${helperError(error)}${helperDetail(error)}`);
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(start)) return refuse('git-diff-failed', 'git named no shared commit');
   let diff;
   try {
     diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
-      `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+      start, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }

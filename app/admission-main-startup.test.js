@@ -1491,8 +1491,9 @@ const LEDGER = 'admission-ledger.json';
       assert(result?.ok === true && result.files === 1 && fs.readFileSync(diffFile, 'utf8').includes('review fixture'),
         'an authorized linked worktree gets a real diff against the default base');
       const diffArgs = gitCalls.findLast((args) => args[2] === 'diff');
-      assert(diffArgs?.slice(3).join(' ') === '--no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short --end-of-options refs/heads/main --',
-        'git receives the ref after the end of options, and no external diff, textconv or submodule run (#366)');
+      const leftMainAt = realGit(['-C', worktree, 'merge-base', 'HEAD', 'refs/heads/main']).toString().trim();
+      assert(diffArgs?.slice(3).join(' ') === `--no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short --end-of-options ${leftMainAt} --`,
+        'git receives the commit the branch left main at after the end of options, and no external diff, textconv or submodule run (#366)');
       const before = fs.readFileSync(diffFile, 'utf8');
       const missing = await reviewDiff(trusted, { worktree, base: 'missing-ref' });
       assert(missing?.ok === false && missing.error === 'git-diff-failed', 'Git failure is visible instead of an empty success');
