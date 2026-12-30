@@ -3494,7 +3494,8 @@ const lanePtyStart = createLanePtyStart({
   repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
   validRoles: VALID_ROLES,
   fencedRoles: FENCED_ROLES,
-  start: startPtyPane,
+  // #1246: recorded as the Composer's, so a worker's session is never in Blue's Resume list.
+  start: (e, opts, id, lane) => sessionMemory().asOwner('composer', () => startPtyPane(e, opts, id, lane)),
   // Per-lane worktrees come with S80 part 2b; until then every lane is refused by name.
   worktrees: false,
   log: (line) => tlog(line, 'error'),

@@ -10,6 +10,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createLanePtyStart, REASON } = require('./lane-pty-start');
 const { createLaneLauncher } = require('./lane-launch');
+const os = require('node:os');
+const { createSessionMemoryStore } = require('../session-memory');
+const { checkResume } = require('../session-resume');
 
 let passed = 0;
 let failed = 0;
@@ -19,6 +22,7 @@ async function test(name, fn) {
 
 const ROOT = process.platform === 'win32' ? 'C:\\Projects\\AgentCommandCenter' : '/projects/AgentCommandCenter';
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const BLUE_SESSION = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const VALID_ROLES = new Set(['builder', 'reviewer', 'codebase-scout', 'web-scout', 'operator', 'source-scout', 'page-reader']);
 const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-reader']);
 const TRUSTED = { sender: 'trusted' };
@@ -221,7 +225,8 @@ function rig(o) {
     assert.match(wiring, /senderRefusal: \(e\) => ipcSenderRefusal\('pty-start', e\)/);
     assert.match(wiring, /validRoles: VALID_ROLES/);
     assert.match(wiring, /fencedRoles: FENCED_ROLES/);
-    assert.match(wiring, /start: startPtyPane/);
+    assert.match(wiring, /start: \(e, opts, id, lane\) => sessionMemory\(\)\.asOwner\('composer', \(\) => startPtyPane\(e, opts, id, lane\)\)/);
+    assert.ok(!main.includes('async function startPtyPane('), 'asOwner covers the start only while it is synchronous');
     assert.match(wiring, /log: \(line\) => tlog\(line, 'error'\)/, 'its refusals reach Logs as errors');
     assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
@@ -232,6 +237,43 @@ function rig(o) {
     assert.match(fn, /const claudeSessionId = resumeSessionId \|\| laneSessionId\n/);
     assert.ok(fn.indexOf('const laneSessionId') > fn.indexOf('const resumeSessionId = resumeCheck.sessionId;')
       && fn.indexOf('const laneSessionId') < fn.indexOf('prepareAdmissionPaneLaunch('), 'after the resume check, before the admission claim');
+  });
+
+  // Issue #1246. main.js's own `start` line runs here, on the real session store and this module; only
+  // the process start is a stand-in, which records the pane as startPtyPane does (its recordStart call
+  // names no owner, checked below).
+  await test('a worker started through main.js\'s own line is recorded as the Composer\'s, so Resume never offers it', async () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+    const at = main.indexOf('const lanePtyStart = createLanePtyStart({');
+    const line = /\n  start: (.+),\n/.exec(main.slice(at, main.indexOf('\n});', at)));
+    assert.ok(line, 'the start line');
+    const call = main.slice(main.indexOf('sessionMemory().recordStart({'), main.indexOf('}));', main.indexOf('sessionMemory().recordStart({')));
+    assert.ok(call.length > 0 && !/owner/.test(call), 'pty-start names no owner itself');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-lane-owner-'));
+    try {
+      const store = createSessionMemoryStore({ userDataDir: dir });
+      const startPtyPane = (e, o, id, lane) => {
+        const sessionId = lane ? lane.sessionId : BLUE_SESSION;
+        const r = store.recordStart({ sessionId, paneId: id, role: o.role, cli: 'claude', worktree: o.cwd, model: o.model, effort: o.effort });
+        return r.ok ? { ok: true, id, switchMode: null } : { ok: false, error: r.reason };
+      };
+      const start = new Function('sessionMemory', 'startPtyPane', `return ${line[1]};`)(() => store, startPtyPane);
+      const r = rig({ start });
+      const launched = r.lanes.launch(req());
+      const res = r.handler.handle(TRUSTED, { cols: 80, rows: 24 }, 'pty1', r.asked[0].request_id);
+      assert.equal(res.ok, true, res.error);
+      assert.equal((await launched).ok, true);
+      startPtyPane(TRUSTED, { role: 'builder', cwd: ROOT }, 'pty2', null); // a pane Blue opens
+      store.closeOpen('mako-closed');
+
+      const offer = store.resumeOffer();
+      assert.deepEqual(offer.records.map((x) => x.sessionId), [BLUE_SESSION], 'Blue\'s own pane is offered, the worker is not');
+      const launch = { ok: true, kind: 'role', role: 'builder', fenced: false };
+      const ask = (requested) => checkResume({ requested, launch, cwd: ROOT, offer, running: new Set(), sameFolder: (a, b) => a === b });
+      assert.equal(ask(BLUE_SESSION).ok, true);
+      assert.deepEqual(ask(SESSION), { ok: false, reason: 'resume-session-not-offered' }, 'and a request naming the worker\'s session is refused');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   console.log(`lane-pty-start: ${passed} passed, ${failed} failed`);

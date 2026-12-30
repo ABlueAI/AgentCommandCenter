@@ -5,7 +5,7 @@
 // and once a day Mako lists the sessions idle 3 days or more.
 //
 //   view()      the rows main sends the renderer: every session not archived, oldest activity first.
-//   idleRows()  the rows idle for `idleDays` or more.
+//   idleRows()  the rows idle for `idleDays` or more, without stopped Composer workers.
 //   dayKey()    the local calendar day, so the daily list shows once a day.
 //
 // Pure: no Electron, filesystem, process or logging. Every dependency is passed in.
@@ -72,7 +72,12 @@ function view(records, deps) {
     .sort((a, b) => (a.lastActivityAt || '').localeCompare(b.lastActivityAt || ''));
 }
 
-function idleRows(rows) { return Array.isArray(rows) ? rows.filter((r) => r && r.idle === true) : []; }
+// Issue #1246: a stopped Composer worker is left out. It has no Resume or Start fresh for Blue to
+// answer, so it would come back in his list every day.
+function idleRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((r) => r && r.idle === true && !(r.owner === 'composer' && r.state === STATE.WAITING));
+}
 
 // The local calendar day (Blue's PC clock), as YYYY-MM-DD.
 function dayKey(date) {

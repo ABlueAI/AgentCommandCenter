@@ -22,7 +22,7 @@ const MAX_TEXT_LENGTH = 1024;     // worktree path, role, cli
 
 // S46 session hygiene: who owns a session, and the short "done when" Blue gives it.
 const OWNERS = Object.freeze(['blue', 'composer', 'runner']);
-const DEFAULT_OWNER = 'blue';     // every pane today is one Blue opened from Mako's own UI
+const DEFAULT_OWNER = 'blue';     // a pane Blue opened; a Composer worker's start runs in asOwner() below
 const MAX_DONE_WHEN_LENGTH = 200;
 // The model and effort a Claude pane was started with (the New agent window's "Hard task" box sends
 // opus and xhigh), so Resume and Start fresh start it the same way. The same short names main's
@@ -220,7 +220,18 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     return next;
   }
 
-  function recordStart({ sessionId, paneId, role, cli, worktree, owner = DEFAULT_OWNER, model, effort } = {}) {
+  // Issue #1246: the owner of every record made while `fn` runs. main.js starts a Composer worker's
+  // pane inside asOwner('composer', ...), so the shared pty-start code records it as the Composer's
+  // without being told. `fn` must be synchronous: what it does after an await is Blue's again.
+  let startingOwner = DEFAULT_OWNER;
+  function asOwner(owner, fn) {
+    if (!OWNERS.includes(owner)) throw new TypeError(`session-memory: ${REASON.BAD_OWNER}`);
+    const before = startingOwner;
+    startingOwner = owner;
+    try { return fn(); } finally { startingOwner = before; }
+  }
+
+  function recordStart({ sessionId, paneId, role, cli, worktree, owner = startingOwner, model, effort } = {}) {
     if (!isSessionId(sessionId)) return refuse(REASON.BAD_SESSION_ID);
     if (!OWNERS.includes(owner)) return refuse(REASON.BAD_OWNER);
     // Refused, not dropped: a record that quietly lost "Hard task" would resume on the default model.
@@ -283,10 +294,14 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
   // newest batch is offered: closeOpen gives every record it closes the same stop time, so that time
   // identifies one Mako run. Older unanswered records are marked offered here, so a past run never
   // comes back after a newer one.
-  function resumeOffer() {
+  // Issue #1246: one owner's records only, Blue's unless another is asked for. A Composer worker is
+  // opened again only by the Composer's own Restart, with the checks a worker needs, never from
+  // Blue's Resume list; and each owner's batch leaves the other's alone.
+  function resumeOffer(owner = DEFAULT_OWNER) {
+    if (!OWNERS.includes(owner)) return refuse(REASON.BAD_OWNER);
     let batch = [];
     const res = update((records) => {
-      const open = records.filter((r) => r.cli === 'claude' && RESUMABLE_STOPS.has(r.stopReason) && r.offered !== true);
+      const open = records.filter((r) => (r.owner || DEFAULT_OWNER) === owner && r.cli === 'claude' && RESUMABLE_STOPS.has(r.stopReason) && r.offered !== true);
       if (open.length === 0) return { ok: true, changed: false, records };
       const latest = open.reduce((m, r) => (Date.parse(r.stoppedAt) > Date.parse(m) ? r.stoppedAt : m), open[0].stoppedAt);
       let changed = false;
@@ -366,7 +381,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
   }
 
   return {
-    recordStart, recordStop, closeOpen, list, resumeOffer, markOffered, recordResume,
+    asOwner, recordStart, recordStop, closeOpen, list, resumeOffer, markOffered, recordResume,
     touch, setDoneWhen, archiveFinished,
     filePath: () => filePath,
   };
