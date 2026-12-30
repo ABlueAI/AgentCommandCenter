@@ -17,7 +17,8 @@ eq(C.cleanRows([{ keys: 'F8', action: 'Jump', scope: 'Every tab' }, null, { keys
   [{ keys: 'F8', action: 'Jump', scope: 'Every tab' }, { keys: 'Esc', action: 'Close', scope: '' }], 'malformed rows are dropped, a missing scope is empty');
 eq(C.cleanRows('nope'), [], 'a list that is not a list gives no rows');
 eq(C.cleanRows(Array.from({ length: 100 }, () => ({ keys: 'k', action: 'a' }))).length, C.MAX_ROWS, `at most ${C.MAX_ROWS} rows`);
-assert(/Composer/.test(C.PHRASES_NOTE) && /password manager/.test(C.PHRASES_NOTE), 'the sheet says where the phrases are, and that sensitive ones are never shown');
+assert(/message box/.test(C.PHRASES_NOTE) && /Sensitive phrases stay in your password manager and never appear here\./.test(C.PHRASES_NOTE), 'the sheet says where a phrase goes, and that sensitive ones are never shown');
+eq(C.PHRASES.map((p) => require('./pause-phrase').phraseIn(p.phrase)), ['pause', 'resume'], 'the two phrases listed are the two Mako acts on');
 
 process.stdout.write('\nthe sheet\n');
 class Node {
@@ -54,6 +55,7 @@ assert(sheet.isOpen(), 'the button opens the sheet');
 const rows = sheet.dialog.all((n) => n.tagName === 'TR').length - 1;
 eq(rows, N.SHORTCUTS.length, 'one row per entry in S66\'s one shortcut list');
 assert(sheet.dialog.textContent.includes('F8'), 'the needs-you jump key is listed');
+assert(sheet.dialog.textContent.includes('"pause all"') && sheet.dialog.textContent.includes('"resume all"') && sheet.dialog.textContent.includes(C.PHRASES_NOTE), 'both phrases are listed, with the note');
 eq(doc.activeElement && doc.activeElement.getAttribute('id'), 'makoCheatSheetClose', 'focus moves into the sheet');
 sheet.dialog.all((n) => n.getAttribute('id') === 'makoCheatSheetClose')[0].click();
 assert(!sheet.isOpen(), 'Close closes it');
