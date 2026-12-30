@@ -5,8 +5,9 @@
 // S74 (b), a Gemini pane: opens a REAL Gemini CLI in a pane of the real Mako and pastes into it.
 //   1. Agents > Gemini on an agent's card: the pane asks nothing and waits for a prompt, in the agent's
 //      own folder;
-//   2. a text with blank lines, a tab and a "!" at its start, pasted with Ctrl+V and then with a
-//      right-click: nothing is sent before Enter, and Enter sends it once, letter for letter;
+//   2. a text with blank lines, a tab and a "!" at its start, pasted with Ctrl+V, with a right-click,
+//      and once more with many lines, which Gemini shows folded: nothing is sent before Enter, and
+//      Enter sends it once, letter for letter;
 //   3. the planted break: with xterm's bracketed paste turned off for the pane, as Mako had it for
 //      Gemini until this check, the same paste opens Gemini's shell mode, where Enter would run Blue's
 //      text as a command. The run never presses that Enter. Were the shell mode not to open, step 2
@@ -29,17 +30,20 @@ const helpers = require('../helper-programs.js');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 
 const INSTALL = path.join(__dirname, 'real-gemini');
+/** What Mako's pane starts: "gemini", found first on PATH (geminiEnv). */
+const COMMAND = path.join(INSTALL, 'node_modules', '.bin', process.platform === 'win32' ? 'gemini.cmd' : 'gemini');
 const LAUNCHER = path.join(INSTALL, 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js');
 const STEP_MS = 45000;
 const READY = 'Type your message';
 const SHELL_MODE = 'shell mode enabled';
 const ANSWER = 'Heron noted, made up.';
 /**
- * What is pasted. Each part is one the plain paste got wrong: "!", an empty line, a tab. Five lines at
- * most: of a longer paste Gemini shows only "[Pasted Text: 6 lines]" until it is sent.
+ * What is pasted. Each part is one the plain paste got wrong: "!", an empty line, a tab. Gemini shows
+ * five lines at most: of a longer paste (`more` lines added) only "[Pasted Text: 25 lines]".
  */
 const lastLine = (way) => `last line, by ${way}`;
-const pasted = (way) => `! made-up note\n\n\tan indented line\n\n${lastLine(way)}`;
+const pasted = (way, more = 0) => `! made-up note\n\n\tan indented line\n\n${Array.from({ length: more }, (_, i) => `made-up line ${i + 1}\n`).join('')}${lastLine(way)}`;
+const MORE = 20;
 
 /** The user's newest message in a request to the model: its last text part. Pure. */
 function newestMessage(body) {
@@ -93,12 +97,13 @@ async function startService() {
 
 /**
  * The environment Mako is started with, and so its panes. Every Gemini or Google name and every proxy this
- * machine has is left out first: a builder's own key must never reach the pane or a real service.
+ * machine has is left out first: a builder's own key must never reach the pane or a real service. So are
+ * the names that say "CI": with one, the CLI takes no typing at all, which Blue's PC never does to it.
  */
 function geminiEnv(base, service, binDir, home) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(GEMINI|GOOGLE|GCLOUD|CLOUDSDK)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/i.test(k)) env[k] = v;
+    if (!/^(GEMINI|GOOGLE|GCLOUD|CLOUDSDK)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|CI|CONTINUOUS_INTEGRATION|GITHUB_ACTIONS)$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -123,7 +128,7 @@ const scenario = {
   title: 'a real Gemini CLI opens in a pane, and a paste reaches it letter for letter',
   async run(ctx) {
     const { opts } = ctx;
-    if (!fs.existsSync(LAUNCHER)) throw new Error('the pinned Gemini CLI is not installed: run "npm ci --ignore-scripts --omit=optional" in app/e2e/real-gemini');
+    if (![LAUNCHER, COMMAND].every((f) => fs.existsSync(f))) throw new Error('the pinned Gemini CLI is not installed: run "npm ci --ignore-scripts --omit=optional" in app/e2e/real-gemini');
     const service = await startService();
     const before = { ...process.env };
     try {
@@ -136,12 +141,13 @@ const scenario = {
       try { await drive(ctx, service, env); threw = false; } finally {
         // Closing takes Mako from the harness, which then has no window to photograph.
         if (opts.artifactsDir && (threw || ctx.checks.some((c) => !c.ok))) {
-          try { fs.mkdirSync(opts.artifactsDir, { recursive: true }); await ctx.screenshotAll(opts.artifactsDir); } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
+          try { fs.mkdirSync(opts.artifactsDir, { recursive: true }); await ctx.screenshotAll(opts.artifactsDir); if (!fs.readdirSync(opts.artifactsDir).some((f) => f.startsWith(ctx.id))) throw new Error('the window gave none'); } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
         }
         await ctx.closeAll();
       }
     } finally {
       process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
+      if (service.problems.length) process.stdout.write(`    it refused, or failed at: ${[...new Set(service.problems)].join(' | ')}\n`);
       for (const k of Object.keys(process.env)) delete process.env[k];
       Object.assign(process.env, before);
       await service.stop();
@@ -171,7 +177,8 @@ async function drive(ctx, service, env) {
     const real = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function getContext(kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); };
   });
-  const screen = () => m.page.evaluate(() => { const r = document.querySelector('.term-pane .xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ').slice(-600) : 'no terminal'; });
+  const words = () => m.page.evaluate(() => { const r = document.querySelector('.term-pane .xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ') : 'no terminal'; });
+  const screen = async () => (await words()).slice(-280); // a failed check prints 300 characters
   const shows = (text) => m.waitFor((t) => { const r = document.querySelector('.term-pane .xterm-rows'); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`, STEP_MS).then(() => true, () => false);
   const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end && !test();) await sleep(200); return test(); };
   const copy = (text) => m.app.evaluate(({ clipboard }, t) => clipboard.writeText(t), text);
@@ -186,18 +193,19 @@ async function drive(ctx, service, env) {
   // ---- 2. the same text, two ways ----
   const pane = m.page.locator('.term-pane .xterm-screen').last();
   const ways = [
-    ['Ctrl+V', async () => { await pane.click(); await m.page.keyboard.press('Control+V'); }],
-    ['right-click', () => pane.click({ button: 'right' })],
+    ['Ctrl+V', 0, async () => { await pane.click(); await m.page.keyboard.press('Control+V'); }],
+    ['right-click', 0, () => pane.click({ button: 'right' })],
+    ['Ctrl+V, many lines', MORE, () => m.page.keyboard.press('Control+V')],
   ];
-  for (const [i, [way, paste]] of ways.entries()) {
-    const text = pasted(way);
+  for (const [i, [way, more, paste]] of ways.entries()) {
+    const text = pasted(way, more);
     await copy(text);
     await paste();
-    const arrived = await shows(lastLine(way));
+    const arrived = await shows(more ? `[Pasted Text: ${text.split('\n').length} lines]` : lastLine(way));
     await sleep(1500); // a line sent by itself would be with the service by now
-    const words = await screen();
-    ctx.check(`2: ${way}: the text waits in Gemini's box, and nothing was sent yet`, arrived && !words.includes(SHELL_MODE) && service.turns.length === i, `${service.turns.length} sent; ${words}`);
-    if (words.includes(SHELL_MODE)) return; // Enter would run the text as a command
+    const shell = (await words()).includes(SHELL_MODE);
+    ctx.check(`2: ${way}: the text waits in Gemini's box, and nothing was sent yet`, arrived && !shell && service.turns.length === i, `${service.turns.length} sent; ${await screen()}`);
+    if (shell) return; // Enter would run the text as a command
     await m.page.keyboard.press('Enter');
     await until(() => service.turns.length > i, STEP_MS);
     await sleep(1500);
@@ -241,4 +249,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { newestMessage, startService, geminiEnv, pasted, ANSWER, INSTALL, SETTINGS };
+module.exports = { newestMessage, startService, geminiEnv, pasted, MORE, ANSWER, INSTALL, SETTINGS };

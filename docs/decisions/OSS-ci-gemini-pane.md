@@ -10,11 +10,17 @@ pasted text. The stand-in for Google's service is a few lines of Node in the tes
 
 - **What:** `@google/gemini-cli` 0.73.0, published 2026-12-08. `app/e2e/real-gemini/package-lock.json` holds
   its SHA-512, and `npm ci` refuses anything else. It is the same pin, in the same two files, as the Video
-  Scout check in PR #1186, whose record is docs/decisions/OSS-ci-gemini-cli.md.
+  Scout check in PR #1186, which was open when this was written.
 - **Installed:** that one package. Its optional ones (a terminal and a key store) are listed in the lockfile
   and left out (`--omit=optional`); no install script runs (`--ignore-scripts`).
 - **Licence:** Apache-2.0. Nothing of it is in this repository or shipped with Mako.
-- **China-origin check:** the maker is Google, a US company, and no model is called.
+- **China-origin check:** the maker is Google, a US company, and no model is called. A search of the installed
+  package for Qwen, DeepSeek, Kimi, Doubao, Moonshot, Zhipu, DashScope and GLM found
+  no model ("kimi" is there three times, in a list of web domains: the Japanese towns Hikimi and Kimino).
+- **Advisories:** `npm audit` in that folder found 0 vulnerabilities (2026-12-29, optional packages included).
+- **Not run:** SkillSpector (it scans agent skills; this is a program, and it never sees a real key), and
+  npm's registry signatures (the session could not reach the signature service). To check them:
+  `npm audit signatures` in that folder after the install.
 
 ## What it showed
 

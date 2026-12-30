@@ -34,6 +34,7 @@ async function main() {
   process.stdout.write('\nwhat is pasted, and what a request holds\n');
   const text = e2e.pasted('x');
   assert(text.startsWith('!') && /\n\n\t/.test(text) && !/\r/.test(text) && text.split('\n').length <= 5, 'the text has each part a plain paste got wrong ("!" first, empty lines, a tab), in lines Gemini shows');
+  assert(e2e.pasted('x', e2e.MORE).split('\n').length === 5 + e2e.MORE, 'and once with many more lines');
   assert(e2e.newestMessage({ contents: [user('the folder', 'older'), model, user('where', text)] }) === text, 'the newest message is read as it was sent');
   assert([null, {}, { contents: [] }, { contents: [model] }, { contents: [{ role: 'user' }] }].every((b) => e2e.newestMessage(b) === null), 'a request without one gives none');
 
@@ -53,8 +54,8 @@ async function main() {
   assert(await ask(s.url, { key: s.key }).then(() => false, () => true), 'once stopped, nothing listens there');
 
   process.stdout.write('\nthe pane\'s environment\n');
-  const env = e2e.geminiEnv({ Path: 'C:\\old', GEMINI_API_KEY: 'real', google_api_key: 'real', GOOGLE_CLOUD_PROJECT: 'real', HTTPS_PROXY: 'http://real', KEEP: 'kept' }, { key: 'made-up-x', url: 'http://127.0.0.1:1' }, 'C:\\pinned', 'C:\\run');
-  assert(!Object.values(env).some((v) => /real/.test(v)), 'no key, project or proxy of this machine is passed on, whatever its spelling');
+  const env = e2e.geminiEnv({ Path: 'C:\\old', GEMINI_API_KEY: 'real', google_api_key: 'real', GOOGLE_CLOUD_PROJECT: 'real', HTTPS_PROXY: 'http://real', http_proxy: 'http://real', ALL_PROXY: 'http://real', no_proxy: 'real', GCLOUD_PROJECT: 'real', cloudsdk_config: 'real', CI: 'real', GITHUB_ACTIONS: 'real', KEEP: 'kept' }, { key: 'made-up-x', url: 'http://127.0.0.1:1' }, 'C:\\pinned', 'C:\\run');
+  assert(!Object.values(env).some((v) => /real/.test(v)), 'no key, project or proxy of this machine is passed on, nor that it is a CI machine, whatever the spelling');
   assert(env.GEMINI_API_KEY === 'made-up-x' && env.GOOGLE_GEMINI_BASE_URL === 'http://127.0.0.1:1' && env.GEMINI_CLI_HOME === 'C:\\run' && env.KEEP === 'kept', 'only the made-up key, the stand-in and this run\'s own folder are added');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\pinned${path.delimiter}C:\\old`, 'the pinned Gemini CLI comes first on the one PATH');
   assert(e2e.SETTINGS.privacy.usageStatisticsEnabled === false && e2e.SETTINGS.general.enableAutoUpdate === false, 'the CLI\'s own usage reports and updates are off');

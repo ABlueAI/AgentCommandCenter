@@ -107,6 +107,7 @@
     const f = facts || {};
     return {
       confirmMultiline: !f.paneCli && !f.claudeVideoScout,
+      ignoreBracketedPaste: false,
     };
   }
 
