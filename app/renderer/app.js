@@ -2181,8 +2181,10 @@ function brainConvoErrorKind(e) {
 function brainConvoShow(key, node) {
   if (!brainStage || !brainStage.convoLogHost || key === brainConvoKey) return;
   brainConvoKey = key;
-  brainStage.convoLogHost.replaceChildren(node);
-  brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
+  const conv = window.ccBrainConversation;
+  // Without the module there is only its refusal line to show.
+  if (conv) conv.showConversation(document, brainStage.convoLogHost, node);
+  else brainStage.convoLogHost.replaceChildren(node);
 }
 // S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
 // the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
@@ -2275,7 +2277,7 @@ function brainConvoRefresh() {
       sharkLogRecords = records;
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;
-      const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
+      const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}:${new Date().toDateString()}`; // the day: a time from yesterday names its day
       // A good read ends a failure run only once the column is drawn (or already shows this log),
       // so a drawing bug that lasts is logged once, not on every refresh.
       if (key === brainConvoKey) { brainConvoLogged = ''; return; }
