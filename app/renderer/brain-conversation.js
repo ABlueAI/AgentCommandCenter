@@ -146,6 +146,23 @@
   }
 
   /**
+   * V14 item 3: a finding a worker's report marks as security goes on GitHub as its title and severity only
+   * (composer/lane-pr-comment.js), so the conversation is where Blue reads its details: one red worker card
+   * for each. One Mako can't read is said, never dropped.
+   */
+  function securityEntries(e) {
+    const pr = e.kind === 'receipt' && isObj(e.receipt) ? e.receipt.pr_comment : null;
+    const findings = isObj(pr) && Array.isArray(pr.findings) ? pr.findings : [];
+    return findings.filter((f) => !isObj(f) || f.security !== false).map((f) => {
+      const readable = isObj(f) && f.security === true && typeof f.title === 'string';
+      const what = readable
+        ? `${str(f.severity, 10).toUpperCase()}: ${str(f.title, 200)}\n${typeof f.detail === 'string' ? str(f.detail, 2000) : 'The worker gave no details.'}\nThe details are only here: on GitHub Mako writes no more than the title and how serious it is.`
+        : 'one Mako couldn\'t read. Open the worker\'s pane.';
+      return { seq: e.seq, at: e.at, type: 'worker', task_id: null, pane_id: e.pane_id, state: 'needs_you', text: `${e.pane_id}: security finding, ${what}` };
+    });
+  }
+
+  /**
    * The drawn conversation (V2) from the event log, oldest first, the newest MAX_ENTRIES only.
    * Records that can't be drawn, and lines the reader couldn't parse (linesUnreadable), are
    * counted in one "unreadable" entry at the end, so a log with problems never looks like a quiet one.
@@ -157,7 +174,7 @@
     let skipped = unreadable + (Number.isInteger(linesUnreadable) && linesUnreadable > 0 ? linesUnreadable : 0);
     for (const e of events) {
       const entry = entryFor(e);
-      if (entry) entries.push(entry); else skipped++;
+      if (entry) entries.push(entry, ...securityEntries(e)); else skipped++;
     }
     const shown = entries.slice(-MAX_ENTRIES);
     if (entries.length > shown.length) shown.unshift({ type: 'line', seq: 0, at: null, text: `${entries.length - shown.length} earlier entries are in the vault note and the raw terminal.` });

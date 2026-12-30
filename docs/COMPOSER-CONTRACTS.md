@@ -303,7 +303,7 @@ no field names a PR. Nothing in the app calls it yet, and no worker is told of t
 
 - A finding with `security: true` goes out as its title and severity; its `detail` goes to Blue's
   window (the `pr_comment` event's `security`, sent for a refused comment too) and stays in the local
-  event log with the rest of the receipt. A text or ordinary finding that repeats the detail, or a line
+  event log with the rest of the receipt, from which the brain tab's conversation shows it on a red card. A text or ordinary finding that repeats the detail, or a line
   or sentence of it with 12 letters and digits or more, is refused. Other words for it aren't caught.
 - Characters nobody can see are taken out; a text with characters written in code (`&#64;`) or with
   Codex's handle is refused. Secrets are masked by LLM Guard; when it can't run, nothing is posted.
