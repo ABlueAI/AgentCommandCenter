@@ -202,7 +202,7 @@ async function start() {
           if (recording?.recorder !== recorder) return;
           recording = null;
           stream.getTracks().forEach((track) => track.stop());
-          setStatus('error', MICROPHONE_STOPPED);
+          void keepAfterMicStopped(chunks, recorder.mimeType);
         };
       });
       recorder.start();
@@ -232,12 +232,13 @@ async function stopAndTranscribe() {
   setStatus('transcribing', 'finalizing recording…');
 
   let text = '';
+  // The recorder may already be inactive (the microphone dropped out) while its last data and its
+  // stop event are queued: they are waited for, and the words kept like any dropped recording's.
+  const micStopped = recorder.state === 'inactive';
   try {
     let timeout;
     try {
-      // The recorder may already be inactive while its unsolicited stop event is queued.
-      if (recorder.state === 'inactive') throw new Error(MICROPHONE_STOPPED);
-      recorder.stop();
+      if (!micStopped) recorder.stop();
       await Promise.race([stopped, new Promise((_resolve, reject) => {
         timeout = setTimeout(() => reject(new Error('the recorder did not finish stopping')), RECORDER_STOP_TIMEOUT_MS);
       })]);
@@ -247,25 +248,47 @@ async function stopAndTranscribe() {
       recorder.ondataavailable = null;
       stream.getTracks().forEach((track) => track.stop());
     }
-    const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-    if (blob.size > 0) {
-      const pcm = await toPcm16k(blob);
-      const capture = assertUsableCapture(analyzePcm(pcm, 16000));
-      const captureNote = capture.quality === 'clipping'
-        ? 'capture clipping detected'
-        : `capture ${capture.durationSeconds.toFixed(1)}s`;
-      // Item 3f: from here a failure is the model's, not the capture's, so the recording is kept.
-      lastCapture = pcm;
-      text = await transcribePcm(pcm, captureNote);
-    } else {
-      // Nothing was captured, so nothing was recognised: name the capture, not the speech.
-      throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
-    }
+    if (micStopped) return await keepAfterMicStopped(chunks, recorder.mimeType);
+    const { pcm, capture } = await decodeCapture(chunks, recorder.mimeType);
+    const captureNote = capture.quality === 'clipping'
+      ? 'capture clipping detected'
+      : `capture ${capture.durationSeconds.toFixed(1)}s`;
+    // Item 3f: from here a failure is the model's, not the capture's, so the recording is kept.
+    lastCapture = pcm;
+    text = await transcribePcm(pcm, captureNote);
     if (!text) throw new Error('No speech was recognized. Try again.');
   } catch (e) {
     return failTranscription(e);
   }
   return finishTranscription(text) ? text : '';
+}
+
+// The recorded chunks as usable PCM, or a throw that names what is wrong with the capture.
+async function decodeCapture(chunks, mimeType) {
+  const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+  // Nothing was captured, so nothing was recognised: name the capture, not the speech.
+  if (!(blob.size > 0)) throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
+  const pcm = await toPcm16k(blob);
+  return { pcm, capture: assertUsableCapture(analyzePcm(pcm, 16000)) };
+}
+
+// The microphone dropped out mid-dictation (unplugged, a flat headset battery): what it heard until
+// then is kept for Try again. Never typed by itself, since the words end where the microphone did.
+async function keepAfterMicStopped(chunks, mimeType) {
+  busy = true;
+  setStatus('transcribing', `${MICROPHONE_STOPPED}; keeping what it heard…`);
+  let kept = '';
+  let lost = '';
+  try {
+    const { pcm, capture } = await decodeCapture(chunks, mimeType);
+    lastCapture = pcm;
+    kept = `The ${Math.max(1, Math.round(capture.durationSeconds))} s it heard is kept in memory: press Try again in the control room to type it.`;
+  } catch (e) {
+    lost = `Nothing could be kept: ${String((e && e.message) || e).slice(0, 300)}`;
+  }
+  busy = false;
+  setStatus('error', `${MICROPHONE_STOPPED}. ${kept || lost}`, kept !== '');
+  return '';
 }
 
 // Load the model (or wait for the load started at recording time) and transcribe one capture.
