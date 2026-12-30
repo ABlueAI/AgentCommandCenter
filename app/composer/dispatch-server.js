@@ -42,6 +42,9 @@
 //   watch               optional (S78): createLaneWatch() (lane-watch.js); one is made on the core's
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
 //                       arrived (V4a), the long run (V4d), failed tries and a usage stop (V7)
+//   reviewersOf(paneId) optional (S80, V14 item 3): the committed read-only reviewers in that lane's
+//                       worktree (lane-subagents.js reviewersIn), which don't count toward the 3
+//                       agents; absent, every subagent of a worker counts
 //
 // S92, trusted and untrusted data tags (trust-labels.js, a FIDES port): text from a worker, a
 // receipt, a web page or GitHub is tagged untrusted where it enters a Composer's context, and a
@@ -77,6 +80,7 @@ const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
+const { createLaneSubagents } = require('./lane-subagents');
 const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
@@ -196,6 +200,10 @@ function createDispatchCore(deps) {
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
+  const subagents = createLaneSubagents({ reviewersOf: d.reviewersOf });
+  const overCap = new Set(); // tasks (repo and task id) Blue was told have more than 3 agents
+  const unfedTold = new Set(); // panes Blue was told report no subagents
+  const briefing = new Map(); // a brief on its way: its call -> the pane it goes to, which counts as at work
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
   let paused = false;
@@ -327,6 +335,61 @@ function createDispatchCore(deps) {
     return out;
   }
 
+  // V3 "at most 3 agents at once" and the build mode's lanes "at once" (issue #1280): a worker whose
+  // turn has ended with a done report is not at work, though its pane stays open for Blue. Every other
+  // open pane is: one never briefed, held, stopped, failed (its one retry keeps its place), waiting for
+  // Blue, with a brief queued or on its way, whose report isn't counted yet, or whose state can't be read.
+  async function finished(p) {
+    if ((await liveState(p)) !== 'turn_ended') return false;
+    const id = p.pane_id;
+    return watch.reportedDone(id) && !heldLanes.has(id) && !stopped.has(id)
+      && !d.sendPath.isQueued(id) && ![...briefing.values()].includes(id);
+  }
+  async function atWork(open) {
+    const out = [];
+    for (const p of open) if (!(await finished(p))) out.push(p);
+    return out;
+  }
+  // One delivery into a pane: until it has ended the worker counts as at work, and so it does after it
+  // when the brief may have been typed without Mako seeing it taken.
+  async function delivering(call, paneId, deliver) {
+    try {
+      const res = await deliver();
+      if (res && res.delivery === 'not_delivered' && res.code !== 'llm_guard_refused') watch.maybeTyped(paneId);
+      return res;
+    } catch (e) {
+      const nothingTyped = e instanceof Refused || (e instanceof SendError && e.code !== 'submit_not_confirmed') || (e && e.code === 'llm_guard_refused');
+      if (!nothingTyped && briefing.has(call)) watch.maybeTyped(paneId);
+      throw e;
+    } finally { briefing.delete(call); }
+  }
+
+  // S80 (V3 "Fan-out"): recounts p's task, lanes at work and every lane's subagents, and tells Blue once
+  // while it is past 3. The same count as start_pane's check.
+  async function tellOverCap(p) {
+    const inTask = await runningLanes((x) => x.repo === p.repo && x.task_id === p.task_id);
+    const agents = (await atWork(inTask)).length + subagents.count(inTask.map((x) => x.pane_id)).counted;
+    const key = `${p.repo}\u0000${p.task_id}`;
+    if (agents <= policy.AGENT_CAP) { overCap.delete(key); return null; }
+    if (overCap.has(key)) return null;
+    overCap.add(key);
+    const sig = { type: 'agents_over_cap', pane_id: p.pane_id, task_id: p.task_id, agents, label: `${agents} agents at once: more than ${policy.AGENT_CAP}` };
+    onEvent(sig);
+    return sig;
+  }
+  // V3: "if a count can't be enforced, the card says so". A worker that has ended a turn without one
+  // readable report, or whose last one couldn't be read, may have subagents Mako doesn't know of: told
+  // once per pane.
+  async function tellUnfed(lanes) {
+    for (const p of lanes) {
+      const c = subagents.count([p.pane_id]);
+      if (p.provider === 'codex' || unfedTold.has(p.pane_id) || (c.fed && !c.unreadable)) continue;
+      if ((await liveState(p)) !== 'turn_ended') continue;
+      unfedTold.add(p.pane_id);
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`${p.pane_id}: its subagents are ${c.fed ? 'reported in a form Mako can\'t read' : 'not reported'}, so the 3-agent count may miss some`] });
+    }
+  }
+
   // -------------------------------------------------------------------------------------------
   // The tools. Each takes (caller, args already checked against the input schema).
 
@@ -349,6 +412,12 @@ function createDispatchCore(deps) {
   // since the last one). A mode that can't be read starts nothing; a stored mode the store couldn't
   // read or didn't know comes back as steady with a notice (build-mode.js), which Blue is shown.
   function checkBuildMode(plan, lane, runningInRepo) {
+    const eff = readBuildMode(plan, lane);
+    for (const r of [buildModeLib.laneLimit(eff, runningInRepo), buildModeLib.buildAheadLimit(eff, lane.build_ahead_depth), buildModeLib.bundleLimit(eff, lane.issues)]) {
+      if (r) throw new Refused('build_mode_limit', r.reason);
+    }
+  }
+  function readBuildMode(plan, lane) {
     let eff;
     try { eff = d.buildMode(plan.repo); } catch (e) {
       throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} could not be read: ${e && e.message ? sliceWhole(String(e.message), 200) : sliceWhole(String(e), 200)}`);
@@ -357,9 +426,36 @@ function createDispatchCore(deps) {
       throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} gave no mode Mako knows`);
     }
     if (eff.notice) onEvent({ type: 'warning', plan_id: plan.plan_id, lane_id: lane.lane_id, warnings: [sliceWhole(String(eff.notice), 300)] });
-    for (const r of [buildModeLib.laneLimit(eff, runningInRepo), buildModeLib.buildAheadLimit(eff, lane.build_ahead_depth), buildModeLib.bundleLimit(eff, lane.issues)]) {
-      if (r) throw new Refused('build_mode_limit', r.reason);
-    }
+    return eff;
+  }
+
+  // The task's agents: `lanes` (at work) and the subagents of all its open panes, a finished one's too.
+  function checkAgentCap(lanes, open) {
+    const subs = subagents.count(open.map((p) => p.pane_id));
+    const unsure = open.some((p) => { const c = subagents.count([p.pane_id]); return c.unreadable && c.counted > 0; });
+    check(policy.agentCap(lanes.length + subs.counted, subs.counted, unsure));
+  }
+
+  // A finished worker gave its place back, so a brief that puts it to work takes one first, in the same
+  // chain as the starts: a start and a brief in flight can't both take the last place. A worker that is
+  // at work already keeps its place and waits for nothing. Build mode "off" stops starts, not briefs.
+  async function takePlace(p, call) {
+    if (await finished(p)) {
+      const run = startChain.then(async () => {
+        if (await finished(p)) {
+          const open = await runningLanes((x) => x.repo === p.repo);
+          const work = (await atWork(open)).filter((x) => x !== p);
+          const inTask = (x) => x.task_id === p.task_id;
+          checkAgentCap(work.filter(inTask), open.filter(inTask));
+          const eff = readBuildMode(p, p.lane);
+          const r = eff.mode === 'off' ? null : buildModeLib.laneLimit(eff, work.length);
+          if (r) throw new Refused('build_mode_limit', r.reason);
+        }
+        briefing.set(call, p.pane_id);
+      });
+      startChain = run.catch(() => {});
+      await run;
+    } else briefing.set(call, p.pane_id);
   }
 
   async function startPane(caller, args) {
@@ -389,8 +485,13 @@ function createDispatchCore(deps) {
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
-      check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
-      checkBuildMode(plan, lane, running.length);
+      const inTask = running.filter((p) => p.task_id === plan.task_id);
+      await tellUnfed(inTask);
+      // A turn that has just ended is counted now, or its worker would keep its place until the timer does.
+      for (const p of running) if ((await liveState(p)) === 'turn_ended') await settle(p);
+      const work = await atWork(running);
+      checkAgentCap(work.filter((p) => p.task_id === plan.task_id), inTask);
+      checkBuildMode(plan, lane, work.length);
       const adapter = adapterFor(lane.provider);
       // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
       // Blue saw it on the plan card, and goes in when it starts; send_brief never reaches it.
@@ -409,6 +510,7 @@ function createDispatchCore(deps) {
       plan.started.set(lane.lane_id, res.pane_id);
       panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider, briefCover: startCover });
       callerState(caller).panes.add(res.pane_id);
+      await tellOverCap(panes.get(res.pane_id)); // a worker may have started a subagent while this pane launched
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
       if (codex) {
         // The brief went in with the start: its turn is open, so the lane watch counts its receipt
@@ -471,6 +573,9 @@ function createDispatchCore(deps) {
       // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
       await settle(p);
       await deliverCounted(p); // a brief held for that turn goes in first, in order
+      await takePlace(p, args);
+      if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+      if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       // S97: settling that turn may have held the lane (its report's facts didn't fit), so check again.
       if (heldLanes.has(p.pane_id)) throw new Refused('lane_held', heldLanes.get(p.pane_id));
       if (watch.unsettled(p.pane_id)) throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
@@ -806,6 +911,7 @@ function createDispatchCore(deps) {
     }
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
+    if (overCap.size) void tellOverCap(p); // a report just counted may have freed a place
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
     // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
     if (r.claim_check) {
@@ -902,9 +1008,15 @@ function createDispatchCore(deps) {
     }
     const at = now();
     const since = watch.mark();
-    const res = shown(id, await d.sendPath.deliverQueued(id, state));
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
-    return res;
+    const deliver = async () => {
+      const res = shown(id, await d.sendPath.deliverQueued(id, state));
+      if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
+      return res;
+    };
+    if (!d.sendPath.isQueued(id)) return deliver();
+    const call = {};
+    briefing.set(call, id); // the send path takes it off its queue before it is typed
+    return delivering(call, id, deliver);
   }
 
   // A brief held for a turn that is now counted goes in, whichever path counted it (read_receipt,
@@ -914,6 +1026,10 @@ function createDispatchCore(deps) {
     const st = await liveState(p);
     return st === 'turn_ended' ? deliverHeld(p, st) : null;
   }
+
+  // A brief sent now is a delivery from the moment it has its place (takePlace).
+  const sendBrief = tools.send_brief;
+  tools.send_brief = (caller, args) => delivering(args, args.pane_id, () => sendBrief(caller, args));
 
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
   const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
@@ -1029,6 +1145,9 @@ function createDispatchCore(deps) {
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
       if (panes.has(paneId)) watch.onState(paneId, state);
+      if (state === 'gone' && panes.has(paneId)) subagents.paneGone(paneId);
+      // Gone frees a place; a finished worker Blue types into himself takes one, and no check can stop that.
+      if ((state === 'gone' || state === 'working') && panes.has(paneId)) void tellOverCap(panes.get(paneId));
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
@@ -1073,6 +1192,17 @@ function createDispatchCore(deps) {
       return sig;
     },
     laneView: (paneId) => watch.view(paneId),
+    // V3, V14 item 3: a worker's subagent started or ended, or its turn ended (lane-subagents.js
+    // readSubagentEvent). A hook can't stop a subagent, so past 3 agents in the task Blue is told,
+    // once until the task is back at 3; the next start_pane is refused by the same count.
+    async onSubagent(paneId, event) {
+      const p = panes.get(paneId);
+      if (!p || !subagents.on(paneId, event)) return null;
+      return tellOverCap(p);
+    },
+    // For the card: the pane's subagents. `fed: false` means the pane has reported nothing, so
+    // the card says they aren't counted, never "0".
+    subagentView: (paneId) => subagents.count([paneId]),
     // A worker is about to write `file` (its PreToolUse hook). Refused writes stop the lane: Esc,
     // a refusal and a state record in the log, and a red node with the reason.
     async onWorkerWrite(paneId, file) {
