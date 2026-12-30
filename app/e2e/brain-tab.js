@@ -122,6 +122,13 @@ const SCENARIO = {
     const gone = await m.waitFor(([sel, a, b]) => !!a && !!b && !document.querySelector(`${sel}[data-task="${a}"]`) && !!document.querySelector(`${sel}[data-task="${b}"]`),
       [NODES, hitId, otherId], 'the closed node to leave', STAGE_MS).then(() => true, () => false);
     ctx.check('3: the found node (the closed pane) left the stage, and the other pane\'s node stayed', gone, JSON.stringify(await nodes()));
+    // Brief 3.6: the change is in the page's polite live region, and the region is out of sight.
+    const spoken = await m.page.evaluate(() => {
+      const r = document.getElementById('makoStageSpoken');
+      const b = r ? r.getBoundingClientRect() : null;
+      return r ? { live: r.getAttribute('aria-live'), last: r.lastElementChild ? r.lastElementChild.textContent : '', w: b.width, h: b.height, shown: getComputedStyle(r).display !== 'none' } : null;
+    });
+    ctx.check('3: a screen reader is told that the agent closed', !!spoken && spoken.live === 'polite' && spoken.shown && spoken.w <= 1 && spoken.h <= 1 && /: Closed\.$/.test(spoken.last), JSON.stringify(spoken));
     await m.page.fill('#makoStageFind', FIND_WORD);
     const finished = await m.waitFor(() => /^1 found, all finished: \S/.test((document.getElementById('makoStageFindStatus') || {}).textContent || ''), null, 'the finished find', 5000)
       .then(() => true, () => false);

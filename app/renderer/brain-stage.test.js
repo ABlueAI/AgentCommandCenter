@@ -1593,6 +1593,50 @@ function await_(...fns) { steps.push(...fns); }
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
   // S18 (brief 4.1, item 7): the right panel's Activity list, with times.
+  process.stdout.write('\nS18 (brief 3.6): status changes are told to a screen reader, politely\n');
+  {
+    let at = NOW;
+    const host = new Node('div');
+    const s = B.createBrainStage({ doc, host, now: () => at, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const p1 = (status) => pane('p1', status, { title: 'Build S18', statusSince: at, lastOutputAt: at });
+    const p2 = (status) => pane('p2', status, { title: 'Fix it', statusSince: at, lastOutputAt: at });
+    const region = byId(host, 'makoStageSpoken');
+    const said = () => region.children.map((n) => n.textContent);
+    eq([region.attrs.role, region.attrs['aria-live']], ['log', 'polite'], 'the region is a polite live region');
+    eq(byId(host, 'makoStageLive').attrs['aria-live'], undefined, 'the "updated N seconds ago" line is not one: it would talk at every redraw');
+    s.update([p1('working'), p2('working')]);
+    eq(said(), [], 'the panes already open are not read out');
+    at += 5000; s.update([p1('working'), p2('working')]);
+    eq(said(), [], 'a redraw with no change says nothing');
+    at += 1000; s.noteActivity([p1('attention'), p2('working')]); s.update([p1('attention'), p2('working')]);
+    eq(said(), ['Build S18: Needs you.'], 'a change is read out once, though it is noted and then drawn');
+    at += 1000; s.update([p1('working'), p2('working')]); at += 1000; s.update([p1('attention'), p2('working')]);
+    eq(said(), ['Build S18: Needs you.', 'Build S18: Working.', 'Build S18: Needs you.'], 'the same words again are a new line, so they are read again');
+    at += 1000; s.update([p1('attention')]);
+    eq(said(), ['Build S18: Working.', 'Build S18: Needs you.', 'Fix it: Closed.'], 'a closed agent is read out, and only the last three lines are kept');
+    // The tab hidden: only noteActivity runs. Long ago is not read out on the way back; just now is.
+    at += 1000; s.noteActivity([p1('working')]);
+    at += 60 * MIN; s.update([p1('working')]);
+    eq(said().slice(-1), ['Fix it: Closed.'], 'a change from an hour ago is not read out when the tab comes back');
+    at += 1000; s.noteActivity([p1('turn ended')]); at += 1000; s.update([p1('turn ended')]);
+    eq(said().slice(-1), ['Build S18: Turn ended.'], 'one from a second ago is');
+    byId(host, 'makoStagePause').click();
+    at += 1000; s.update([p1('attention')]);
+    eq(said().slice(-1), ['Build S18: Turn ended.'], 'a paused view says nothing');
+
+    // Several changes at once.
+    const hostM = new Node('div');
+    const m = B.createBrainStage({ doc, host: hostM, now: () => at, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const all = (states) => ['a', 'b', 'c', 'd'].map((id, i) => pane(id, states[i], { statusSince: at, lastOutputAt: at }));
+    const last = () => byId(hostM, 'makoStageSpoken').children.map((n) => n.textContent).slice(-1)[0];
+    m.update(all(['working', 'working', 'working', 'working']));
+    m.update(all(['turn ended', 'attention', 'working', 'working']));
+    eq(last(), 'Task b: Needs you. Task a: Turn ended.', 'the one that needs Blue is said first');
+    m.noteActivity(all(['turn ended', 'working', 'working', 'working'])); m.update(all(['turn ended', 'turn ended', 'working', 'working']));
+    eq(last(), 'Task b: Turn ended.', 'an agent that changed twice is said once, with its latest word');
+    m.update(all(['working', 'working', 'attention', 'turn ended']));
+    eq(last(), 'Task c: Needs you. Task a: Working. Task b: Working. 1 more agent changed.', 'at most three are named, the rest are counted');
+  }
   process.stdout.write('\nActivity list\n');
   {
     const prev = new Map([['a', B.buildTask(pane('a', 'working'), NOW)], ['b', B.buildTask(pane('b', 'working'), NOW)], ['c', B.buildTask(pane('c', 'working'), NOW)]]);
