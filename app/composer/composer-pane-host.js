@@ -15,6 +15,11 @@
 //                 (pty-env.js composerDispatch); its output goes to the window as any pane's does.
 //   endPane(id)   kills a Composer pane's process tree (used when a stop came in while it started).
 //                 On quit, main's one synchronous tree kill takes pids() instead.
+//   replyFile()   S80 part 2c (f): the running pane's reply.json, which its own Stop hook
+//                 (reply-hook.js, in its --settings) writes at the end of each turn and main's reply
+//                 watch (composer-reply.js) reads into the conversation; null when no pane runs. When
+//                 a pane exits, replyEnded(id, file) runs before its start folder is removed, so its
+//                 last reply is still read.
 //
 // The role file is read once, when main starts, and each start runs from its own copy, so an edit
 // to the tracked composer.md while Mako runs changes nothing until Mako restarts (as the receipt
@@ -24,9 +29,13 @@
 const path = require('path');
 const { composerSettings } = require('./composer-pane');
 const { appsOffLaunch } = require('../connector-launch');
+const { withStopHook } = require('./lane-receipt');
+const { replyHookCommand, replyHookSettings } = require('./reply-hook');
 
 const FOLDER = 'mako-composer-pane';
 const SHIM_FILE = 'dispatch-shim.js';
+const REPLY_HOOK_FILE = 'reply-hook.js';
+const REPLY_FILE = 'reply.json';
 const ROLE_FILE = 'composer.md';
 const COLS = 120;
 const ROWS = 32;
@@ -49,6 +58,7 @@ const ROWS = 32;
  *   killTree(child, isAlive)  main's process-tree kill; isAlive() is false once the pane's exit
  *                           has arrived, so main's own kill after the tree kill skips a pane already gone
  *   exited(id, code)        main's onExit for this pane (composer-pane.js onExit)
+ *   replyEnded(id, file)    optional: main's last read of an ended pane's reply file (composer-reply.js)
  *   log(line)               the app's error log; never receives a token or the role text
  */
 function createComposerPaneHost(deps) {
@@ -61,6 +71,7 @@ function createComposerPaneHost(deps) {
   const fs = d.fs;
   const children = new Map(); // pane id -> child, for endPane
   const folders = new Map(); // pane id -> this start's folder, removed when the pane ends
+  let runningReply = null; // { paneId, file } of the pane that runs now
   let lastFolder = null; // prepare() runs before the pane id exists; startPane claims it
   let claudeExe = null;
   let sweptStale = false; // start folders an earlier Mako run left (a quit, a failed start) go once
@@ -95,10 +106,15 @@ function createComposerPaneHost(deps) {
     if (!fs.existsSync(vault)) throw new Error('the vault folder does not exist');
     const shimPath = path.join(d.composerDir, SHIM_FILE);
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
+    const replyHookPath = path.join(d.composerDir, REPLY_HOOK_FILE);
+    if (!fs.existsSync(replyHookPath)) throw new Error(`${REPLY_HOOK_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');
     claudeExe = need(d.resolveClaude(), 'Claude Code');
     sweepStale();
     const dir = path.join(d.userDataDir(), FOLDER, `start-${d.randomHex()}`);
+    const replyFile = path.join(dir, REPLY_FILE);
+    // Throws (refusing the start) when a path can't be quoted safely in the hook's command line.
+    const replyHook = replyHookSettings(replyHookCommand(nodePath, replyHookPath, replyFile));
     removeFolder(lastFolder);
     lastFolder = null;
     fs.mkdirSync(dir, { recursive: true });
@@ -107,10 +123,10 @@ function createComposerPaneHost(deps) {
       const roleFile = path.join(dir, ROLE_FILE);
       // Connected apps off from the settings side too (S96, connector-launch.js): --strict-mcp-config is
       // in the start command and pty-env.js sets ENABLE_CLAUDEAI_MCP_SERVERS=false for every pane.
-      fs.writeFileSync(settingsFile, `${JSON.stringify(appsOffLaunch({ settings: composerSettings() }).settings, null, 2)}\n`, { flag: 'wx' });
+      fs.writeFileSync(settingsFile, `${JSON.stringify(appsOffLaunch({ settings: withStopHook(composerSettings(), replyHook) }).settings, null, 2)}\n`, { flag: 'wx' });
       fs.writeFileSync(roleFile, d.roleSource, { flag: 'wx' });
       lastFolder = dir;
-      return { nodePath, shimPath, settingsFile, roleFile, vault, cwd: d.makoDir() };
+      return { nodePath, shimPath, settingsFile, roleFile, replyFile, vault, cwd: d.makoDir() };
     } catch (e) {
       removeFolder(dir);
       throw e;
@@ -127,11 +143,23 @@ function createComposerPaneHost(deps) {
       return { ok: false, reason: `Claude Code did not start (${(e && (e.code || e.message)) || 'error'})` };
     }
     children.set(paneId, child);
-    if (lastFolder) { folders.set(paneId, lastFolder); lastFolder = null; }
+    if (lastFolder) {
+      folders.set(paneId, lastFolder);
+      runningReply = { paneId, file: path.join(lastFolder, REPLY_FILE) };
+      lastFolder = null;
+    }
     try { d.track(paneId, child); } catch (e) { d.log(`[composer] the Composer pane's output is not shown (${(e && e.message) || 'error'})`); }
     child.onExit((ev) => {
       if (children.get(paneId) === child) children.delete(paneId);
-      removeFolder(folders.get(paneId));
+      const folder = folders.get(paneId);
+      if (runningReply && runningReply.paneId === paneId) {
+        const { file } = runningReply;
+        runningReply = null;
+        if (typeof d.replyEnded === 'function') {
+          try { d.replyEnded(paneId, file); } catch (e) { d.log(`[composer] the ended Composer pane's last reply could not be read (${(e && e.message) || 'error'})`); }
+        }
+      }
+      removeFolder(folder);
       folders.delete(paneId);
       d.exited(paneId, ev && typeof ev.exitCode === 'number' ? ev.exitCode : null);
     });
@@ -149,10 +177,12 @@ function createComposerPaneHost(deps) {
 
   function isComposerPane(id) { return children.has(id); }
 
+  function replyFile() { return runningReply && children.has(runningReply.paneId) ? runningReply.file : null; }
+
   // For Mako's synchronous tree kill on quit.
   function pids() { return [...children.values()].map((c) => c.pid).filter((p) => Number.isInteger(p)); }
 
-  return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
+  return { prepare, startPane, endPane, reservePaneId, isComposerPane, replyFile, pids };
 }
 
-module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };
+module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE, REPLY_HOOK_FILE, REPLY_FILE };
