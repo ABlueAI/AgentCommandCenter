@@ -38,6 +38,7 @@ function rig(over) {
     topics,
     ...(o.daily !== undefined ? { daily: o.daily } : {}),
     ...(o.ledger !== undefined ? { ledger: o.ledger } : {}),
+    ...(o.metrics !== undefined ? { metrics: o.metrics } : {}),
     chooseFolder: o.chooseFolder || (async () => path.join(TMP, 'Vault')),
     saveVaultDir: o.saveVaultDir || ((dir) => { state.saved.push(dir); state.vault = dir; }),
     openExternal: o.openExternal || (async (url) => { state.opened.push(url); }),
@@ -89,6 +90,27 @@ const OTHER = { trusted: false };
     const b = boom.ipc.handleRead(BLUE);
     eq([b.ok, b.reason, b.detail], [false, 'internal-error', 'kaboom'], 'a throw inside is returned named, not thrown at the page');
     eq(boom.state.logs.length, 1, 'and logged');
+  }
+
+  process.stdout.write('knows-ipc: the Composer\'s numbers (V14 "Metrics")\n');
+  {
+    const NUMBERS = { head: ['Since 2026-12-08 22:00: 1 task, 1 lane.'], tasks: ['Task a: 5 min'], gaps: [], unread: false };
+    let counted = 0;
+    const metrics = () => { counted += 1; return NUMBERS; };
+    const { ipc } = rig({ metrics });
+    eq(ipc.handleRead(BLUE).metrics, NUMBERS, 'the panel\'s read carries them');
+    ipc.handleRead(BLUE, 'topics'); ipc.handleRead(BLUE, 'daily'); ipc.handleRead(OTHER);
+    eq(counted, 1, 'the frequent reads and an untrusted sender never count them');
+    const gone = rig({ metrics, vault: '' }).ipc.handleRead(BLUE);
+    eq([gone.ok, gone.reason, gone.metrics], [false, 'vault-not-set', NUMBERS], 'they don\'t come from the vault, so a missing vault doesn\'t hide them');
+    const none = rig().ipc.handleRead(BLUE).metrics;
+    eq([none.unread, none.head.length], [true, 1], 'numbers that are not wired are named, never left out');
+    const boom = rig({ metrics: () => { throw new Error('kaboom'); } });
+    const b = boom.ipc.handleRead(BLUE);
+    eq([b.ok, b.metrics.unread, b.metrics.head], [true, true, ['Unavailable (Mako failed while counting; Logs has the reason).']], 'a failed count doesn\'t take the panel down');
+    assert(boom.state.logs.some((l) => l.includes('kaboom')), 'and its reason is in Logs');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    assert(/metrics: \(\) => createDayMetrics\(\{ dir: path\.join\(app\.getPath\('userData'\), 'composer'\), log: tlog \}\)\.soFar\(Date\.now\(\)\),/.test(main), 'main.js counts them from the app\'s own event log');
   }
 
   process.stdout.write('knows-ipc: search and open\n');

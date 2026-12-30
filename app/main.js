@@ -199,6 +199,7 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
+const { createDayMetrics } = require('./composer/day-metrics');
 // Worker C item 6 (2): when this Mako started; the brain tab's node marks use only its records.
 const MAKO_RUN_STARTED_AT = Date.now();
 const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
@@ -3133,6 +3134,8 @@ const knowsIpc = createKnowsIpc({
     }
     return { ok: true, tasks: card.tasks, problems: Array.isArray(card.log.problems) ? card.log.problems.length : 0 };
   },
+  // V14 "Metrics": the Composer's numbers since 22:00 last evening. It only reads the event log.
+  metrics: () => createDayMetrics({ dir: path.join(app.getPath('userData'), 'composer'), log: tlog }).soFar(Date.now()),
   // Policy-checked in knows-ipc.js (isKnowsUrl): an obsidian://open?path= link to a served note, or
   // the fixed docs/DECISIONS.md URL; nothing else reaches the OS.
   openExternal: (url) => shell.openExternal(url),

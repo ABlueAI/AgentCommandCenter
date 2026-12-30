@@ -64,7 +64,7 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   const hd = handlers();
   const panel = P.renderKnows(doc, READ, hd);
   const sections = panel.all((n) => n.tagName === 'SECTION').map((n) => n.getAttribute('data-section'));
-  eq(sections, ['brief', 'summary', 'decisions', 'sessions', 'unsure', 'topics', 'search'], 'brief, evening summary (S84), decisions, session notes, unsure, topics and search');
+  eq(sections, ['brief', 'summary', 'numbers', 'decisions', 'sessions', 'unsure', 'topics', 'search'], 'brief, evening summary (S84), the Composer\'s numbers, decisions, session notes, unsure, topics and search');
   const text = panel.textContent;
   assert(text.includes('One thing first'), "today's brief");
   assert(text.includes('2026-12-07 · Vault syncs through Git'), 'a decision with its date');
@@ -119,6 +119,27 @@ process.stdout.write('knows-panel: S84, the evening summary and the jobs\' state
   ], 'a retry is shown as an error with its try count; an unknown state is an error too');
   fs.unlinkSync(path.join(VAULT, 'Mako', 'Summaries', '2026-12-08.md'));
   assert(P.renderKnows(doc, READ, handlers()).textContent.includes('No evening summary yet. It is written at 22:00.'), 'no summary is named');
+}
+
+process.stdout.write('knows-panel: the Composer\'s numbers (V14 "Metrics")\n');
+{
+  const metrics = { unread: false, head: ['Since 2026-12-08 22:00: 1 task, 2 lanes.', 'You stepped in at least 2 times.'], tasks: ['Task <b>a</b>: 45 min', 'Lane one of task <b>a</b>: tokens unknown'], gaps: ['Gap in the log, line 7'] };
+  const numbers = (res) => P.renderKnows(doc, res, handlers()).all((n) => n.attrs['data-section'] === 'numbers')[0];
+  const s = numbers({ ...READ, metrics });
+  assert(!!s && s.textContent.includes('You stepped in at least 2 times.') && s.textContent.includes('Gap in the log, line 7'), 'the totals and a gap in the log are shown');
+  const fold = s.all((n) => n.tagName === 'DETAILS')[0];
+  assert(!!fold && fold.children[0].tagName === 'SUMMARY' && fold.children[0].textContent === 'Each task and lane', 'the tasks fold away under one line');
+  assert(fold.textContent.includes('Task <b>a</b>: 45 min') && fold.textContent.includes('tokens unknown') && !fold.textContent.includes('stepped in'), 'with each task and lane, as text only');
+  assert(!fold.textContent.includes('Gap in the log'), 'a gap is never hidden in the fold');
+  const order = P.renderKnows(doc, { ...READ, metrics }, handlers()).all((n) => n.tagName === 'SECTION').map((n) => n.getAttribute('data-section'));
+  eq(order, ['brief', 'summary', 'numbers', 'decisions', 'sessions', 'unsure', 'topics', 'search'], 'they stand after the evening summary');
+  const quiet = numbers({ ...READ, metrics: { unread: false, head: ['No lane ran since 2026-12-08 22:00.'], tasks: [], gaps: [] } });
+  assert(quiet.textContent.includes('No lane ran since') && !quiet.all((n) => n.tagName === 'DETAILS').length, 'no lane: one line and nothing to fold');
+  const bad = numbers({ ...READ, metrics: { unread: true, head: ['Unavailable (the event log could not be read).'], tasks: [], gaps: [] } });
+  assert(bad.all((n) => /mk-shark-error/.test(n.className) && n.textContent.startsWith('Unavailable')).length === 1, 'unread numbers are an error line');
+  const noVault = numbers({ ok: false, reason: 'vault-not-set', path: '', detail: '', metrics });
+  assert(!!noVault && noVault.textContent.includes('You stepped in'), 'a missing vault doesn\'t hide them');
+  assert(numbers({ ...READ, metrics: { head: 'x' } }).textContent.includes('Unavailable'), 'a wrong shape is unavailable, never blank');
 }
 
 process.stdout.write('knows-panel: search finds a planted note; the topic box by phrase\n');

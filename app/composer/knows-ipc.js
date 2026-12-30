@@ -3,7 +3,9 @@
 // behind the trusted-sender gate first:
 //
 //   knows-read(what)    -> the panel's data (vault-knows.js overview), the Topics list and S84's
-//                          job states (daily-notes.js status); with what === 'topics' (the control
+//                          job states (daily-notes.js status), and the Composer's numbers so far
+//                          (`metrics`, day-metrics.js soFar), also beside a vault that can't be read:
+//                          they come from the event log; with what === 'topics' (the control
 //                          room's 10-second refresh), the Topics list only, so that refresh never
 //                          walks the vault in the main process; with what === 'daily' (the brain
 //                          tab's "Right now"), the job states only
@@ -118,6 +120,16 @@ function createKnowsIpc(deps) {
     }
   }
 
+  // V14 "Metrics": the Composer's numbers so far. Numbers that are not wired or that throw are named.
+  function numbers() {
+    const unread = (why) => ({ unread: true, head: [`Unavailable (${why}).`], tasks: [], gaps: [] });
+    if (typeof d.metrics !== 'function') return unread('the numbers are not wired');
+    try { return d.metrics(); } catch (e) {
+      note('knows-read', { ok: false, reason: 'numbers-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' });
+      return unread('Mako failed while counting; Logs has the reason');
+    }
+  }
+
   function handleRead(event, what) {
     const g = gate('knows-read', event);
     if (g) return g;
@@ -132,8 +144,9 @@ function createKnowsIpc(deps) {
       const topics = withSessions(d.knows.serveTopicLinks(d.topics.list()));
       if (what === 'topics') return { ok: true, topics };
       const knows = d.knows.overview();
-      if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason
-      return { ok: true, knows, topics, daily: dailyStatus() };
+      const metrics = numbers();
+      if (!knows.ok) return { ...knows, metrics }; // the vault itself: "vault not readable" with the path and reason
+      return { ok: true, knows, topics, daily: dailyStatus(), metrics };
     });
   }
 

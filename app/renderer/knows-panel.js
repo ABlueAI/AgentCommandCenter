@@ -3,7 +3,9 @@
 // `cc.knowsRead()` (main's app/composer/knows-ipc.js). Clicking the shark opens it over the right
 // side of the brain tab; the control room shows the same Topics list (renderTopics).
 //
-// Sections: today's brief (with S84's job states), the latest evening summary, recent decisions with dates, recent session notes, a plain-text vault
+// Sections: today's brief (with S84's job states), the latest evening summary, the Composer's numbers
+// so far (V14 "Metrics"; also shown when the vault can't be read, because they come from the event
+// log), recent decisions with dates, recent session notes, a plain-text vault
 // search, "What Mako is unsure of" (so a guess is never mistaken for a fact), and Topics with a
 // box for "new topic: ..." and "close topic ...". Every line that has a file opens it (Obsidian for
 // a vault note), and only on Blue's own click (isBlueClick: a real input event), never from code.
@@ -251,7 +253,27 @@
     return out;
   }
 
-  // The whole panel. `res` is knows-read's result: { ok, knows, topics } or a refusal.
+  // V14 "Metrics": the Composer's numbers so far (day-metrics.js soFar). The totals and any gap in the
+  // log always show; each task and lane fold away under one line. A missing or odd result is one error
+  // line, never nothing.
+  function renderNumbers(doc, m) {
+    const s = section(doc, 'The Composer\'s numbers', 'numbers');
+    if (!m || !['head', 'tasks', 'gaps'].every((k) => Array.isArray(m[k])) || !m.head.length) {
+      s.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', 'Unavailable (Mako sent no numbers).'));
+      return s;
+    }
+    const rows = (lines, cls) => lines.map((l) => h(doc, 'li', cls, str(l, 1000)));
+    s.appendChild(list(doc, [...rows(m.head, m.unread ? 'mk-meta mk-shark-error' : 'mk-meta'), ...rows(m.gaps, 'mk-meta mk-shark-error')], ''));
+    if (m.tasks.length) {
+      const fold = h(doc, 'details', 'mk-knows-fold');
+      fold.appendChild(h(doc, 'summary', 'mk-meta', 'Each task and lane'));
+      fold.appendChild(list(doc, rows(m.tasks, 'mk-meta'), ''));
+      s.appendChild(fold);
+    }
+    return s;
+  }
+
+  // The whole panel. `res` is knows-read's result: { ok, knows, topics, daily, metrics } or a refusal (with metrics).
   function renderKnows(doc, res, handlers) {
     const panel = h(doc, 'div', 'mk-knows-panel');
     const head = h(doc, 'div', 'mk-knows-head');
@@ -282,6 +304,7 @@
       if (r.detail) box.appendChild(h(doc, 'p', 'mk-meta', `Reason: ${str(r.detail, 200)}`, { 'data-knows-reason': '' }));
       box.appendChild(choose());
       panel.appendChild(box);
+      if (r.metrics) panel.appendChild(renderNumbers(doc, r.metrics));
       return panel;
     }
     const k = res.knows;
@@ -310,6 +333,7 @@
       sum.appendChild(h(doc, 'p', 'mk-meta', 'No evening summary yet. It is written at 22:00.'));
     }
     panel.appendChild(sum);
+    panel.appendChild(renderNumbers(doc, res.metrics));
     // This app's project folder in the vault (S48, D-169; issue #743): a folder not written yet or one
     // that can't be read is said in words in both of the sections it feeds, never an empty list.
     const proj = k.project || null;

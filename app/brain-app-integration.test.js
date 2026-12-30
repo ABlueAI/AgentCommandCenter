@@ -197,7 +197,7 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
   const K = (report.scenarios || {}).knows || {};
   eq(K.sharkTitle, 'What Mako knows', 'the shark is a live button titled "What Mako knows"');
   eq(K.hiddenAfterCodeClick, true, 'a click from code does not open the panel');
-  eq(K.sections, ['brief', 'summary', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
+  eq(K.sections, ['brief', 'summary', 'numbers', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
   // S84: the real jobs ran over the fixture vault (GitHub a stand-in) and show in both panels.
   const D = K.dailyStatus || {};
   eq([D.ok, (D.jobs || []).map((j) => j.id)], [true, ['brief', 'summary']], 'S84: both jobs report a state');
