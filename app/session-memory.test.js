@@ -293,6 +293,48 @@ section('S46: owner, done-when, last activity and auto-archive');
   assert(s.archiveFinished().archived === 1, 'once Blue answers the offer, that session archives too');
 }
 
+section('#1246: a Composer worker\'s session is never in the ordinary Resume offer');
+{
+  const dir = freshDir();
+  const s = createSessionMemoryStore({ userDataDir: dir, now: clock('2026-12-30T06:00:00Z') });
+  const lane1 = id(), blue = id(), lane2 = id();
+  const pane = (sessionId, worktree) => s.recordStart({ sessionId, paneId: 'p', role: 'builder', cli: 'claude', worktree });
+  const rec = (sid) => s.list().records.find((r) => r.sessionId === sid);
+  const ids = (r) => r.ok && r.records.map((x) => x.sessionId).join();
+
+  const started = s.asOwner('composer', () => pane(lane1, 'D:\\w\\lane1'));
+  assert(started.ok && rec(lane1).owner === 'composer', 'asOwner hands back what the start answered, and the record is the Composer\'s');
+  pane(blue, 'D:\\w\\blue');
+  assert(rec(blue).owner === 'blue', 'the next pane is Blue\'s again');
+  let threw = false;
+  try { s.asOwner('composer', () => { throw new Error('spawn'); }); } catch { threw = true; }
+  const after = id();
+  pane(after, 'D:\\w\\after');
+  assert(threw && rec(after).owner === 'blue', 'a start that throws still throws, and the pane after it is Blue\'s');
+  s.recordStop(after, STOP_REASON.CLOSED);
+  let ran = false, bad = false;
+  try { s.asOwner('mallory', () => { ran = true; }); } catch { bad = true; }
+  assert(bad && !ran, 'an unknown owner is refused before anything starts');
+
+  let late = false;
+  try { s.asOwner('composer', () => Promise.resolve()); } catch { late = true; }
+  assert(late, 'a start that answers a promise is an error, never recorded as Blue\'s later');
+
+  s.closeOpen(STOP_REASON.MAKO_CLOSED);                        // run 1 ends with a worker and Blue's pane open
+  assert(ids(s.resumeOffer()) === blue, 'the ordinary offer holds Blue\'s pane only');
+  assert(ids(s.resumeOffer('composer')) === lane1, 'the worker\'s session is offered only when the Composer\'s are asked for');
+  assert(!s.resumeOffer('mallory').ok && s.resumeOffer('mallory').reason === REASON.BAD_OWNER, 'an unknown owner\'s offer is refused');
+
+  s.asOwner('composer', () => pane(lane2, 'D:\\w\\lane2'));
+  s.closeOpen(STOP_REASON.UNKNOWN);                            // run 2 crashed with only a worker open
+  assert(ids(s.resumeOffer()) === blue && rec(lane1).offered === undefined,
+    'a later run with only a worker doesn\'t end Blue\'s offer, and his offer answers nothing for a worker');
+  assert(ids(s.resumeOffer('composer')) === lane2 && rec(lane1).offered === true && rec(blue).offered === undefined,
+    'the newest run\'s worker replaces the older worker, never Blue\'s pane');
+  assert(s.markOffered(lane2).reason === REASON.NOT_RESUMABLE && rec(lane2).offered === undefined
+    && s.markOffered(lane2, 'composer').ok && rec(lane2).offered === true, 'only the Composer\'s side can answer for a worker');
+}
+
 section('S46: files written before S46 stay valid; bad S46 fields make the file invalid');
 {
   const dir = freshDir();

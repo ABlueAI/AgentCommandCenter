@@ -58,6 +58,20 @@ section('view');
   assert(IDLE_DAYS === 3, 'the default threshold is 3 days');
 }
 
+section('#1246: a stopped Composer worker is not in the idle list');
+{
+  const old = { startedAt: '2026-11-20T08:00:00.000Z' };
+  const stopped = { ...old, stoppedAt: '2026-11-20T09:00:00.000Z', stopReason: 'mako-closed' };
+  const rows = view([
+    rec({ sessionId: 'blue', owner: 'blue', ...stopped }),
+    rec({ sessionId: 'lane', owner: 'composer', ...stopped }),
+    rec({ sessionId: 'lane-running', owner: 'composer', ...old }),
+  ], { now });
+  assert(rows.length === 3 && rows.every((r) => r.idle), 'all three have been silent for 3 days');
+  assert(idleRows(rows).map((r) => r.sessionId).sort().join() === 'blue,lane-running',
+    'the list leaves out the stopped worker, which has no Resume or Start fresh to answer; a running one stays');
+}
+
 section('crash recovery preserves the activity clock');
 {
   const startedAt = '2026-11-20T08:00:00.000Z';

@@ -85,6 +85,12 @@ Fenced roles (web-scout, operator, source-scout, page-reader) are never offered.
 panes with a new outputs folder each run, and resuming one would carry web content from an old run
 into a new one.
 
+A Composer worker's session is never in this list, and a Resume that names one is refused
+(`resume-session-not-offered`). Mako records it with the owner `composer`, and only the Composer's own
+Restart may open it again (not built in yet; the Composer is off). Blue's panes and the Composer's
+workers are offered separately (`resumeOffer()` and `resumeOffer('composer')`), so one never replaces
+the other.
+
 The record file gains one optional field, `offered: true`, set when you choose Start fresh, Not now
 or Dismiss, or when a newer batch replaces the record's. S08's copy of Mako ignores it.
 
@@ -105,8 +111,8 @@ is why Resume must run in the same folder.
 
 Each record now also carries, all optional so older files stay valid:
 
-- `owner`: who started the session: `blue` (every pane Blue opens from Mako's UI, the only kind
-  today), `composer` or `runner` (for later). A record from before S46 reads as Blue's, marked
+- `owner`: who started the session: `blue` (every pane Blue opens from Mako's UI), `composer` (a
+  Composer worker; none can start yet) or `runner` (for later). A record from before S46 reads as Blue's, marked
   "assumed".
 - `doneWhen`: one line of plain text, at most 200 characters, set from the idle list's field. A line
   break or other control character is refused, never stripped.
@@ -120,4 +126,4 @@ answered) or `archived`. Finished sessions archive themselves at startup and on 
 archived records stay in the file until the 200-record limit drops them (closed records go
 first). Once a local day, the **Terminals** view (under **Control room** in the three-tab layout)
 lists the sessions idle 3 days or more (no input, stop or start for 3 days), with their owner,
-state and done-when. S19's control room takes the list over in its right panel.
+state and done-when. A stopped Composer worker isn't listed: it has no Resume or Start fresh to answer. S19's control room takes the list over in its right panel.
