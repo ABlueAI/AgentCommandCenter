@@ -619,7 +619,7 @@ you upgrade (step 8).
   - *Done when:* you tell any agent "step 15 passed", or what failed. The agent ticks this with the
     date. A failure gets a fix PR, or a revert of the Electron bump, before other work, and the
     agent sets S02 back to IN PROGRESS in docs/PLAN-1.1.md until it is fixed.
-  - *Covered in CI by S74 (PR #423): `window-and-dictation` runs Dictate's capture path on Chromium's fake microphone. Not covered: a real microphone, read-aloud's voice, pitch and 2.0× speed (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+  - *Covered in CI by S74 (PR #423): `window-and-dictation` runs Dictate's capture path on Chromium's fake microphone, and `app/e2e/read-aloud-roundtrip.js` has the real voice read five lines after a real click and checks that none is missing (PR #1128). Not covered: a real microphone, how read-aloud's voice sounds, its pitch and 2.0× speed (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - [x] **16. Re-link Codex's GitHub to `ABlueAgent`.** *Done early, on 2026-10-20, before S04's prompt
   (your word, relayed to the PR #48 session; docs/DECISIONS.md, 2026-10-20). Verified 2026-10-20 on
   GitHub rather than by the screenshot this step first asked for: Codex reviewed `ABlueAgent`'s PR #48
