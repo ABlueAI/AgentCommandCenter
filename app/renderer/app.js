@@ -1144,8 +1144,8 @@ async function openInAppTerminal(opts = {}) {
   // entry each go exactly once. Main retires a refused start. If the invoke fails before returning
   // a result, cancel the reservation or close the process if it already started.
   //
-  // In CLASSIC mode this only logs: the pane stays exactly as it always has, because there is no
-  // panel to strand and main already surfaces its own refusal through `main-error`.
+  // In CLASSIC mode the pane stays exactly as it always has, because there is no panel to strand and
+  // main already surfaces its own refusal through `main-error`.
   const onStartFailed = (reason, cancel) => {
     // Acknowledge first, even if the pane is already closed, so a caller waiting on `onStarted`
     // always hears back and a throw in the teardown below cannot leave it waiting.
@@ -1157,6 +1157,11 @@ async function openInAppTerminal(opts = {}) {
     appendLog(`[pty] start FAILED for ${id}: ${reason}`
       + (layoutInstance ? ' — removing the pane and its layout panel\n' : '\n'));
     if (layoutInstance) closeThisPane();
+    // A folder Mako refuses says why on screen, not only in Logs (Video Scout has its own message, and
+    // nobody clicked for a Composer lane). On a later turn: an open dialog stops this whole window, so
+    // the caller hears back and the pane is taken away first.
+    const why = laneRequestId || opts.videoScout === true ? null : branchStatusView.folderRefusal(reason, worktree);
+    if (why) setTimeout(() => alert(why), 0);
   };
   Promise.resolve(startResult).then(
     async (res) => {
@@ -4027,7 +4032,8 @@ async function launchReviewer(worktree) {
     initialPrompt = `Review the change set in ./${r.fileName} (this branch vs main, ${r.files} file(s)). Read that file, then report findings per your role instructions. The diff is only what sits between the BEGIN-UNTRUSTED-${r.tag} and END-UNTRUSTED-${r.tag} lines.`;
   } else {
     appendLog(`[reviewer] could not build diff for ${name}: ${(r && r.error) || 'unknown error'}\n`);
-    alert('Could not start Reviewer. ' + ((r && r.error) || 'The diff could not be generated.'));
+    const why = (r && r.error) || 'The diff could not be generated.';
+    alert('Could not start Reviewer. ' + (branchStatusView.folderRefusal(why, worktree) || why));
     return;
   }
   openInAppTerminal({ worktree, role: 'reviewer', cli: 'claude', initialPrompt, title: `Reviewer · ${name}` });
@@ -4613,11 +4619,11 @@ function closeModal() {
 
 // Guard: did new-agent actually create the worktree? If not, surface the real reason
 // instead of launching a terminal into a directory that doesn't exist.
-function worktreeOk(res, task) {
+function worktreeOk(res, task, repo) {
   if (res && res.ok) return true;
   const why = (res && res.error) || 'unknown error';
   appendLog(`[agent] could not create worktree for "${task}": ${why}\n`);
-  alert(`Could not create the worktree for "${task}":\n\n${why}`);
+  alert(`Could not create the worktree for "${task}":\n\n${branchStatusView.folderRefusal(why, repo) || why}`);
   return false;
 }
 
@@ -5088,13 +5094,13 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
     if (!res) {
       appendLog(`[agent] could not create worktree for "${shown}": ${why}\n`);
       alert('Could not create the worktree. See Logs for details, then try again.');
-    } else if (worktreeOk(res, shown)) {
+    } else if (worktreeOk(res, shown, repo)) {
       appendLog(`[agent] could not refresh the worktree list; the terminal was not started: ${why}\n`);
       alert('The worktree was created, but Mako could not refresh the Agents list to open it. See Logs for details.');
     }
     return false;
   }
-  if (!worktreeOk(res, shown)) return false;
+  if (!worktreeOk(res, shown, repo)) return false;
   if (role === 'plain') {
     appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
     return opened({ worktree: res.worktree, cli: chosenCli });

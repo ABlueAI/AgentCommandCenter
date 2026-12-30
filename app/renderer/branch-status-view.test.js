@@ -77,6 +77,21 @@ for (const [label, res, reason] of [
   const { REASON } = require('../branch-status');
   for (const r of Object.values(REASON)) assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `branch-status's ${r} has plain words`);
 }
+// folderRefusal: main's codes in words, for the message on screen.
+{
+  const { folderRefusal } = require('./branch-status-view.js');
+  const said = folderRefusal('cwd-forbidden-char', "C:\\work\\Client's site");
+  assert(/the path has a character Mako refuses \( % & /.test(said) && said.includes("C:\\work\\Client's site") && /in any folder of this path/.test(said) && /not an agent’s own folder/.test(said),
+    'a pane refused over a sign in its path: the signs, the path, that a folder above can have it, and never to rename an agent folder');
+  assert(folderRefusal('forbidden-char', 'x') === folderRefusal('cwd-forbidden-char', 'x'), 'New agent, whose code has no prefix, gets the same words');
+  assert(/the folder is missing/.test(folderRefusal('cwd-unresolved-path')) && !/Rename/.test(folderRefusal('cwd-unresolved-path')), 'another folder refusal gets its own words and no renaming advice');
+  assert(/on a network/.test(folderRefusal('network-path', '\\\\pc\\x')) && /too long/.test(folderRefusal('invalid-working-directory', 'x')), 'the first launch check’s codes, which have no prefix, are said too');
+  assert(/\(constructor\)/.test(folderRefusal('cwd-constructor')), 'a code with no words is shown as it is');
+  assert(['cwd-home-unresolved', 'cwd-home-not-a-directory'].every((r) => /Windows home folder/.test(folderRefusal(r))), 'a home-folder fault is not reported as a bad folder');
+  assert(['cwd-authorization-failed', 'cwd-reviewer-check-failed', 'cwd-enumeration-failed'].every((r) => /could not check/.test(folderRefusal(r, 'x'))), 'nor is a fault of Mako’s own check');
+  assert(['fenced-cwd-missing', 'fenced-cwd-outside-outputs-sandbox'].every((r) => /its own work folder/.test(folderRefusal(r))), 'nor Mako’s own folder for a fenced role');
+  assert([undefined, null, '', 'spawn-failed', 'worktree-creation-failed', 'blank'].every((r) => folderRefusal(r, 'x') === null), 'a refusal that is not about the folder is left to the caller');
+}
 for (const r of ['not-a-string', 'blank', 'too-long', 'control-char', 'forbidden-char', 'not-absolute', 'traversal']) {
   assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `the launcher check's ${r} has plain words`);
 }
