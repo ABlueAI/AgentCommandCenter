@@ -53,8 +53,8 @@ const RETRY_MS = 5 * 60 * 1000;
 const REREAD_MS = 60 * 1000;
 const READ_LIMIT_MS = 10 * 1000; // a status with no answer by then counts as unreadable; a receipt goes on being read
 const START_SLOW_MS = 60 * 1000; // a start that takes longer no longer holds the other lanes
-// Refusals the core makes before any launch, which can pass by themselves: tried again when a pane opens
-// or closes, and every RETRY_MS. Any other, a failed launch or a fault included, waits for Blue: after
+// Refusals the core makes before any launch, which can pass by themselves: tried again when a pane opens,
+// closes or ends its turn, and every RETRY_MS. Any other, a failed launch or a fault included, waits for Blue: after
 // a failed launch a pane may be running that Mako doesn't know of, so it is never tried again unasked.
 const PASSING = new Set(['agent_cap_reached', 'build_mode_limit', 'build_mode_unreadable', 'lane_conflict', 'runtime_mode_escalation_denied']);
 const NEEDS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'runtime_mode_escalation_denied', 'model_needs_ask', 'phrase_check_unavailable', 'launcher_guard_denied']);
@@ -245,10 +245,11 @@ function createLaneAfter(deps) {
     return { ...not('done', null), checked: !!r.claim_check && r.claim_check.state === 'match' };
   }
 
-  // Which panes are open: a start refused for the 3-agent count may go in once one has closed.
+  // Which panes are open, and which of them have ended their turn: a start refused for the 3-agent count
+  // may go in once one has closed or finished (issue #1280).
   async function paneKey(all) {
-    const open = await Promise.all(all.map((x) => timed(() => d.status(x.pane_id)).then((st) => (st.state === 'gone' ? 0 : 1), () => 1)));
-    return `${all.length}|${open.reduce((a, b) => a + b, 0)}`;
+    const states = await Promise.all(all.map((x) => timed(() => d.status(x.pane_id)).then((st) => (st.state === 'gone' ? '-' : st.state === 'turn_ended' ? 'e' : 'o'), () => 'o')));
+    return states.join('');
   }
 
   // The lanes judged done, looked at once more with nothing awaited between this and the start.

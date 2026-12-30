@@ -451,6 +451,10 @@ async function main() {
     await r.after.tick();
     await r.after.tick();
     assert(r.last().state === 'not_started' && /3 agents/.test(r.last().reason) && r.starts.length === 1, 'the 3-agent count holds it, asked for once');
+    r.end(x, receiptText('done'));
+    await r.after.tick();
+    await r.after.tick();
+    assert(r.starts.length === 2, 'another worker ends its turn: asked for again at once, and once (whether that makes room is the core\'s to say, #1280)');
     r.live.get(x).state = 'gone';
     await r.after.tick();
     assert(running(r, 'b'), 'a closed pane makes room at once');
