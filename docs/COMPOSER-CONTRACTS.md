@@ -245,7 +245,12 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   finally { Set-Content -LiteralPath '<exit.txt>.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline;
   Move-Item -LiteralPath '<exit.txt>.tmp' -Destination '<exit.txt>' -Force }`. The exit file appears
   whole (written, then moved); after Ctrl+C too, by the builder's reading that PowerShell runs `finally` when Ctrl+C stops the command (not verified on the PC). No brief text reaches the command line. The pane
-  stays open for Blue to read when Codex ends.
+  stays open for Blue to read when Codex ends. The launcher's half is `codex-review-start.js` (not
+  connected yet): the review waits for exactly one Claude lane (`after`) and runs in that lane's own
+  worktree; none, several, a worktree Mako can't tell, or one with its own `.codex` settings is refused
+  by name. It builds the command again and runs it only if the two are the same. `worktreeState` answers
+  the folder it read (`dir`), which the adapter gives back for the check after the review; a folder gone
+  by then (`gone: true`) turns the card red.
 - **Done is the process ending:** `status` is `working` until the exit file exists, then
   `turn_ended`, and `gone` once the pane is closed (Codex has no pane-status hooks; the app's
   `status(pane_id)` only says whether the pane is open: no answer or `gone`). The adapter records
