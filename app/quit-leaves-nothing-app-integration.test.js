@@ -30,6 +30,7 @@ async function run(how, planted) {
   assert(S.stopped.length === 0, `${name}: closing one pane stops nothing of the others`, S.stopped);
   assert(S.ended === true, `${name}: Mako itself ended`, S);
   process.stdout.write(`    orphans still running after the pane's ✕: ${S.pane.orphans.join(', ') || 'none'}; after the end: ${S.quit.orphans.join(', ') || 'none'}\n`);
+  process.stdout.write(`    Mako's end: ${S.exit}\n`);
   for (const l of S.log) process.stdout.write(`    ${l}\n`);
   return S;
 }

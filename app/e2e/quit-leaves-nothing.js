@@ -190,7 +190,7 @@ function scenario(S, how, planted) {
         await m.close(); // Playwright's close is app.quit(); it fails the run when Mako doesn't end in time
         S.ended = proc.exitCode !== null || proc.signalCode !== null;
       }
-      S.exitCode = proc.exitCode;
+      S.exit = `exit code ${proc.exitCode}, signal ${proc.signalCode}`;
       const afterQuit = await listUntil((rows) => !judge(all, rows, mustEnd).left.length, goneMs);
       S.quit = judge(all, afterQuit, mustEnd);
       S.log = m.mainOut.split(/\r?\n/).filter((l) => l.includes('[process-tree]')).map((l) => l.slice(0, 200));
