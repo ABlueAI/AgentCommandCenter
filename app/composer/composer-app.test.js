@@ -154,6 +154,94 @@ async function main() {
   await c.stop();
   assert(c.status().wiring.state === 'stopped', 'stop() closes the listener');
 
+  process.stdout.write('The workers\' ask listener starts with the Composer (part 2c (d))\n');
+  {
+    const events = [];
+    const wr = rig({ onEvent: (e) => events.push(e) });
+    const cw0 = createComposerApp(wr.deps);
+    assert(cw0.workers.openPane('lane-1').ok === false && cw0.workers.questions().length === 0, 'before start() no worker gets a token and no question is listed');
+    assert(cw0.workers.answer({ question_id: 'q', answer: 'x' }).ok === false, 'before start() an answer is refused with a reason');
+    const rs = await cw0.start();
+    assert(rs.ok && cw0.workers.status().state === 'listening', 'start() also opens the workers\' listener');
+    assert(cw0.workers.status().pipeName !== rs.pipeName, 'on its own pipe, apart from the dispatch pipe');
+    const wp = cw0.workers.openPane('lane-1');
+    assert(wp.ok && /^[0-9a-f]{64}$/.test(wp.env.MAKO_DISPATCH_PANE_REF), 'a worker pane gets its own token');
+    const wcfg = cw0.workers.mcpConfig({ nodePath: NODE, shimPath: SHIM });
+    const wsrv = wcfg.mcpServers['mako-worker'];
+    const wenv = { PATH: process.env.PATH || '' };
+    for (const [k, v] of Object.entries(wsrv.env)) wenv[k] = String(v).replace(/\$\{MAKO_DISPATCH_PANE_REF\}/g, wp.env.MAKO_DISPATCH_PANE_REF);
+    const wt = new StdioClientTransport({ command: process.execPath, args: wsrv.args, env: wenv, stderr: 'pipe' });
+    const wc = new Client({ name: 'composer-app-worker-test', version: '1' });
+    try {
+      await withTimeout(wc.connect(wt), 8000, 'worker connect');
+      assert(JSON.stringify((await wc.listTools()).tools.map((t) => t.name)) === JSON.stringify(['ask']), 'the worker sees only ask');
+      const asking = wc.callTool({ name: 'ask', arguments: { question: 'Which folder?', options: ['app', 'docs'] } });
+      let qs = [];
+      for (let i = 0; i < 80 && !qs.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs = cw0.workers.questions(); }
+      assert(qs.length === 1 && qs[0].pane_id === 'lane-1' && events.some((e) => e.type === 'worker_question'), 'the question is listed and reaches onEvent');
+      const qid = qs[0].question_id;
+      for (const [label, bad] of [['extra fields', { question_id: qid, answer: 'docs', pane_id: 'lane-1' }], ['no question', { answer: 'docs' }],
+        ['a non-text answer', { question_id: qid, answer: 7 }], ['an answer that is not a button', { question_id: qid, answer: 'src' }],
+        ['an unknown question', { question_id: 'nope', answer: 'docs' }], ['an array', [qid, 'docs']], ['nothing', null]]) {
+        const r = cw0.workers.answer(bad);
+        assert(r.ok === false && typeof r.reason === 'string', `an answer with ${label} is refused with a reason`);
+      }
+      assert(cw0.workers.questions().length === 1, 'the refusals leave the question waiting');
+      assert(cw0.workers.answer({ question_id: qid, answer: 'docs' }).ok === true, 'Blue\'s answer is taken');
+      const res = await withTimeout(asking, 8000, 'ask');
+      assert(res.structuredContent && res.structuredContent.answer === 'docs', 'the worker gets it back');
+
+      process.stdout.write('An answer to a worker that stopped waiting is not reported as sent\n');
+      const ac = new AbortController();
+      const cancelled = wc.callTool({ name: 'ask', arguments: { question: 'Second?', options: ['a', 'b'] } }, undefined, { signal: ac.signal }).catch(() => null);
+      let qs2 = [];
+      for (let i = 0; i < 80 && !qs2.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs2 = cw0.workers.questions(); }
+      assert(qs2.length === 1, 'a second question is waiting');
+      ac.abort();
+      await cancelled;
+      for (let i = 0; i < 80 && !events.some((e) => e.type === 'question_expired' && e.question_id === qs2[0].question_id); i++) await new Promise((r) => setTimeout(r, 25));
+      assert(events.some((e) => e.type === 'question_expired' && e.question_id === qs2[0].question_id), 'the worker stopped waiting (its ask was cancelled)');
+      const late = cw0.workers.answer({ question_id: qs2[0].question_id, answer: 'a' });
+      assert(late.ok === false && late.delivered === false && typeof late.reason === 'string', 'the late answer is reported as not delivered, never ok');
+      assert(wr.logs.some((l) => l.startsWith('[composer] an answer to a worker was not delivered (')), 'and Logs say so');
+      assert(cw0.workers.questions().length === 0, 'its card is closed');
+    } finally { try { await wc.close(); } catch { /* gone */ } }
+    assert(!wr.logs.some((l) => l.includes('Which folder') || l.includes(wp.env.MAKO_DISPATCH_PANE_REF)), 'neither the question nor the token is in Logs');
+    await cw0.stop();
+    assert(cw0.workers.status().state === 'stopped', 'stop() closes the workers\' listener too');
+    process.stdout.write('The Composer still starts when the workers\' listener cannot open\n');
+    {
+      let listens = 0;
+      const failingNet = {
+        ...net,
+        createServer: (...args) => {
+          const srv = net.createServer(...args);
+          const realListen = srv.listen.bind(srv);
+          srv.listen = (...la) => {
+            listens++;
+            if (listens === 2) { process.nextTick(() => srv.emit('error', Object.assign(new Error('test: in use'), { code: 'EADDRINUSE' }))); return srv; }
+            return realListen(...la);
+          };
+          return srv;
+        },
+      };
+      const fr = rig({ net: failingNet });
+      const cf = createComposerApp(fr.deps);
+      const rf = await cf.start();
+      assert(rf.ok === true, 'start() still returns ok when only the workers\' listener fails');
+      assert(listens === 2 && cf.workers.status().state === 'failed', 'workers.status() says the listener failed');
+      assert(fr.logs.some((l) => l.includes('EADDRINUSE')), 'the failure is named in Logs');
+      const op = cf.workers.openPane('lane-1');
+      assert(op.ok === false && op.reason === 'ask_not_listening', 'a worker pane then gets no token, with the reason');
+      await cf.stop();
+    }
+    const mainSrc2 = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    const preloadSrc2 = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+    assert(/\r?\nhandleTrustedIpc\('composer-questions-read', \(\) => composerApp\.workers\.questions\(\)\);\r?\n/.test(mainSrc2), 'main.js: the questions are read on their own fixed, sender-checked call with no argument');
+    assert(/\r?\nhandleTrustedIpc\('composer-question-answer', \(input\) => composerApp\.workers\.answer\(input\)\);\r?\n/.test(mainSrc2), 'main.js: the answer is its own fixed, sender-checked call');
+    assert(/composerQuestionAnswer: \(a\) => ipcRenderer\.invoke\('composer-question-answer', \{ question_id: a && a\.question_id, answer: a && a\.answer \}\),/.test(preloadSrc2), 'preload.js sends only the two fields');
+  }
+
   process.stdout.write('Try again: one reload at a time\n');
   let reloads = 0;
   let release = null;

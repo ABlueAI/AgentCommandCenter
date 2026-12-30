@@ -1685,6 +1685,10 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// Worker F item 4b: the Resume offer waits for main's start-up status check (session-resume-view.js). Made
+// here, before offerResume, so it exists before any launch; the setup-state listener below feeds it.
+const statusWait = (window.ccSessionResumeView && window.ccPaneStatus && window.ccPaneStatusBadge)
+  ? window.ccSessionResumeView.createStatusWait() : null;
 // The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
 // (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
 // (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
@@ -1730,6 +1734,13 @@ async function offerResume() {
     // S19: while Pause all is on nothing starts, and the row stays on offer (Start fresh dismisses
     // the session only after its pane started, so a refused one is still offered later).
     if (pauseAll && pauseAll.refuseStart(resume ? 'a resumed pane' : 'a fresh pane')) return false;
+    // Worker F item 4b: a pane started while main still checks Claude status at start-up never
+    // reports, so wait for that check (at most 20 s), then go on and say how to get its status.
+    if (statusWait) {
+      if (statusWait.waiting()) appendLog(window.ccSessionResumeView.WAITING_LOG);
+      const waited = await statusWait.whenSettled();
+      if (!waited.settled) appendLog(window.ccSessionResumeView.TIMED_OUT_LOG);
+    }
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
       // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
@@ -1738,6 +1749,9 @@ async function offerResume() {
       const started = new Promise((resolve) => { acknowledged = resolve; });
       const id = await openInAppTerminal({
         worktree: row.worktree, role: row.role || undefined, cli: 'claude',
+        // The model and effort the pane was started with ("Hard task": opus, xhigh), from main's
+        // record; main checks both again. None recorded: the defaults, as before.
+        model: row.model || undefined, effort: row.effort || undefined,
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
         onStarted: acknowledged,
       });
@@ -2125,7 +2139,9 @@ function brainInputs() {
 // while hidden, so a pane closed off-screen still joins the stage's finished list.
 let brainRefreshFrame = null;
 let brainStageStale = false;
-function brainStageOnScreen() { return !document.hidden && brainTabShowing(); }
+// A minimized window counts as hidden too (windowAway, issue #906): document.hidden misses it on
+// Windows, so without it a minimized Mako on the brain tab kept redrawing (last look on PR #955).
+function brainStageOnScreen() { return !document.hidden && !windowAway && brainTabShowing(); }
 function brainRefresh(opts) {
   if (!brainStage) return;
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
@@ -2664,8 +2680,8 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
@@ -2905,7 +2921,7 @@ async function boot() {
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
   // Issue #906: a minimized window stops the shark, and a restore starts it again.
-  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });
+  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
@@ -3187,15 +3203,20 @@ if (paneStatusBadge) {
 }
 if (paneStatusSetup) {
   window.ccPaneStatus.onSetupState((setup) => {
+    if (statusWait) statusWait.note(setup);
     const shown = paneStatusSetup.render(setup);
     aquariumNoteSetup(shown && shown.state);
   });
   // Ask once at startup so the control is honest before main pushes anything.
   Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    // A state main pushed meanwhile is newer than this first read, so it is kept.
+    // A failed read waits for nothing: the Resume would otherwise stall its full limit.
+    if (statusWait && !statusWait.current()) statusWait.note(shown || { state: 'unread' });
     if (shown) aquariumNoteSetup(shown.state);
     // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
     else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
   }).catch(() => {
+    if (statusWait && !statusWait.current()) statusWait.note({ state: 'unread' });
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
@@ -3309,7 +3330,7 @@ function setupSTTControls() {
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
     else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
       // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
-      sttNotice('Dictation failed. Recording kept: press Try again in the control room. Details in Logs.', 15000);
+      sttNotice('Dictation failed. Recording kept: press Try again on the Terminals tab of the control room. Details in Logs.', 15000);
     } else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
     else if (st === 'idle') sttNotice('', 0);
     const el = $('#sttStatus'); if (el) el.textContent = (st && st !== 'idle') ? (st + (detail ? ' — ' + detail : '')) : '';
@@ -3348,13 +3369,13 @@ function setupSTTControls() {
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
       if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
       // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
-      // works on every tab while Try again sits in the control room: the first press only says so,
+      // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
       // and a second press within 10 seconds records the new one.
       if (typeof stt.hasRetry === 'function' && stt.hasRetry()) {
         if (!(sttReplaceKeptUntil > Date.now())) {
           sttReplaceKeptUntil = Date.now() + 10000;
           appendLog('[stt] a new dictation was held: a recording is kept for Try again\n');
-          sttNotice('A recording is kept for Try again in the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
+          sttNotice('A recording is kept for Try again on the Terminals tab of the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
           return false;
         }
         appendLog('[stt] the kept recording is dropped for a new dictation (pressed again)\n');
