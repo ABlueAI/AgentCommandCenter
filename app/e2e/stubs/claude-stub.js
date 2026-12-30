@@ -18,7 +18,8 @@
 //     it waits for an answer (Mako then reads the pane as "needs you"). Every key the pane receives
 //     after that is appended to `<log>.keys.jsonl` as { key, at } and echoed into the pane. What
 //     happened with the hook goes to `<log>.events.jsonl`, so the scenario can say why a card never
-//     came. It reads only those files and the profile's Claude settings file, and starts the hook
+//     came. With { screen } instead, it draws those recorded terminal bytes as they are (S74: a real
+//     permission prompt, fixtures/claude-permission-prompt.json). It reads only those files and the profile's Claude settings file, and starts the hook
 //     through app/helper-programs.js, so it runs hooks only from its place in the repository.
 
 const fs = require('fs');
@@ -84,7 +85,11 @@ function runHook(h, payload) {
 
 async function questionMode(menu) {
   const options = Array.isArray(menu.options) ? menu.options.map(String) : [];
-  process.stdout.write(`\r\n${String(menu.question || '')}\r\n\r\n`);
+  if (typeof menu.screen === 'string') {
+    event({ step: 'screen', cols: process.stdout.columns, rows: process.stdout.rows });
+    // Claude Code draws on the terminal's second screen, which it switches to once when it starts.
+    process.stdout.write(`\x1b[?1049h${menu.screen}`);
+  } else process.stdout.write(`\r\n${String(menu.question || '')}\r\n\r\n`);
   options.forEach((o, i) => process.stdout.write(`${i === 0 ? '❯' : ' '} ${i + 1}. ${o}\r\n`));
   // Keys first, so a key sent the moment the card shows is never missed.
   if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') process.stdin.setRawMode(true);

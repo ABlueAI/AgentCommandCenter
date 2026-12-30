@@ -16,8 +16,8 @@
 //
 // The shark runs on software WebGL here (SwiftShader, harness only). Its state timing, reduced
 // motion and the 30 fps rule are unit-tested in renderer/shark-shape.test.js; the 30 fps frame
-// time full screen and a real Claude Code permission prompt are Blue's batched PC check
-// (BLUE-CHECKLIST.md). S82: the shark opens "What Mako knows" on Blue's real click (not a click
+// time full screen is for S18's PC-check session (docs/PLAN-1.1.md); a real Claude Code permission
+// prompt, recorded, is in renderer/recorded-prompt.test.js and e2e/brain-card-answer.js. S82: the shark opens "What Mako knows" on Blue's real click (not a click
 // from code) with every section from a fixture vault; search finds a planted note; a line opens as
 // Obsidian's open-by-path; "new topic" by phrase writes the note and the index; the control room
 // shows the Topics list and the dispatch log; a missing vault is named with its path and reason.
