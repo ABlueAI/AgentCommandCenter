@@ -2679,6 +2679,7 @@ function startBrainStage() {
   window.addEventListener('keydown', (e) => {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
+  startRestartCard();
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
   setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
@@ -2687,6 +2688,19 @@ function startBrainStage() {
   brainConvoRefresh();
   brainDailyRefresh();
   brainRightRefresh();
+}
+// S80: the workers a stop of Mako cut off, with Restart and Drop (brain-restart-card.js).
+function startRestartCard() {
+  const log = (reason, e) => appendLog(`[brain] REFUSED: the card of what was running when Mako stopped (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`);
+  try {
+    window.ccBrainRestartCard.start({
+      doc: document, logHost: brainStage.convoLogHost, isBlueClick: window.ccBrainConversation.isBlueClick,
+      read: () => cc.composerRestartRead(), restart: (a) => cc.composerRestartLane(a), drop: (a) => cc.composerRestartDrop(a),
+      askPhrase: (t) => window.ccSafePhraseView.askForLane(document, cc, { kind: 'restart', task_id: t.task_id, lane_id: t.lane_id }, `restart ${t.lane_id} of ${t.task_id}`),
+      onScreen: brainStageOnScreen, every: (fn, ms) => setInterval(fn, ms), log,
+      onShown: (fn) => window.addEventListener('mako-shell-change', fn),
+    });
+  } catch (e) { log('not-started', e); }
 }
 // S84: the morning brief's and evening summary's states in "Right now", from knows-read('daily')
 // (main's daily-notes.js status), worded by knows-panel.js's dailyLines. A failed read is an error

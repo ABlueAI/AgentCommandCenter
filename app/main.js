@@ -198,6 +198,7 @@ const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
+const { createRestartCard } = require('./composer/restart-card');
 const { createComposerLogIpc } = require('./composer/log-ipc');
 // Worker C item 6 (2): when this Mako started; the brain tab's node marks use only its records.
 const MAKO_RUN_STARTED_AT = Date.now();
@@ -3651,6 +3652,21 @@ const composerPane = createComposerPane({
 // The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
 // arrives, so a closing Mako never restarts it.
 app.on('before-quit', () => { composerPane.stop(); });
+// S80 (V5): the "this was running when Mako stopped" card (composer/restart-card.js, drawn by
+// renderer/brain-restart-card.js). Three fixed IPC calls, sender checked first; the card is empty and
+// its two clicks are refused while the Composer's setting is off.
+const restartCard = createRestartCard({
+  enabled: () => require('./composer/composer-pane').isOn(loadSettings()),
+  recovery: () => composerRecovery,
+  core: () => composerApp.core(),
+  callerId: () => composerPane.status().paneId,
+  fencedRoles: FENCED_ROLES,
+  phraseCheck: () => { const sp = getSafePhrase(); return !!sp && sp.available(); },
+  report: (line) => tlog(line, 'error'),
+});
+handleTrustedIpc('composer-restart-read', () => restartCard.read());
+handleTrustedIpc('composer-restart-lane', (input) => restartCard.restart(input));
+handleTrustedIpc('composer-restart-drop', (input) => restartCard.drop(input));
 
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------
 // Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read

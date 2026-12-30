@@ -257,6 +257,19 @@ async function main() {
     r.live.delete('pane-c1');
     assert((await c.status('pane-c1')).state === 'gone', 'gone once the pane is closed');
     await rejects(c.send('pane-c1', 'another brief'), /lane_runs_once/, 'nothing is typed into a review lane');
+
+    // S80 (V5): the lane's (empty) file list is kept in both intents, so a restart after Mako stopped
+    // finds it on record; it never reaches the launcher.
+    {
+      const rf = rig();
+      const cf = createCodexAdapter(rf.deps);
+      await cf.start({ ...SPEC, files: [] }, { brief: BRIEF });
+      rf.live.delete('pane-c1');
+      await cf.resume({ task_id: 'task-a', lane_id: 'review' });
+      const intents = rf.records().filter((e) => e.kind === 'intent');
+      assert(intents.length === 2 && intents.every((e) => Array.isArray(e.files) && e.files.length === 0), 'a review\'s start and restart record its empty file list');
+      assert(rf.calls.filter((x) => x[0] === 'launch').every((x) => !('files' in x[1])), 'and the launcher never gets it');
+    }
     assert(REFUSAL_CODES.lane_runs_once && /runs once/.test(REFUSAL_CODES.lane_runs_once), 'lane_runs_once is a refusal code with its fixed message');
 
     // Interrupt: Esc only, intent first.

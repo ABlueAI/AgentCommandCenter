@@ -21,10 +21,14 @@
 //   - Tier 2 asks for "start" again and Tier 3 for the safe phrase again (a restart is a new
 //     approval; S79 builds the phrase check, and until then a Tier 3 restart is refused with
 //     `phrase_check_unavailable`);
-//   - nothing restarts while Pause all is on.
+//   - nothing restarts while Pause all is on;
+//   - Resume all restarts by itself only a Tier 1 lane that was cut off mid-work: one that waits on
+//     Blue, whose last report came in, or whose latest report was a failure waits for his click.
+//     A restart that was tried and failed keeps those marks. A pane that came of it lifts the first and
+//     the last; a report counts as the last one until a new brief.
 // Pure: no Electron, filesystem or process.
 
-const { REFUSAL_CODES } = require('./contracts');
+const { REFUSAL_CODES, modeFacts } = require('./contracts');
 
 const TRUE_STATES = Object.freeze(['not_started', 'pane_gone', 'waiting_on_you', 'resumed']);
 // The pane states that mean the task was still running when the log ends.
@@ -62,13 +66,19 @@ function foldTasks(records) {
       if (!t) {
         t = { task_id: r.task_id, lane_id: r.lane_id, pane_id: null, session_id: null, role: null,
           last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0,
-          ever_ran: false, pane_lost: false, gone_unfinished: false };
+          ever_ran: false, pane_lost: false, gone_unfinished: false, files: null, build_ahead_depth: null, issues: null, waits_on_blue: null, reported: false, failed_before: false };
         tasks.set(key, t);
       }
       t.intents += 1;
+      // A new brief: the last report was for the turn before, and nothing waits on Blue any more (the
+      // core sends no brief to a held, stopped or twice-failed lane, or into a pane that asks him).
+      if (r.action === 'send' || r.action === 'start') { t.reported = false; t.waits_on_blue = null; }
+      if (r.action === 'start') t.failed_before = false;
       if (r.action === 'start' || r.action === 'resume') {
         Object.assign(t, { provider: r.provider, model: r.model, effort: r.effort, tier: r.tier,
-          role: r.role || null, repo: r.repo || t.repo || null, last_action: r.action, last_at: r.at, dropped: false });
+          role: r.role || null, repo: r.repo || t.repo || null,
+          // The files of this very start or resume, never an older one's: null when it names none.
+          files: Array.isArray(r.files) ? r.files.slice() : null, build_ahead_depth: null, issues: null, ...modeFacts(r), last_action: r.action, last_at: r.at, dropped: false });
         // Neither has a pane until the launch answers: a resume always runs in a new pane, and the
         // old pane (named in the intent) no longer speaks for the task.
         // It also drops any other pane id still pointing at the task (an intent that names no pane, or
@@ -112,6 +122,9 @@ function foldTasks(records) {
       // A task that moves to a new pane gives up its old pane ids. Its start or resume intent already
       // dropped them; this is a backstop for a move with no intent (issue #629).
       for (const [paneId, holder] of byPane) if (holder === t && paneId !== r.pane_id) byPane.delete(paneId);
+      const newPane = t.pane_id !== r.pane_id;
+      // A pane that starts after a drop is a newer start of the lane: the drop was for the one before.
+      if (newPane && r.to !== 'gone') t.dropped = false;
       t.pane_id = r.pane_id;
       t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
@@ -121,6 +134,11 @@ function foldTasks(records) {
       t.gone_unfinished = r.to === 'gone'
         ? (t.gone_unfinished || t.last_state === null || ACTIVE_STATES.has(t.last_state))
         : false;
+      // What waits on Blue (a held, stopped or twice-failed lane, or a question) stays until a new brief
+      // or another state than the pane going away: the pane dying with Mako answers nothing.
+      if (newPane && r.to !== 'gone') t.failed_before = false; // a restart Blue chose: the lane watch starts again too
+      if (r.to === 'needs_you') t.waits_on_blue = r.reason || 'it was waiting on you';
+      else if (r.to !== 'gone') t.waits_on_blue = null;
       t.last_state = r.to;
       t.last_reason = r.reason || null;
       t.last_at = r.at;
@@ -129,7 +147,14 @@ function foldTasks(records) {
     }
     if (r.kind === 'receipt') {
       const t = byPane.get(r.pane_id);
-      if (t) { t.receipt_state = r.receipt_state; t.last_at = r.at; }
+      if (t) { t.receipt_state = r.receipt_state; t.last_at = r.at;
+        // Until a new brief: a later read of the same report that fails doesn't undo that it came in.
+        if (r.receipt_state === 'ok') t.reported = true;
+        // Only a turn that counted as failed (V3a): a "failed" receipt, or the core's own record of a
+        // missing or unreadable one. A done report ends the episode; any other read changes nothing.
+        if (r.receipt_state === 'ok') t.failed_before = !!(r.receipt && r.receipt.outcome === 'failed');
+        else if (r.counted_failed === true) t.failed_before = true;
+      }
     }
   }
   return { tasks, paused };
@@ -218,6 +243,7 @@ function recoveryCard(readBack, livePanes, ctx) {
       task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id, provider: t.provider, model: t.model,
       effort: t.effort, tier: t.tier, role: t.role, last_state: t.last_state, since: t.last_at,
       session_id: t.session_id, ever_ran: t.ever_ran, repo: t.repo,
+      files: t.files, ...modeFacts(t), waits_on_blue: t.waits_on_blue, reported: t.reported, failed_before: t.failed_before,
       true_state: state,
       fenced: !!(t.role && c.fencedRoles instanceof Set && c.fencedRoles.has(t.role)),
       restart: restart.ok ? { ready: true, action: restart.action } : { ready: false, code: restart.code, message: restart.message, reason: restart.reason },
@@ -237,7 +263,9 @@ function recoveryCard(readBack, livePanes, ctx) {
  *
  * Resume all (V10): every running pane continues from its own session (nothing to start), Tier 1
  * tasks whose pane is gone restart by themselves, Tier 2 and 3 wait for "start" or the phrase, and
- * fenced roles never resume. The caller records the `resume` event first, so the plan is computed
+ * fenced roles never resume. A Tier 1 task that waits on Blue, whose last report came in, or that
+ * failed its last counted turn (a new pane would forget that failure, V3a) waits for his click too
+ * (codes waits_on_blue, already_reported and failed_before, with the reason). The caller records the `resume` event first, so the plan is computed
  * as not paused.
  */
 function resumeAllPlan(card, ctx) {
@@ -246,7 +274,10 @@ function resumeAllPlan(card, ctx) {
   for (const row of (card && card.tasks) || []) {
     if (row.true_state !== 'not_started' && row.true_state !== 'pane_gone') continue;
     const d = restartDecision(row, { fencedRoles: c.fencedRoles, phraseCheck: c.phraseCheck, paused: false, auto: true });
-    if (d.ok) out.restart.push({ ...row, action: d.action });
+    if (d.ok && row.waits_on_blue) out.waiting.push({ row, code: 'waits_on_blue', reason: `it last waited on you: ${row.waits_on_blue}` });
+    else if (d.ok && row.reported) out.waiting.push({ row, code: 'already_reported', reason: 'its last report came in before Mako stopped, so it may be finished' });
+    else if (d.ok && row.failed_before) out.waiting.push({ row, code: 'failed_before', reason: 'its last counted turn failed, and a restart would forget that' });
+    else if (d.ok) out.restart.push({ ...row, action: d.action });
     else if (row.fenced) out.never.push(row);
     else out.waiting.push({ row, code: d.code });
   }
