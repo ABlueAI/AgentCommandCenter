@@ -22,6 +22,11 @@ Builder's reading of the signals (no Blue decision behind them):
 - "Needs you" is the pane status `attention` (Claude Code's `Notification` hook). Mako can't tell a
   permission prompt from another question (docs/NEEDS-YOU-ALERTS.md), so the right panel shows the
   question card for both.
+- On the brain tab, F8 goes to the next red node instead of a pane (`jumpToRed` in
+  `app/renderer/brain-stage.js`): one that asks, has failed or has stalled, oldest first, and opens
+  its card. While that view is paused, F8 focuses the waiting pane, as in the table.
+  With no red node, an agent the strip counts but the stage shows as "Turn ended" or "Queued" is
+  passed over, and the line under the stage says that nothing waits.
 - A "failed try" is a `failed` status (Claude Code's `StopFailure` hook). The count goes back to 0
   when a turn ends normally or the pane is idle.
 - A pane with failed tries that is still `working`, and fresh, more than 3 minutes after its retry

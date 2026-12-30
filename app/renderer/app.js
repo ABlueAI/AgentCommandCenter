@@ -3162,13 +3162,30 @@ try {
   cheatSheet = null;
   appendLog('[cheat-sheet] REFUSED: the cheat sheet did not start (start-failed); the keys are on the Settings page\n');
 }
+// S18 (COMPOSER-V1 V7): on the brain tab the jump key goes to the oldest red node, not away to the
+// control room. true: it went there. null: no node is red. false: another tab, or a stage that may be
+// out of date (its view is paused, or it could not update). null and false leave the key to the strip.
+function jumpToRedNode() {
+  if (!brainStage || !brainTabShowing() || brainStage.state().paused) return false;
+  try {
+    brainStage.update(brainInputs()); // a pane that turned red a moment ago is on the stage first
+    if (!brainStage.jumpToRed()) return null;
+  } catch { appendLog('[brain] REFUSED: F8 could not show the red node (jump-failed)\n'); return false; }
+  if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
+  return true;
+}
 if (!needsYouStrip) appendLog('[needs-you] the strip is missing (needs-you-strip.js or #needsYouStrip); panes that need you show only on their badges\n');
 if (needsYouStrip) {
   // F8 on window in the capture phase, so the terminal never sees it.
   window.addEventListener('keydown', (e) => {
     if (!window.ccNeedsYouStrip.isJumpKey(e)) return;
     e.preventDefault(); e.stopPropagation();
-    needsYouStrip.jumpNext();
+    const went = jumpToRedNode();
+    if (went === true) return;
+    // No red node: the strip may still hold an agent whose turn ended (Claude Code reminds about a
+    // minute later). It asks nothing, so it doesn't take Blue away from the brain tab.
+    const next = went === null ? needsYouStrip.jumpNext((id) => !brainStage.asksNothing(id)) : needsYouStrip.jumpNext();
+    if (next === null && brainStage && brainTabShowing()) brainStage.sayNobodyWaits(went === null);
   }, true);
   // Keep the waiting minutes current.
   setInterval(() => needsYouStrip.render(), 30000);
