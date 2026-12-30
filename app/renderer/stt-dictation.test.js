@@ -523,13 +523,16 @@ test('S81: words spoken with the cursor in the message box go to the box, a retr
   const logs = [];
   const notices = [];
   const written = [];
+  const later = [];
+  let phraseLooks = 0;
   const ctx = {
     window: { ccSTT: stt, ccSttTargetLock: require('./stt-target-lock.js') },
     $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' }, '#makoMessageInput': box })[s],
     document: { activeElement: null },
     terms: new Map([['pane-a', {}]]), activeTermId: 'pane-a', sttDictationTargetId: null,
     appendLog: (l) => logs.push(l), sttNotice: (t) => notices.push(t), pushToTalk: null,
-    sharkListening: false, sharkStateApply() {}, setTimeout, ptyWriteChunked: (id, text) => written.push([id, text]),
+    sharkListening: false, sharkStateApply() {}, setTimeout: (fn, ms) => (ms === 0 ? later.push(fn) : setTimeout(fn, ms)),
+    pausePhrase: { dictated: () => { phraseLooks++; } }, ptyWriteChunked: (id, text) => written.push([id, text]),
   };
   vm.runInNewContext(`${setup}\nsetupSTTControls();`, ctx);
   // The cursor in the box: locked to it, though an agent pane was used last.
@@ -544,6 +547,9 @@ test('S81: words spoken with the cursor in the message box go to the box, a retr
   assert.equal(resultCb('start S19'), true);
   assert.equal(box.value, 'start S19 ');
   assert.deepEqual(written, [], 'no agent got the words');
+  assert.equal(phraseLooks, 0, 'the phrase check waits until the delivery has ended, whose "idle" clears the notice');
+  later.splice(0).forEach((fn) => fn());
+  assert.equal(phraseLooks, 1, 'then the box is read for "pause all"');
   assert.match(logs.at(-1), /delivered to the message box \(9 chars\)/);
   assert.ok(!logs.join('').includes('start S19'), 'the words are not logged');
   // It needs no agent pane at all.

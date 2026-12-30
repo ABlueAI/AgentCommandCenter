@@ -30,7 +30,7 @@ assert(['S51', 'S100', 'D-182', 'the design brief', 'ConPTY'].every((t) => CODE.
 // The cheat sheet's note.
 const C = require('./cheat-sheet.js');
 clean('the cheat sheet\'s spoken-phrases note', C.PHRASES_NOTE);
-assert(/aren't ready yet/.test(C.PHRASES_NOTE), 'the note says spoken phrases aren\'t ready yet');
+for (const p of C.PHRASES) clean(`the cheat sheet's "${p.phrase}"`, p.does);
 
 // index.html: visible text and the attributes Blue reads (tooltips, labels, placeholders).
 // This only reads Mako's own file to find its words; nothing here is put on a page. Comments,

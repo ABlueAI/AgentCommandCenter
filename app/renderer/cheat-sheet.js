@@ -11,7 +11,12 @@
   // IIFE, like the other renderer modules: classic <script> files share one global scope.
 
   const MAX_ROWS = 64;
-  const PHRASES_NOTE = 'Spoken phrases aren\'t ready yet: they come with the Composer. Sensitive phrases stay in your password manager and never appear here.';
+  // S81: Mako acts on these itself (pause-phrase.js). cheat-sheet.test.js checks each against it.
+  const PHRASES = Object.freeze([
+    Object.freeze({ phrase: 'pause all', does: 'The same as the Pause all button: working agents stop, and nothing new starts' }),
+    Object.freeze({ phrase: 'resume all', does: 'The same as the Resume all button: new agents can start again' }),
+  ]);
+  const PHRASES_NOTE = 'Type a phrase alone in the brain tab\'s message box and press Enter, or click into the box and say it with Ctrl Space. Sensitive phrases stay in your password manager and never appear here.';
 
   function el(doc, tag, opts) {
     const n = doc.createElement(tag);
@@ -81,6 +86,12 @@
         table.appendChild(tb);
         body.appendChild(table);
       }
+      const phrases = el(doc, 'dl', { className: 'mk-cheat-phrases', attrs: { id: 'makoCheatSheetPhrases' } });
+      for (const p of PHRASES) {
+        phrases.appendChild(el(doc, 'dt', { text: `"${p.phrase}"` }));
+        phrases.appendChild(el(doc, 'dd', { text: p.does }));
+      }
+      body.appendChild(phrases);
       body.appendChild(el(doc, 'p', { className: 'mk-meta mk-cheat-phrases', text: PHRASES_NOTE }));
     }
 
@@ -116,7 +127,7 @@
     return { open, close, isOpen, button, dialog };
   }
 
-  const api = { MAX_ROWS, PHRASES_NOTE, cleanRows, createCheatSheet };
+  const api = { MAX_ROWS, PHRASES, PHRASES_NOTE, cleanRows, createCheatSheet };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccCheatSheet = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

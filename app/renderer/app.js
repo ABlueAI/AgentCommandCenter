@@ -2951,6 +2951,7 @@ async function boot() {
   // (Codex, 270eeef).
   connectPauseAll();
   connectQuietHours();
+  connectPausePhrase();
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
@@ -3250,6 +3251,26 @@ if (paneStatusSetup) {
   }, 2500);
 }
 
+// S81 (V10): "pause all" and "resume all" in the brain tab's message box (pause-phrase.js). Besides the
+// two buttons, this is a caller of shell.setPaused that turns a pause off: it acts only on Blue's own
+// Enter or Send, or on words he dictated into the box.
+let pausePhrase = null;
+function connectPausePhrase() {
+  const form = $('#makoMessageBox');
+  if (!window.ccPausePhrase || !form) {
+    appendLog('[pause-all] the phrases "pause all" and "resume all" are off: the message box or pause-phrase.js is missing; the buttons still work\n');
+    return;
+  }
+  pausePhrase = window.ccPausePhrase.createPausePhrase({
+    form, input: $('#makoMessageInput'),
+    state: () => (shell && pauseAll ? { since: shell.getState().pausedSince, held: pauseAll.isPaused() } : null),
+    setPaused: (on) => shell.setPaused(on),
+    pausedText: (since) => window.ccShellNav.pausedBannerText(since),
+    log: appendLog,
+    notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
+  });
+}
+
 // S66: Ctrl Space push to talk, on every tab and in both layouts. Holding it presses today's
 // Dictate control (which locks the destination pane and refuses visibly); letting go of Space or
 // Ctrl, or leaving the window, presses it again to stop and type the one finalized transcript.
@@ -3446,6 +3467,8 @@ function setupSTTControls() {
       appendLog(failure ? `[stt] the message box did not take the ${(text || '').length}-char transcript (${failure}).\n` : action.log);
       // Not taken: stt.js keeps the recording, and it stays the box's, so Try again can't give it to an agent.
       if (!action.deliver || failure) { sttDictationTargetId = targetId; return false; }
+      // After this delivery has ended: its "idle" clears the notice line, where Pause all reports.
+      setTimeout(() => { if (pausePhrase) pausePhrase.dictated(); }, 0);
       return true;
     }
     appendLog(action.log); // pane id + char count only, by construction — never the text
