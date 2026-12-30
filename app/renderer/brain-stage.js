@@ -518,7 +518,6 @@
     return left.map((l, i) => Math.min(Math.max(0, l), W - w[i]));
   }
   const NODE_GAP = 8;
-  const EMBLEM_MIN_WIDTH = 160; // px: a folded repo's node narrower than this shows no emblem
 
   /**
    * Issue #873: the widest each of n nodes may be so that the row, gaps included, fits a stage W
@@ -1587,8 +1586,9 @@
           const fit = fitWidth(row.length, W, NODE_GAP);
           for (const p of row) {
             p.b.style.maxWidth = `${fit}px`;
-            // Too narrow for the emblem and the repo's name and count: the words stay.
-            if (fit < EMBLEM_MIN_WIDTH) p.b.className = p.b.className.replace(' mk-node-with-emblem', ' mk-node-no-room');
+            // No room for the emblem and the repo's whole name and count: the words stay.
+            const words = p.b.querySelector('.mk-node-label');
+            if (words && words.scrollWidth > words.clientWidth) p.b.className = p.b.className.replace(' mk-node-with-emblem', ' mk-node-no-room');
           }
           sizes = measure();
         }

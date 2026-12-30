@@ -467,18 +467,22 @@ async function scenarioStage() {
   // Many repos at once, each with its own colour; then a stage too narrow for them side by side.
   out.emblemRow = await run(`(() => {
     const field = document.getElementById('makoStageField');
-    window.__brainSaved.forEach(([b], i) => { b.repo = 'Repo ' + String.fromCharCode(65 + (i % 4)); });
+    window.__brainSaved.forEach(([b], i) => { b.repo = 'Repo ' + String.fromCharCode(65 + (i % 4)) + (i % 4 ? '' : ' with a long name'); });
     const read = () => Array.from(field.querySelectorAll('.mk-node[data-group]')).map((n) => { const e = n.querySelector('.mk-node-emblem'), l = n.querySelector('.mk-node-label');
       return { letter: e.getAttribute('data-letter'), colour: getComputedStyle(e).backgroundColor, shown: getComputedStyle(e).display !== 'none', left: n.offsetLeft, right: n.offsetLeft + n.offsetWidth, name: l.clientWidth >= l.scrollWidth }; });
     const old = field.style.width;
     field.style.width = '1100px'; brainRefresh(); const wide = read();
     field.style.width = '300px'; brainRefresh(); const narrow = read();
     field.style.width = '1100px'; brainRefresh(); const again = read();
+    // Eight repos with long names: the five idle ones share a row, each box wide enough for its name
+    // and count but not for the emblem too.
+    window.__brainSaved.forEach(([b], i) => { b.repo = 'AgentCommandCtr' + (i % 8); });
+    brainRefresh(); const long = read();
     field.style.width = old;
     for (const [b] of window.__brainSaved) b.repo = '';
     brainRefresh();
     const none = { groups: window.__t.groups().map((g) => g.key), emblems: field.querySelectorAll('.mk-node-emblem').length };
-    return { wide, narrow, again, none };
+    return { wide, narrow, again, none, long };
   })()`);
   await run(`(() => { for (const [b, repo, fixed] of window.__brainSaved) { b.repo = repo; b.projectFixed = fixed; } brainRefresh(); return true; })()`);
   out.nodesWhenGrouped = await run(`window.__t.nodes().length`);

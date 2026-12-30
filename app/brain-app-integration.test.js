@@ -133,6 +133,8 @@ eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
   assert((r.narrow || []).length === 4 && r.narrow.some((n) => !n.shown) && r.narrow.every((n) => n.right <= 300), `S18: on a stage too narrow for them the emblem goes and the nodes stay inside (got ${JSON.stringify(r.narrow)})`);
   eq(r.none, { groups: ['No repo'], emblems: 0 }, 'S18: panes with no repo get no emblem in the real app');
   assert((r.again || []).length === 4 && r.again.every((n) => n.shown), 'S18: and with room it is back');
+  const long = r.long || [];
+  assert(long.length === 8 && long.every((n) => n.name) && long.filter((n) => !n.shown).length >= 4 && long.some((n) => n.shown), `S18: in a crowded row the emblem goes before a repo's name or count is cut (got ${JSON.stringify(long)})`);
 }
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.zoomFolded, { groups: 1, nodes: 0 }, 'S81: the grouping select folds the group back');
