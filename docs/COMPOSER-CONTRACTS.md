@@ -200,8 +200,9 @@ shows whenever a task was running or the log has a problem.
 
 ## A lane that waits for others (S80, V14 item 5)
 
-`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done. Nothing
-in the app calls it yet.
+`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done.
+`composer/lane-after-wiring.js` connects it: the Composer (`composer-app.js`) feeds it the core's events and
+runs it right after each tick of the lane watch that ran.
 
 - It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
   claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
@@ -215,6 +216,10 @@ in the app calls it yet.
   injection guard, which Blue's next words lift) is asked for again when a pane opens or closes and
   after 5 minutes; any other, a failed launch or a fault included, only after Blue's own "start", "max" or
   phrase, since a pane may be running that Mako doesn't know of.
+- Such a lane starts by itself only while the Composer pane that planned it is open and connected: a closed
+  one could not give the worker its task. A restarted Composer has a new id and plans again.
+- Once a launch of such a lane has failed, whether Mako or the Composer asked for it, neither starts it
+  again until Blue's "start", "max" or phrase given after the failure. A phrase is seen at the next tick.
 - `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
   `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
   other lane's work yet (PR #1025).

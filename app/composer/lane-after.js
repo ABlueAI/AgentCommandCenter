@@ -1,7 +1,7 @@
 'use strict';
 
 // S80 (docs/COMPOSER-V1.md V14 item 5): a lane that waits for others (`after` on the plan) is started by
-// the app once each of them has ended done. Nothing calls this yet: composer-app.js will feed it.
+// the app once each of them has ended done. composer-app.js feeds it through lane-after-wiring.js.
 //
 //   const after = createLaneAfter(deps)
 //   after.onEvent(event)   every event the dispatch core sends (its onEvent): plans, Blue's approvals,
