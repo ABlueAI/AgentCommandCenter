@@ -472,6 +472,26 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Not Match 'status|rev-list|worktree\|remove'
     }
 
+    It 'remove-agent refuses a Git directory whose path is almost the repository''s own (<What>)' -TestCases @(
+        @{ What = 'a soft hyphen inside'; GitName = ('.g' + [char]0xAD + 'it') }
+        @{ What = 'a no-break space at the end'; GitName = ('.git' + [char]0xA0) }
+        @{ What = 'a wide space at the end'; GitName = ('.git' + [char]0x3000) }
+        @{ What = 'a next-line sign at the end'; GitName = ('.git' + [char]0x85) }
+        @{ What = 'a zero-width space at the end'; GitName = ('.git' + [char]0x200B) }
+        @{ What = 'a dot at the end'; GitName = '.git.' }
+        @{ What = 'a space at the end'; GitName = '.git ' }
+        @{ What = 'dots and spaces at the end'; GitName = '.git. .' }
+        @{ What = 'a slash at the end'; GitName = '.git/' }
+        @{ What = 'a stream name'; GitName = '.git::$INDEX_ALLOCATION' }
+    ) {
+        param($What, $GitName)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = "$($fixture.Root)\$GitName"
+        Push-Location $TestDrive
+        try { { & $removeAgent -Task sample-task } | Should Throw 'is not a worktree of this repository' } finally { Pop-Location }
+        ($fixture.Calls -join ', ') | Should Not Match 'status|worktree\|remove'
+    }
+
     It 'remove-agent refuses, removing nothing, when the unpushed count cannot be read' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Unpushed = 'not a number'
@@ -558,6 +578,44 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r.Exit | Should Be 0
         Test-Path -LiteralPath $worktree | Should Be $false
         (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
+    }
+
+    # A project's name is part of an old agent's folder name. This file is ASCII, so the accent is built.
+    It 'refuses, then removes, an agent whose project folder is named with <What>' -TestCases @(
+        @{ What = 'signs'; Odd = 'neu $HOME; a, b=c + ~x!' }
+        @{ What = 'an accent'; Odd = ('Caf' + [char]0xE9 + ' M' + [char]0xFC + 'ller') }
+    ) {
+        param($What, $Odd)
+        $base = Split-Path $top -Parent
+        $oddRepo = Join-Path $base "$Odd $name"
+        $oddTree = Join-Path $base "$Odd $name-sample-task"
+        Invoke-TestGit clone $origin $oddRepo | Out-Null
+        Invoke-TestGit -C $oddRepo worktree add -b agent/sample-task $oddTree origin/main | Out-Null
+        $stray = Join-Path $oddTree 'stray.txt'
+        [System.IO.File]::WriteAllText($stray, 'x')
+        # As app/main.js runs it: the folder as the working directory, stderr read as UTF-8.
+        $run = {
+            $info = New-Object System.Diagnostics.ProcessStartInfo $psExe, "-NoProfile -ExecutionPolicy Bypass -File `"$removeAgent`" -Task sample-task -GitExe `"$gitExe`""
+            $info.WorkingDirectory = $oddRepo
+            $info.UseShellExecute = $false
+            $info.RedirectStandardError = $true
+            $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
+            $p = [System.Diagnostics.Process]::Start($info)
+            $text = $p.StandardError.ReadToEnd()
+            $p.WaitForExit()
+            return @{ Exit = $p.ExitCode; Text = $text }
+        }
+        $r = & $run
+        $r.Text | Should Match '1 uncommitted or untracked file'
+        $r.Text.Contains("$Odd $name-sample-task") | Should Be $true
+        $r.Exit | Should Be 3
+        Test-Path -LiteralPath $stray | Should Be $true
+        [System.IO.File]::Delete($stray)
+        $r = & $run
+        $r.Text | Should Be ''
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $oddTree | Should Be $false
+        Test-Path -LiteralPath $oddRepo | Should Be $true
     }
 
     It 'refuses a worktree with an uncommitted change and an untracked file, and removes nothing' {

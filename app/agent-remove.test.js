@@ -178,6 +178,22 @@ function deps(record, over = {}) {
         `a repointed .git file is refused and the folder kept (got ${res.error})`);
     }
 
+    // The same with a copy of the repository's own Git directory whose name ends in a no-break space:
+    // trimming Git's answer would make the two look the same.
+    {
+      const a = makeAgent();
+      const copy = path.join(repo, '.git\u00a0');
+      fs.cpSync(path.join(repo, '.git'), copy, { recursive: true });
+      const dotGit = path.join(a.worktree, '.git');
+      const own = fs.readFileSync(dotGit, 'utf8').trim();
+      fs.truncateSync(dotGit, 0);
+      fs.writeFileSync(dotGit, `gitdir: ${path.join(copy, 'worktrees', path.basename(own))}\n`, { flag: 'r+' });
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /Git directory is elsewhere/.test(res.error) && fs.existsSync(a.worktree),
+        `a .git file repointed at a folder that differs only by a blank at the end is refused (got ${res.error})`);
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
+
     // A worktree with a submodule is refused before any status call (Git would run inside it).
     {
       const a = makeAgent();

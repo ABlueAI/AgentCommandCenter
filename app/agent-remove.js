@@ -379,7 +379,9 @@ async function hardenedTreeGit(rawGit, worktree, repoDir, { env, folderKey, real
   const inTree = (args) => git(['-c', 'core.fsmonitor=false', '-C', worktree, ...args], repoDir);
   const repoCommon = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repoDir);
   const treeCommon = await inTree(['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!repoCommon || folderKey(realpath(treeCommon.trim())) !== folderKey(realpath(repoCommon.trim()))) {
+  // Only the line's end is taken off: trim() also drops blanks that belong to a folder's name.
+  const line = (out) => String(out).replace(/\r?\n$/, '');
+  if (!repoCommon || folderKey(realpath(line(treeCommon))) !== folderKey(realpath(line(repoCommon)))) {
     refuse(`Not removed: ${worktree} is not a worktree of this repository (its Git directory is elsewhere).`);
   }
   return { git, inTree };
