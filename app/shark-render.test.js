@@ -94,6 +94,9 @@ assert(['listening', 'thinking', 'speaking'].every((k) => o[k] && o[k].snout && 
 const S = o.still || {};
 eq(new Set(['idle', 'listening', 'thinking', 'speaking'].map((k) => (S[k] || {}).hash)).size, 4, 'reduced motion, dt 0: each state shows at once in its still frame');
 assert(['listening', 'thinking', 'speaking'].every((k) => S[k] && S.idle && S[k].mean > S.idle.mean), 'and every active state is brighter than idle');
+const [hush, loud] = [(o.stillAfter || {})[0] || {}, (o.stillAfter || {})[1] || {}];
+assert(loud.moving > 1.1 * hush.moving, `moving, a loud voice is brighter than a silent one (${loud.moving} and ${hush.moving})`);
+assert(Math.abs(loud.still - hush.still) < 0.02 * hush.still, `reduced motion: both leave the same steady glow (${loud.still} and ${hush.still})`);
 assert(facesRight(S.idle), 'the still frame faces right with its core');
 
 process.stdout.write('\ndrag, wheel zoom and double-click reset (real input)\n');
