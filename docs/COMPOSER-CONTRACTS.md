@@ -222,7 +222,10 @@ the app's launcher when it starts the Composer pane.
 ## Acting on the recovery card (S80)
 
 `app/composer/recovery-actions.js` is what the card's buttons call:
-`restart`, `drop` and, after Resume all, `resumeAll`; nothing in the app calls it yet. A restart goes
+`restart`, `drop` and, after Resume all, `resumeAll` (nothing in the app calls that one yet).
+`app/composer/restart-card.js` is main's side of the card (`composer-restart-read`,
+`composer-restart-lane`, `composer-restart-drop`; empty while the Composer's setting is off) and
+`app/renderer/brain-restart-card.js` draws it on the brain tab. A restart goes
 through the dispatch core's app-only `restartRecovered`, in the same queue as `start_pane`. The plan
 went with the old run, so the row's own facts from the event log stand in for it: Pause all, the
 rail, the model rule, the sensitive paths, the running lanes' files, the 3-agent count and the build
