@@ -34,6 +34,7 @@
 //                                step of part 2 (#839's TLDR), so for now it is held, not sent to
 //   unknown     -> stalled       no hook signal: a brief is never sent into a pane Mako can't read
 // One attention is not a question: Claude Code's idle reminder, about a minute after a turn ends (asLaneView).
+// One working is not work: a turn that an Esc from here ended, since Claude Code sends no hook for it (endedByEsc).
 // A view the registry doesn't have (the pane was closed and released) is null, so "gone".
 //
 // stateChange (S80 part 2, step 4c): the feed of pane states into the dispatch core
@@ -79,6 +80,12 @@ const STATE_REASON = Object.freeze({
 // a real question.
 const IDLE_REMINDER_MIN_MS = 45 * 1000;
 
+// A question's own notification comes about 6 s after the question, so an interrupted lane counts as finished
+// only once this long has passed with no message from it.
+const ESC_SETTLE_MS = 10 * 1000;
+// A message of the interrupted turn can still arrive just after the Esc; a later one is new.
+const ESC_TAIL_MS = 2 * 1000;
+
 const REASON = Object.freeze({
   NOT_LANE: 'not-a-lane-pane',
   NOT_TEXT: 'lane-write-not-text',
@@ -94,7 +101,7 @@ function createLanePaneCalls(deps) {
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
   const iso = () => new Date(now()).toISOString().replace(/(\.\d{3})\d*Z$/, '$1Z');
   if (d.readStore !== undefined && typeof d.readStore !== 'function') throw new TypeError('lane pane calls: readStore must be a function');
-  // paneId -> { model, effort, tier, state, since, fed, wroteAt }
+  // paneId -> { model, effort, tier, state, since, fed, wroteAt, esc }
   const lanes = new Map();
 
   const say = (line) => { if (typeof d.log === 'function') d.log(`[composer] ${line}`); };
@@ -119,6 +126,10 @@ function createLanePaneCalls(deps) {
     if (!view || typeof view !== 'object') return view;
     const t = lastEvent.get(lane) || { raw: null, endedAt: null, reminderAt: null };
     lastEvent.set(lane, t);
+    if (endedByEsc(lane, paneId, view)) {
+      Object.assign(t, { raw: 'turn ended', endedAt: lane.esc.at });
+      return { ...view, state: 'turn ended', reason: null };
+    }
     const was = t.raw;
     t.raw = view.state;
     if (view.state !== 'turn ended' && view.state !== 'attention') return view;
@@ -135,6 +146,22 @@ function createLanePaneCalls(deps) {
     return { ...view, state: 'turn ended' };
   }
 
+  const isWork = (view) => !!view && (view.state === 'working' || (view.state === 'unknown' && view.reason === 'stale'));
+  // Esc ends a turn and Claude Code sends no hook for that, so pane-status goes on saying "working" (and "stale"
+  // after two minutes): the lane's next brief would be queued and never typed. After an Esc from here into a
+  // working lane, ESC_SETTLE_MS without a message from it means the turn is over, until its next message.
+  function endedByEsc(lane, paneId, view) {
+    if (!lane.esc) return false;
+    if (!isWork(view)) { if (view.state !== 'unknown') lane.esc = null; return false; }
+    const at = eventAt(paneId);
+    if (!Number.isFinite(at)) return false;
+    if (at > lane.esc.at + ESC_TAIL_MS) { lane.esc = null; return false; }
+    if (now() - lane.esc.at < ESC_SETTLE_MS) return false;
+    if (!lane.esc.said) say(`lane pane ${paneId} counts as finished: Mako sent it Esc ${Math.round((now() - lane.esc.at) / 1000)} s ago and nothing has come from it since`);
+    lane.esc.said = true;
+    return true;
+  }
+
   function noteLanePane(paneId, fields) {
     if (!schemas.Id.safeParse(paneId).success) throw new TypeError('lane pane calls: a lane pane needs a pane id');
     const f = fields || {};
@@ -142,7 +169,7 @@ function createLanePaneCalls(deps) {
     // The request was checked by lane-launch.js; checked again here so a status answer always fits.
     const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
     if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
-    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null });
+    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null, esc: null });
   }
 
   function write(paneId, data) {
@@ -153,7 +180,12 @@ function createLanePaneCalls(deps) {
     if (!res || typeof res !== 'object') return { ok: false, reason: REASON.NO_ANSWER };
     // Esc alone (the adapters' interrupt) stops a step; it starts no turn, so it doesn't move the
     // turn's start: an Esc just after a turn ended must not make that turn's receipt "earlier".
-    if (res.ok === true) { if (!/^\u001b+$/.test(data)) lanes.get(paneId).wroteAt = iso(); return { ok: true }; }
+    if (res.ok === true) {
+      const lane = lanes.get(paneId);
+      if (!/^\u001b+$/.test(data)) lane.wroteAt = iso();
+      else if (isWork(d.viewFor(paneId)) && !(lane.esc && lane.esc.said)) lane.esc = { at: now(), said: false };
+      return { ok: true };
+    }
     return { ok: false, reason: typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 100) : REASON.NO_ANSWER };
   }
 
@@ -204,4 +236,4 @@ function createLanePaneCalls(deps) {
   return Object.freeze(api);
 }
 
-module.exports = { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS };
+module.exports = { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS, ESC_SETTLE_MS };
